@@ -7,7 +7,8 @@
 
 import { bylineText, parseCommitNodeId, type ReaderTarget } from './boardActions.js';
 import { decisionEntryId } from './areaStory.js';
-import { areaFocusWord, stepsText, waitingText, type BoardArea, type Size } from './boardAreas.js';
+import { areaFocusWord, stepsText, waitingText } from './areas/words.js';
+import type { BoardArea, Size } from './areas/types.js';
 import { formatWorkspaceFileCounts } from './workspaceFilesArea.js';
 import { answerCountWords, QUESTIONS_GROUP } from './questionsArea.js';
 import { cardOrder, fileTypeOf, uniqueId, type FileType } from './boardLayout.js';

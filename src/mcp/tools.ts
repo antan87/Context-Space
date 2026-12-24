@@ -18,48 +18,42 @@ import * as path from 'node:path';
 
 import type { AIAssistant, Feature, NexusFlowConfig } from '../types.js';
 import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
-import {
-  assertSafeWorkspaceTarget,
-  loadFeatureConfig,
-  isolateWorkspaceRepo,
-  listWorkspaces,
-  createWorkspace,
-  resolveRepoInfos,
-} from '../core/workspace.js';
+import { isAgentRole, type AgentRole } from '../agent/mcp-roles.js';
+import { loadFeatureConfig, listWorkspaces, resolveRepoInfos } from '../core/workspace/workspace.js';
+import { assertSafeWorkspaceTarget, createWorkspace } from '../workspaces/create.js';
+import { isolateWorkspaceRepo } from '../workspaces/isolate.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { scanForRepos } from '../core/scanner.js';
-import { filterEligibleRepos } from '../commands/add-repo.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
 import { validateWorkspaceId } from '../utils/git.js';
-import { resolveAndDedupeRepoSpecs } from '../utils/repo-resolver.js';
-import { syncWorkspace } from '../core/sync.js';
-import { getWorkspaceStatusReport } from '../core/status.js';
-import { getWorkspaceDiffReport } from '../core/diff.js';
-import { commitWorkspace } from '../core/commit.js';
-import { refreshWorkspace } from '../core/refresh.js';
-import { runDoctor } from '../core/doctor.js';
-import { finishWorkspace } from '../core/finish.js';
-import { planRepoIsolation } from '../core/isolate.js';
-import { archiveWorkspace, planArchive, unarchiveWorkspace } from '../core/archive.js';
-import { getWorkContext, readWorkDocument } from '../core/work-guidance.js';
-import { AskUserError, askUser } from '../core/ask-user.js';
-import { verifyWorkspace } from '../core/verify.js';
-import { getAllSkills, saveSkill } from '../utils/skills-catalog.js';
+import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../core/workspace/repo-resolver.js';
+import { syncWorkspace } from '../workspaces/sync.js';
+import { getWorkspaceStatusReport } from '../core/commits/status.js';
+import { getWorkspaceDiffReport } from '../core/commits/diff.js';
+import { commitWorkspace } from '../core/commits/commit.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
+import { runDoctor } from '../core/health/doctor.js';
+import { finishWorkspace } from '../core/commits/finish.js';
+import { planRepoIsolation } from '../workspaces/isolate.js';
+import { archiveWorkspace, planArchive, unarchiveWorkspace } from '../workspaces/archive.js';
+import { getWorkContext, readWorkDocument } from '../core/plan/work-guidance.js';
+import { AskUserError, askUser } from '../core/questions/ask-user.js';
+import { verifyWorkspace } from '../core/workspace/verify.js';
+import { getAllSkills, saveSkill } from '../resources/skills-catalog.js';
 import {
   addWorkspaceKnowledge,
   addBaseKnowledge,
   searchKnowledge,
-  MAX_ENTRY_CHARS,
-  MAX_TITLE_CHARS,
   type KnowledgeEntryType,
   type ParsedKnowledgeEntry,
-} from '../core/knowledge.js';
-import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/manager.js';
+} from '../core/knowledge/knowledge.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge/knowledge-limits.js';
+import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/active-credential.js';
 import type { WorkroomSnapshotV1 } from '../workrooms/contracts.js';
 import {
   INPUT_REQUEST_DISPLAY_LIMIT,
   INPUT_REQUEST_OPTIONS_MAX,
   INPUT_REQUEST_OPTION_LIMIT,
-} from '../core/attention.js';
+} from '../core/questions/attention.js';
 import {
   BRAND_NAME,
   CLI_NAME,
@@ -67,7 +61,7 @@ import {
   resolveWorkspaceFilePathSync,
   resolveWorkspaceChatLedger,
   readWorkspaceChatMessages,
-} from '../core/constants.js';
+} from '../utils/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
 /** Context passed to every tool handler. `workspacePath` is already resolved and validated. */
@@ -1464,14 +1458,6 @@ export const tools: NexusFlowTool[] = [
     },
   },
 ];
-
-/** Agent execution role for scoped tool surfaces. */
-export const AGENT_ROLES = ['full', 'developer', 'interactive', 'readonly', 'review', 'ci'] as const;
-export type AgentRole = typeof AGENT_ROLES[number];
-
-export function isAgentRole(value: unknown): value is AgentRole {
-  return typeof value === 'string' && (AGENT_ROLES as readonly string[]).includes(value);
-}
 
 /** Tool allowlists mapped per role. */
 export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {

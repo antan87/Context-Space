@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -285,6 +285,15 @@ describe('release required-check list', () => {
     expect([...config.checks].sort()).toEqual([...derived].sort());
   });
 
+  it('gets every one of them for each commit on main', () => {
+    for (const file of config.workflows) {
+      const { push } = readYaml(file).on;
+      expect(push.branches, file).toContain('main');
+      // A commit that a filter leaves out would never get its checks, and could not be released.
+      expect(Object.keys(push), file).toEqual(['branches']);
+    }
+  });
+
   it('has unique names and trusts only GitHub Actions', () => {
     expect(new Set(config.checks).size).toBe(config.checks.length);
     expect(config.app).toBe('github-actions');
@@ -294,30 +303,71 @@ describe('release required-check list', () => {
 describe('CI workflow wiring', () => {
   const { jobs } = readYaml('.github/workflows/ci.yml');
 
-  it('runs a complete set of Playwright shards on Ubuntu and Windows after building the backend', () => {
-    const job = jobs['gui-e2e'];
-    const shardCounts = { 'ubuntu-latest': 4, 'windows-latest': 6 };
-    const expectedShards = Object.entries(shardCounts).flatMap(([os, count]) =>
+  it.each([
+    ['ci.yml', 'ubuntu-latest', 5, '2'],
+    ['browser-windows.yml', 'windows-latest', 6, '1'],
+  ])('%s runs a complete set of Playwright shards on %s from one build', (file, os, count, workers) => {
+    const job = readYaml(`.github/workflows/${file}`).jobs['gui-e2e'];
+    expect(job.strategy.matrix.include).toEqual(
       Array.from({ length: count }, (_, index) => ({ os, shard: `${index + 1}/${count}` })),
     );
-    expect(job.strategy.matrix.include).toHaveLength(expectedShards.length);
-    expect(job.strategy.matrix.include).toEqual(expect.arrayContaining(expectedShards));
-
     const steps: { run?: string; 'working-directory'?: string }[] = job.steps;
-    const build = steps.findIndex((step) => step.run === 'npm run build:backend');
+    const backend = steps.findIndex((step) => step.run === 'npm run build:backend');
+    const gui = steps.findIndex((step) => step.run?.startsWith('npm run build:e2e --prefix gui'));
     const playwright = steps.findIndex((step) => step.run?.startsWith('npx playwright test'));
-    expect(build).toBeGreaterThanOrEqual(0);
-    expect(playwright).toBeGreaterThan(build);
+    expect(backend).toBeGreaterThanOrEqual(0);
+    expect(gui).toBeGreaterThan(backend);
+    expect(playwright).toBeGreaterThan(gui);
     expect(steps[playwright]).toMatchObject({
       'working-directory': 'gui',
-      run: 'npx playwright test --shard=${{ matrix.shard }}',
-      env: { PLAYWRIGHT_WORKERS: "${{ matrix.os == 'windows-latest' && '1' || '2' }}" },
+      run: 'npx playwright test --grep-invert @dev-server --shard=${{ matrix.shard }}',
+      env: { E2E_DIST: '${{ runner.temp }}/e2e-gui', PLAYWRIGHT_WORKERS: workers },
     });
+  });
+
+  it('runs the tests the shards leave out, which need the development server, on both systems', () => {
+    const leftOut = 'npx playwright test --grep @dev-server';
+    const step = (file: string, job: string) => readYaml(`.github/workflows/${file}`).jobs[job].steps
+      .find((entry: { run?: string }) => entry.run === leftOut);
+    expect(step('ci.yml', 'build-and-test').if).toBe("matrix.os == 'ubuntu-latest'");
+    expect(step('browser-windows.yml', 'gui-e2e').if).toBe("matrix.shard == '1/6'");
+  });
+
+  it('tests the app with its animations on Windows, because pull requests leave them out', () => {
+    const steps: { run?: string; env?: Record<string, string> }[] = readYaml('.github/workflows/browser-windows.yml').jobs['gui-e2e'].steps;
+    const tests = steps.filter((step) => step.run?.startsWith('npx playwright test'));
+    expect(tests.map((step) => step.env?.E2E_MOTION)).toEqual(['full', 'full']);
+    expect(readFileSync('gui/playwright.config.ts', 'utf8')).toContain("process.env.E2E_MOTION === 'full'");
+  });
+
+  it('keeps the Mac steps the same as on the other systems', () => {
+    type Step = { name?: string; run?: string; uses?: string };
+    const others = new Map((jobs['build-and-test'].steps as Step[]).map((step) => [step.name, step]));
+    for (const step of readYaml('.github/workflows/mac.yml').jobs['build-and-test'].steps as Step[]) {
+      const other = others.get(step.name);
+      expect(other, step.name).toBeDefined();
+      // The other systems need different options for the browser, and Windows has the unit tests in two jobs.
+      if (step.name === 'Run Tests') expect(step.run).toBe('npm test');
+      else if (step.name !== 'Install Playwright Browsers') expect({ run: step.run, uses: step.uses }).toEqual({ run: other!.run, uses: other!.uses });
+    }
+  });
+
+  it('runs every unit test on Windows, half of them in each of two jobs', () => {
+    const run = (job: string) => jobs[job].steps.find((step: { name?: string }) => step.name === 'Run Tests').run;
+    expect(run('build-and-test')).toBe("npm test -- ${{ runner.os == 'Windows' && '--shard=1/2' || '' }}");
+    expect(run('unit-tests-windows')).toBe('npm test -- --shard=2/2');
+  });
+
+  it('names only browser test files that exist in the short Windows list', () => {
+    const { scripts } = JSON.parse(readFileSync(path.join(ROOT, 'gui/package.json'), 'utf8'));
+    const names = scripts['test:e2e:windows-short'].split(' --')[0].split(' ').slice(2);
+    expect(names.length).toBeGreaterThan(5);
+    for (const name of names) expect(existsSync(path.join(ROOT, 'gui/e2e', `${name}.spec.ts`)), name).toBe(true);
   });
 
   it('verifies the VSIX on Ubuntu with the single-axis build matrix', () => {
     const job = jobs['build-and-test'];
-    expect(job.strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest', 'macos-latest'] });
+    expect(job.strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest'] });
     const steps: { name?: string; if?: string }[] = job.steps;
     const verify = steps.find((step) => step.name === 'Verify VS Code release package');
     expect(verify?.if).toBe("matrix.os == 'ubuntu-latest'");
@@ -325,7 +375,7 @@ describe('CI workflow wiring', () => {
 });
 
 describe('Node runtime baseline', () => {
-  it.each(['ci', 'security', 'release', 'nightly-release'])('uses only Node 24 setup steps in %s.yml', (name) => {
+  it.each(['ci', 'browser-windows', 'mac', 'desktop', 'security', 'release', 'nightly-release'])('uses only Node 24 setup steps in %s.yml', (name) => {
     type SetupStep = { uses?: string; with?: { 'node-version'?: string | number } };
     const jobs: Record<string, { steps?: SetupStep[] }> = readYaml(`.github/workflows/${name}.yml`).jobs;
     const setups = Object.values(jobs)

@@ -6,11 +6,10 @@
  * so nothing here can be dragged, archived, pinned or saved.
  */
 import { plainText } from '../../lib/plainText.js';
-import type { AreaData, BoardArea } from './boardAreas.js';
+import type { AreaData, BoardArea } from './areas/types.js';
 import type { AreaCountItem } from './boardCountNav.js';
-
-export type CodeCheckStatus = 'matches' | 'moved' | 'changed' | 'gone' | 'not-in-workspace' | 'unreadable' | 'none';
-export interface CodeCheck { status: CodeCheckStatus; start?: number; end?: number; current?: string }
+import type { CodeCheck, CodeCheckStatus, QuestionAnswer as QuestionAnswerDto } from '../../../../src/shared/board.js';
+export type { CodeCheck, CodeCheckStatus, QuestionAnswer as QuestionAnswerDto } from '../../../../src/shared/board.js';
 
 export type QuestionCardDto =
   | { kind: 'text'; text: string }
@@ -18,8 +17,6 @@ export type QuestionCardDto =
   | { kind: 'picture'; alt: string; path: string; src: string | null }
   | { kind: 'diagram'; source: string };
 export interface QuestionPartDto { title: string; heading: string | null; cards: QuestionCardDto[] }
-export interface QuestionAnswerDto { path: string; question: string; summary: string; /** The Area it is about: `checkpoint:<plan key>` or `plan:own`. */ area?: string; modifiedAt: string; parts: QuestionPartDto[] }
-
 export const QUESTION_AREA_PREFIX = 'question:';
 export const ANSWER_CARD_PREFIX = 'qcard:';
 export const QUESTIONS_GROUP = 'Questions';

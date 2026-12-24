@@ -8,16 +8,17 @@
 import chalk from 'chalk';
 import { confirm, checkbox, select } from '@inquirer/prompts';
 
-import { loadFeatureConfig, deleteWorkspace } from '../core/workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { deleteWorkspace } from '../workspaces/create.js';
 import { stopServices } from '../orchestration/runner.js';
-import { getWorkspaceStatusReport } from '../core/status.js';
-import { finishWorkspace, type FinishReport, type RepoFinishReport } from '../core/finish.js';
-import { evaluateProgression } from '../core/progression-policy.js';
+import { getWorkspaceStatusReport } from '../core/commits/status.js';
+import { finishWorkspace, type FinishReport, type RepoFinishReport } from '../core/commits/finish.js';
+import { evaluateProgression } from '../core/plan/progression-policy.js';
 import { getWorkspaceRepos } from '../utils/multi-git.js';
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
-import { readWorkspaceKnowledge, parseKnowledgeEntries, promoteKnowledge, type KnowledgeEntryType } from '../core/knowledge.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
-import { archiveWorkspace } from '../core/archive.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
+import { readWorkspaceKnowledge, parseKnowledgeEntries, promoteKnowledge, type KnowledgeEntryType } from '../core/knowledge/knowledge.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
+import { archiveWorkspace } from '../workspaces/archive.js';
 import { reportArchiveOutcome } from './archive.js';
 
 interface FinishCommandOptions {
@@ -121,7 +122,7 @@ export async function finishCommand(
   let message = options.message;
   const hasDirty = preflight.repos.some((r) => r.dirty && r.onExpectedBranch && r.editable);
   if (hasDirty && !message) {
-    const { promptMultiLineInput } = await import('../utils/prompts.js');
+    const { promptMultiLineInput } = await import('./prompts.js');
     message = await promptMultiLineInput('commit message for the remaining changes');
     if (!message.trim()) {
       console.log(chalk.yellow('No commit message — leaving uncommitted changes in place.\n'));

@@ -413,7 +413,10 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     });
     expect(response.status).toBe(200);
     await openBoard(page, id, root);
-    await page.route(`**/api/workspace/${id}/board/history`, (route) => route.fulfill({ json: snapshot }), { times: 1 });
+    // The window keeps the older list until the first refusal, however often it reads it before that.
+    let refused = false;
+    await page.route(`**/api/workspace/${id}/board/history`, (route) => refused ? route.fallback() : route.fulfill({ json: snapshot }));
+    await page.route(`**/api/workspace/${id}/board/history/undo`, (route) => { refused = true; return route.fallback(); }, { times: 1 });
     const history = page.getByRole('dialog', { name: 'Board history' });
     const undoButton = (entry: { revision: number; summary: string }) =>
       history.getByRole('button', { name: `Undo r${entry.revision} · ${entry.summary}`, exact: true });
@@ -468,7 +471,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
       return route.fallback();
     }, { times: 1 });
     const mainDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db', 'index.js')).href;
-    const appDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db-app.js')).href;
+    const appDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'database', 'workspace-db-app.js')).href;
     // Let active requests finish and hold new polls until the backend is listening again.
     const forwarding = pageForwards.get(page)!;
     const inFlight = [...forwarding.inFlight];

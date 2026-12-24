@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import type { CliStatus, InstalledAgent } from '../cliAvailability.js';
-import { resolveInstalledAgent, withCleanPathEnv } from '../cliAvailability.js';
+import type { CliStatus, InstalledAgent } from '../../harnesses/cliAvailability.js';
+import { resolveInstalledAgent, withCleanPathEnv } from '../../harnesses/cliAvailability.js';
 import type { Found, Launch, LookupContext, ProbeResult } from './types.js';
 
 export function runProbe(launch: Launch, args: string[]): Promise<ProbeResult> {

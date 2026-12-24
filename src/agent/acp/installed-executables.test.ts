@@ -14,8 +14,8 @@ import {
   getInstalledCliPath,
   resolveInstalledAgent,
   setAppRootsForTests,
-} from '../cliAvailability.js';
-import { inspectAgentMcp, registerAgentMcp } from '../../core/agent-mcp.js';
+} from '../../harnesses/cliAvailability.js';
+import { inspectAgentMcp, registerAgentMcp } from '../../core/app/agent-mcp.js';
 import { resolveLaunch } from '../../terminal/targets.js';
 
 const ext = process.platform === 'win32' ? '.cmd' : '';

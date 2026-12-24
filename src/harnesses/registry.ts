@@ -9,13 +9,10 @@
  * Registry order is display order, and precedence when two harnesses ship a skill with the same id.
  */
 
-import { PRIMARY_CURSOR_RULE_FILE } from '../core/constants.js';
-
-/**
- * The folders inside a workspace that a harness can read skills from.
- * A new folder also needs an entry in `SKILL_FOLDER_ADAPTERS` and a lock adapter in resources/contracts.ts.
- */
-export type WorkspaceSkillFolder = '.agents/skills' | '.claude/skills';
+import type { HarnessId } from '../types.js';
+import { PRIMARY_CURSOR_RULE_FILE } from '../utils/constants.js';
+import type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
+export type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
 
 export interface HarnessDefinition {
   /** Name shown wherever the tool is named: "Built into Claude Code", terminal messages. */
@@ -33,7 +30,7 @@ export interface HarnessDefinition {
   continueArgs: readonly string[];
   /** Arguments that start an interactive session with a first message. Absent when the tool cannot. */
   promptArgs?: (text: string) => string[];
-  /** Whether saved sessions can be listed. True needs a reader in utils/session-readers.ts or session-finder.ts. */
+  /** Whether saved sessions can be listed. True needs a reader in core/sessions/session-readers.ts or session-finder.ts. */
   history: boolean;
   skills: {
     /** The folder inside a workspace this tool reads skills from. */
@@ -48,7 +45,7 @@ export interface HarnessDefinition {
   };
   /** The file this tool needs for its own instructions, or null when it reads AGENTS.md. */
   instructions: { outputFile: string } | null;
-  /** Whether core/agent-mcp.ts registers the ContextSpace MCP server with this tool at user level. */
+  /** Whether core/app/agent-mcp.ts registers the ContextSpace MCP server with this tool at user level. */
   mcp: boolean;
   /** Whether workspaces created without an explicit choice (the MCP create tool) include this tool. */
   defaultForNewWorkspaces: boolean;
@@ -158,9 +155,9 @@ export const HARNESSES = {
     mcp: true,
     defaultForNewWorkspaces: false,
   },
-} as const satisfies Record<string, HarnessDefinition>;
+} as const satisfies Record<HarnessId, HarnessDefinition>;
 
-export type HarnessId = keyof typeof HARNESSES;
+export type { HarnessId };
 /** Every harness id, in registry order. Typed as a tuple so it can feed `z.enum`. */
 export const HARNESS_IDS = Object.keys(HARNESSES) as [HarnessId, ...HarnessId[]];
 
@@ -182,7 +179,7 @@ export const SESSION_SOURCES: SessionSource[] = [
   'workspace',
 ];
 
-/** Ids of the harnesses `core/agent-mcp.ts` registers the MCP server with (`mcp: true`). Each needs a target there. */
+/** Ids of the harnesses `core/app/agent-mcp.ts` registers the MCP server with (`mcp: true`). Each needs a target there. */
 export type McpHarnessId = { [K in HarnessId]: typeof HARNESSES[K]['mcp'] extends true ? K : never }[HarnessId];
 
 /** Ids of the harnesses whose own instruction file ContextSpace writes, which are the ones that need a generator. */
@@ -229,15 +226,6 @@ export function defaultWorkspaceHarnesses(harnesses: Registry = HARNESSES): stri
 }
 
 // The GUI
-
-export interface HarnessSummary {
-  id: string;
-  name: string;
-  workspaceSkillFolder: WorkspaceSkillFolder;
-  globalSkillRoots: string[];
-  history: boolean;
-  instructionsFile: string | null;
-}
 
 /** What the GUI may know about each harness; the launch details stay on the server. */
 export function harnessSummaries(harnesses: Registry = HARNESSES): HarnessSummary[] {

@@ -11,7 +11,7 @@ import {
   findReaderTargetIndex,
   pictureFallback,
 } from './boardReaderLayout.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 
 /** A storage the spec holds, standing in for the browser's. */
 function stubStorage(initial: Record<string, string> = {}, fails = false) {

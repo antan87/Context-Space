@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import type { AIAssistant, SessionAssistant } from '../types.js';
-import { HARNESS_SKILL_SOURCES } from '../utils/harness-skill-sources.js';
+import { HARNESS_SKILL_SOURCES } from './harness-skill-sources.js';
 import {
   HARNESSES,
   HARNESS_IDS,

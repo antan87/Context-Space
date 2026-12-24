@@ -1,11 +1,11 @@
 import * as path from 'node:path';
 import type * as fs from 'node:fs/promises';
-import { readPlanningNotes, savePlanningNotes } from '../core/planning-notes.js';
+import { readPlanningNotes, savePlanningNotes } from '../core/plan/planning-notes.js';
 import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { addWorkDocument, getWorkContext, readWorkDocument, updateWorkDocument, updateWorkGuidance } from '../core/work-guidance.js';
-import { loadWorkspaceLifecycle, updateLifecyclePlan } from '../core/lifecycle.js';
+import { addWorkDocument, getWorkContext, readWorkDocument, updateWorkDocument, updateWorkGuidance } from '../core/plan/work-guidance.js';
+import { loadWorkspaceLifecycle, updateLifecyclePlan } from '../core/plan/lifecycle.js';
 import {
   DocumentConflictError,
   createRootFolder,
@@ -13,11 +13,10 @@ import {
   moveRootDocument,
   openRootDocumentForStream,
   previewRootDocument,
-  readRootDocument,
   uploadRootDocument,
   writeRootDocument,
-} from '../core/root-documents.js';
-import { buildDocumentCatalog, extractDocumentMetadata } from '../core/document-catalog.js';
+} from '../core/documents/root-documents.js';
+import { buildDocumentCatalog, extractDocumentMetadata } from '../core/documents/document-catalog.js';
 import {
   artifactPathKey,
   readArtifactAuthors,
@@ -27,15 +26,15 @@ import {
   type ArtifactAuthorEntry,
   type CurrentFileStats,
   type RepoScopePath,
-} from '../core/artifact-authors.js';
-import { recentRepositoryDocuments, searchRepositoryDocuments } from '../core/repository-documents.js';
-import { refreshPlanningContext } from '../core/planning-refresh.js';
-import { loadFeatureConfig } from '../core/workspace.js';
+} from '../core/documents/artifact-authors.js';
+import { recentRepositoryDocuments, searchRepositoryDocuments } from '../core/documents/repository-documents.js';
+import { refreshPlanningContext } from '../workspaces/planning-refresh.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { resolveDocumentRoot } from '../core/document-scope.js';
-import { createFileByteStream } from '../services/workspace-file-stream.js';
-import { ArchivedWorkspaceError } from '../core/archive-guard.js';
-import { DOCUMENT_DRAFT_LIMIT, DraftPathError, StaleDocumentDraftError, deleteDocumentDraft, documentDraftInput, documentDraftWriteIds, listDocumentDrafts, saveDocumentDraft } from '../core/document-drafts.js';
+import { resolveDocumentRoot } from '../core/workspace/document-scope.js';
+import { createFileByteStream } from '../core/documents/workspace-file-stream.js';
+import { ArchivedWorkspaceError } from '../core/workspace/archive-guard.js';
+import { DOCUMENT_DRAFT_LIMIT, DraftPathError, StaleDocumentDraftError, deleteDocumentDraft, documentDraftInput, documentDraftWriteIds, listDocumentDrafts, saveDocumentDraft } from '../core/documents/document-drafts.js';
 import { getErrorCode } from '../utils/errors.js';
 
 /** The workspace-relative folders that hold a repository's checkout. A repository outside the workspace folder has none. */

@@ -5,7 +5,7 @@ import { ArrowLeft, Cable, FileDiff, FolderOpen, GitPullRequest, House, ListChec
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
-import { useConversationMenuState } from './useConversationMenuState.js';
+import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
 import { AllWork } from './AllWork.js';
 import { ALL_WORK_PATH, isAllWorkPath } from './allWorkPath.js';
 import { isActiveReviewEntry, readReviewMarker, retireReviewToken } from '../features/changes/reviewHistory.js';
@@ -21,13 +21,13 @@ import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
 import { chatPath, dockNavigationState, markChatEntryUnpinned, parseWorkspacePath } from '../features/chat/chatRoute.js';
-import { conversationPath, readConversationSnapshot, useConversationView } from '../features/chat/useConversationView.js';
+import { conversationPath, useConversationView } from '../features/chat/useConversationView.js';
 import { useConversationAgents } from '../features/chat/useConversationAgents.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { ARTIFACTS_LABEL, shownSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import { focusReturnTarget } from '../features/workspace-shell/navigationContract.js';
 import { isCodeWindowOpen } from '../features/workspace-shell/codeWindowOpen.js';
-import { closeCodeWindow, dropUnacceptedCodeWindowRequest, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
+import { closeCodeWindow, dropCodeWindowRequestsLeftBehind, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
 import { usePlanFile } from '../features/plan/planFile.js';
 import { workspacePlanProgress } from '../features/plan/planLabels.js';
 import { focusOf } from '../features/plan/focus.js';
@@ -37,7 +37,7 @@ import { hasBranchDrift } from '../features/worktrees/branchDrift.js';
 import { FooterRepositories } from '../features/worktrees/FooterRepositories.js';
 import { clampSidebarWidth, useSidebarWidth } from '../features/worktrees/sidebarWidth.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { useWorkspaceRepositories } from '../lib/api/queries.js';
+import { useWorkspaceRepositories } from '../features/changes/deliveryRequests.js';
 import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
@@ -45,7 +45,7 @@ import { WaitingMenu } from './WaitingMenu.js';
 import { UsageMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
 import { waitingWork, useWaitingPrompts } from './waitingWork.js';
-import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
+import { summarizeConversation, type ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 
 const NO_PLACES: WorkspacePlaces = new Map();
@@ -80,10 +80,10 @@ function isVisible(element: HTMLElement) {
   return element.isConnected && element.getClientRects().length > 0 && !element.closest('[inert]');
 }
 
-function OtherWorkLink({ workspace, snapshot, title, to, fallback, waiting, tab, activity, onSelect }: {
-  workspace: Feature; snapshot?: ConversationSnapshot | null; title: string; to: string; fallback: string; waiting: boolean; tab?: string; activity: string; onSelect: () => void;
+function OtherWorkLink({ workspace, chat, title, to, fallback, waiting, tab, activity, onSelect }: {
+  workspace: Feature; chat?: ConversationSummary | null; title: string; to: string; fallback: string; waiting: boolean; tab?: string; activity: string; onSelect: () => void;
 }) {
-  const conversation = useConversationMenuState(workspace, snapshot);
+  const conversation = useConversationMenuState(workspace, chat);
   return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-description={activity || undefined} aria-label={title} className={cn(ROW, 'block py-2')}>
     <span className="block truncate font-medium" title={title}>{title}</span>
     <span className={cn('block truncate', waiting || conversation.waiting ? 'text-xs text-warning-foreground' : META)}>
@@ -181,13 +181,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   }, [pathname, search, hash]);
 
   // Review pressed before the workspace page loaded waits for this entry. Leaving it first cancels the request.
-  const pendingReview = useRef<{ workspace: string; key: string; id: number } | null>(null);
-  useEffect(() => {
-    const pending = pendingReview.current;
-    if (!pending || pending.key === key) return;
-    pendingReview.current = null;
-    dropUnacceptedCodeWindowRequest(pending.workspace, pending.id);
-  }, [key]);
+  useEffect(() => dropCodeWindowRequestsLeftBehind(key), [key]);
 
   const restoreAllWorkFocus = useEffectEvent(() => {
     const opener = allOpener.current;
@@ -210,7 +204,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const view = useConversationView(branch && !archived ? conversationPath(branch) : null);
   // A new conversation replaces the current one, so it waits until the agent is ready or has ended.
   const conversationBusy = Boolean(view.snapshot && !['ready', 'ended'].includes(view.snapshot.status));
-  const conversation = useConversationMenuState(workspace, view.snapshot);
+  const conversation = useConversationMenuState(workspace, view.snapshot && summarizeConversation(view.snapshot));
   const agents = useConversationAgents(conversationPath(branch ?? ''), Boolean(branch && !archived));
   const connected = agents.data?.filter(agent => agent.installed).length;
   const plan = usePlanFile(branch ?? null).data;
@@ -242,17 +236,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const waitingBranches = new Set(waiting.map(item => item.branch));
   const ordered = [...new Set([...recentWorkspaces(other, places, other.length), ...other])];
   const shortList = ordered.slice(0, 4);
-  // Only the open workspace has a live stream. The short list takes snapshots
-  // so it does not occupy the browser's connections with idle background streams.
-  const otherConversations = useQueries({
-    queries: (workspace ? shortList : []).map(entry => ({
-      queryKey: ['workspace-menu-conversation', entry.branchName],
-      queryFn: ({ signal }: { signal: AbortSignal }) => readConversationSnapshot(conversationPath(entry.branchName), signal),
-      staleTime: 20_000,
-      refetchInterval: 20_000,
-      retry: false,
-    })),
-  });
+  // Only the open workspace has a live stream, which would occupy one of the browser's few connections for each chat.
+  const otherChats = useQueries({ queries: (workspace ? shortList : []).map(entry => conversationSummaryQuery(entry.branchName)) });
   const waitingHere = workspace && !archived && (conversation.waiting || questionStatus(workspace.branchName, workspace.id).count > 0);
 
   function switchBack() {
@@ -333,7 +318,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     if (!branch || archived) return;
     const opener = docked ? event.currentTarget : menuButton.current;
     setSheet(false);
-    pendingReview.current = { workspace: branch, key, id: openCodeWindow(branch, { opener, locationKey: key }) };
+    openCodeWindow(branch, { opener, locationKey: key });
   }
 
   const menuActions = <>
@@ -404,7 +389,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       </div>
       <div role="region" aria-label="Other workspaces" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2">
         {!ordered.length && <p className={cn(META, 'px-2')}>No other active workspaces</p>}
-        {ordered.map((entry, index) => <OtherWorkLink key={entry.id} workspace={entry} snapshot={otherConversations[index]?.data} title={titleOf(entry)}
+        {ordered.map((entry, index) => <OtherWorkLink key={entry.id} workspace={entry} chat={otherChats[index]?.data} title={titleOf(entry)}
           waiting={waitingBranches.has(entry.branchName)} to={workspaceSwitchPath(entry, pathname, places)} fallback={statusOf(entry.branchName, entry.id)}
           tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)} onSelect={() => setSheet(false)}
           activity={activityNotes(activity[entry.branchName]).join(', ')} />)}

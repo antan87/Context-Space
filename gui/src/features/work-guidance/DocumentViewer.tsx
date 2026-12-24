@@ -34,6 +34,7 @@ import { inferKindFromPath } from '../documents/documentsCatalog.js';
 import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from '../documents/artifactAuthor.js';
 import { ShareDocumentMenu, type ShareDocumentMenuProps } from '../documents/ShareDocumentMenu.js';
 import { parseDocumentConflict, type DocumentConflictDetails } from '../documents/documentMutations.js';
+import { isElementVisible } from '../documents/elementFocus.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { DocumentPreview, type DocumentPreviewData } from './DocumentPreview.js';
 import { ESCAPE_MESSAGE } from './previewPolicy.js';
@@ -54,17 +55,6 @@ export interface DocumentViewerNavigation {
 
 function normalizeDocPath(value: string): string {
   return value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-}
-
-function isElementVisible(el: Element | null): el is HTMLElement {
-  return Boolean(
-    el instanceof HTMLElement
-    && el.isConnected
-    && !el.closest('[inert], [hidden]')
-    && el.getClientRects().length > 0
-    && !el.matches(':disabled')
-    && el.getAttribute('aria-disabled') !== 'true',
-  );
 }
 
 export interface DocumentViewerProps {

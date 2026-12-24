@@ -1,6 +1,6 @@
 /**
- * Plan payloads for the app, as GET /api/workspace/:id/plan sends them (core/plan-file-app): PLAN.md's free text and
- * its checkpoints, steps and decisions. And the board, as GET /api/workspace/:id/board sends it (core/board).
+ * Plan payloads for the app, as GET /api/workspace/:id/plan sends them (core/plan/plan-file-app): PLAN.md's free text and
+ * its checkpoints, steps and decisions. And the board, as GET /api/workspace/:id/board sends it (core/board/board).
  */
 import type { PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView } from '../src/features/plan/planFile.ts';
 import type { WhatsNewView } from '../src/features/plan/whatsNew.ts';
@@ -20,7 +20,7 @@ export function checkpoint(title: string, fields: Partial<PlanFileCheckpoint> = 
   return { key: keyOf(title), title, done: false, steps: [], ...fields, decisions };
 }
 
-/** A plan as the app reads it; the decisions that wait are worked out the way core/plan-file does. */
+/** A plan as the app reads it; the decisions that wait are worked out the way core/plan/plan-file does. */
 export function planFile(fields: Partial<PlanFileView> = {}): PlanFileView {
   const checkpoints = fields.checkpoints ?? [];
   const decisions = fields.decisions ?? [];

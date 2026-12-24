@@ -6,16 +6,16 @@
 
 import chalk from 'chalk';
 
-import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
+import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace/workspace.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
 import {
   getAvailableDomainPacks,
   getDomainPack,
   resolveActiveDomainRules,
   getOrganization,
-} from '../core/domain-packs.js';
-import { refreshWorkspace } from '../core/refresh.js';
-import { BRAND_NAME } from '../core/constants.js';
+} from '../core/workspace/domain-packs.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
+import { BRAND_NAME } from '../utils/constants.js';
 import type { DomainPack } from '../types.js';
 
 export interface TagCommandOptions {

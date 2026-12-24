@@ -9,11 +9,12 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { format } from 'node:util';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import type { NexusFlowConfig } from '../types.js';
-import { enabledTools, isAgentRole, TELLS_THE_PERSON, type AgentRole, type ToolContext } from './tools.js';
+import { isAgentRole, type AgentRole } from '../agent/mcp-roles.js';
+import { enabledTools, TELLS_THE_PERSON, type ToolContext } from './tools.js';
 import { isRoomBoundSession, queryCallerMayChange } from './room-tools.js';
-import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV, MCP_SERVER_NAME } from '../core/constants.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV, MCP_SERVER_NAME } from '../utils/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
 export interface McpServerOptions {

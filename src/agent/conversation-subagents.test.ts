@@ -225,147 +225,149 @@ describe('subagent helpers visibility', () => {
 
   it('buffers chunks arriving before metadata, retains empty metadata upserts, and cancels pending requests on child cancel', () => {
     const adapter = new AcpCliAdapter({ executable: '', args: [], label: 'claude', contextSpaceMcp: false });
-    const internal = adapter as unknown as {
-      subagents: Map<string, {
-        sessionId: string;
-        parentSessionId: string;
-        status: string;
-        preInputStatus: string;
-        pendingInputs: number;
-        title: string;
-        description?: string;
-        finding?: string;
-        latestAction?: string;
-        error?: string;
-        trace: { kind: string; text?: string }[];
-        activities: Map<string, unknown>;
-        sawRunning: boolean;
-        startedAt: number;
-        updatedAt: number;
-        endedAt?: number;
-        anchorEntryIndex: number;
-      }>;
-      pendingSubagentChunks: Map<string, { text: string; updatedAt: number }>;
-      pendingPermissions: Map<string, {
+    const { updates: { subagents }, requests } = adapter as unknown as {
+      updates: { subagents: {
+        byId: Map<string, {
+          sessionId: string;
+          parentSessionId: string;
+          status: string;
+          preInputStatus: string;
+          pendingInputs: number;
+          title: string;
+          description?: string;
+          finding?: string;
+          latestAction?: string;
+          error?: string;
+          trace: { kind: string; text?: string }[];
+          activities: Map<string, unknown>;
+          sawRunning: boolean;
+          startedAt: number;
+          updatedAt: number;
+          endedAt?: number;
+          anchorEntryIndex: number;
+        }>;
+        pendingChunks: Map<string, { text: string; updatedAt: number }>;
+        update: (parentSessionId: string, update: Record<string, unknown>) => void;
+        message: (notificationSessionId: string, kindName: 'session_message' | 'session_message_chunk', update: Record<string, unknown>) => void;
+      } };
+      requests: { permissions: Map<string, {
         resolve: (response: { outcome: { outcome: string } }) => void;
         plan: Record<string, never>;
         childSessionId?: string;
         transport: unknown;
-      }>;
-      handleSubagentUpdate: (parentSessionId: string, update: Record<string, unknown>) => void;
-      handleSubagentSessionMessage: (notificationSessionId: string, kindName: 'session_message' | 'session_message_chunk', update: Record<string, unknown>) => void;
+      }> };
     };
 
     const withdrawn: string[] = [];
     adapter.on('approval_withdrawn', (id: string) => withdrawn.push(id));
 
     // Register root child and grandchild, plus an unrelated sibling.
-    internal.handleSubagentUpdate('root', { sessionId: 'c-parent', state: { state: 'running' } });
-    internal.handleSubagentUpdate('c-parent', { sessionId: 'c-grand', state: { state: 'running' } });
-    internal.handleSubagentUpdate('root', { sessionId: 'c-other', state: { state: 'running' } });
+    subagents.update('root', { sessionId: 'c-parent', state: { state: 'running' } });
+    subagents.update('c-parent', { sessionId: 'c-grand', state: { state: 'running' } });
+    subagents.update('root', { sessionId: 'c-other', state: { state: 'running' } });
 
     // Metadata-only upsert followed by content chunk routes cleanly.
-    internal.handleSubagentSessionMessage('root', 'session_message', {
+    subagents.message('root', 'session_message', {
       messageId: 'm-meta-first',
       recipientSessionId: 'c-parent',
     });
-    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+    subagents.message('root', 'session_message_chunk', {
       messageId: 'm-meta-first',
       content: { type: 'text', text: 'Task after empty metadata' },
     });
-    expect(internal.subagents.get('c-parent')?.trace.some((t) => t.kind === 'task' && t.text === 'Task after empty metadata')).toBe(true);
+    expect(subagents.byId.get('c-parent')?.trace.some((t) => t.kind === 'task' && t.text === 'Task after empty metadata')).toBe(true);
 
     // Chunk arriving before metadata is buffered and flushed once metadata arrives.
-    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+    subagents.message('root', 'session_message_chunk', {
       messageId: 'm-chunk-first',
       content: { type: 'text', text: 'Early chunk ' },
     });
-    internal.handleSubagentSessionMessage('root', 'session_message', {
+    subagents.message('root', 'session_message', {
       messageId: 'm-chunk-first',
       recipientSessionId: 'c-other',
       content: [{ type: 'text', text: 'final' }],
     });
-    expect(internal.subagents.get('c-other')?.trace.some((t) => t.kind === 'task' && t.text === 'final')).toBe(true);
+    expect(subagents.byId.get('c-other')?.trace.some((t) => t.kind === 'task' && t.text === 'final')).toBe(true);
 
     const outcomes: Record<string, string> = {};
-    internal.pendingPermissions.set('perm-grand', {
+    requests.permissions.set('perm-grand', {
       resolve: (r) => { outcomes['perm-grand'] = r.outcome.outcome; },
       plan: {},
       childSessionId: 'c-grand',
       transport: {},
     });
-    internal.pendingPermissions.set('perm-other', {
+    requests.permissions.set('perm-other', {
       resolve: (r) => { outcomes['perm-other'] = r.outcome.outcome; },
       plan: {},
       childSessionId: 'c-other',
       transport: {},
     });
 
-    internal.handleSubagentUpdate('root', { sessionId: 'c-parent', state: { state: 'idle', stopReason: 'cancelled' } });
+    subagents.update('root', { sessionId: 'c-parent', state: { state: 'idle', stopReason: 'cancelled' } });
     expect(withdrawn).toEqual(['perm-grand']);
     expect(outcomes['perm-grand']).toBe('cancelled');
     expect(outcomes['perm-other']).toBeUndefined();
-    expect(internal.pendingPermissions.has('perm-other')).toBe(true);
+    expect(requests.permissions.has('perm-other')).toBe(true);
 
     // Explicit clear discards buffered chunk text without creating a trace entry.
-    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+    subagents.message('root', 'session_message_chunk', {
       messageId: 'm-clear-buf',
       content: { type: 'text', text: 'Should be discarded' },
     });
-    internal.handleSubagentSessionMessage('root', 'session_message', {
+    subagents.message('root', 'session_message', {
       messageId: 'm-clear-buf',
       recipientSessionId: 'c-other',
       content: null,
     });
-    expect(internal.subagents.get('c-other')?.trace.some((t) => t.text?.includes('Should be discarded'))).toBe(false);
+    expect(subagents.byId.get('c-other')?.trace.some((t) => t.text?.includes('Should be discarded'))).toBe(false);
 
     // Streamed task chunks refresh derived description, while explicit description stays preserved.
-    internal.handleSubagentUpdate('root', { sessionId: 'c-derived', state: { state: 'running' } });
-    internal.handleSubagentSessionMessage('root', 'session_message', {
+    subagents.update('root', { sessionId: 'c-derived', state: { state: 'running' } });
+    subagents.message('root', 'session_message', {
       messageId: 'm-derived',
       recipientSessionId: 'c-derived',
       content: [{ type: 'text', text: 'Inspect ' }],
     });
-    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+    subagents.message('root', 'session_message_chunk', {
       messageId: 'm-derived',
       content: { type: 'text', text: 'auth' },
     });
-    expect(internal.subagents.get('c-derived')?.description).toBe('Inspect auth');
+    expect(subagents.byId.get('c-derived')?.description).toBe('Inspect auth');
 
-    internal.handleSubagentUpdate('root', { sessionId: 'c-explicit', description: 'Pinned title', state: { state: 'running' } });
-    internal.handleSubagentSessionMessage('root', 'session_message', {
+    subagents.update('root', { sessionId: 'c-explicit', description: 'Pinned title', state: { state: 'running' } });
+    subagents.message('root', 'session_message', {
       messageId: 'm-explicit',
       recipientSessionId: 'c-explicit',
       content: [{ type: 'text', text: 'Longer task text' }],
     });
-    expect(internal.subagents.get('c-explicit')?.description).toBe('Pinned title');
+    expect(subagents.byId.get('c-explicit')?.description).toBe('Pinned title');
 
     // Expired chunk buffers are discarded before replay when routing metadata arrives.
-    internal.pendingSubagentChunks.set('root:stale-replay', { text: 'Expired chunk', updatedAt: Date.now() - 60_000 });
-    internal.handleSubagentSessionMessage('root', 'session_message', {
+    subagents.pendingChunks.set('root:stale-replay', { text: 'Expired chunk', updatedAt: Date.now() - 60_000 });
+    subagents.message('root', 'session_message', {
       messageId: 'stale-replay',
       recipientSessionId: 'c-other',
     });
-    expect(internal.subagents.get('c-other')?.trace.some((t) => t.text?.includes('Expired chunk'))).toBe(false);
+    expect(subagents.byId.get('c-other')?.trace.some((t) => t.text?.includes('Expired chunk'))).toBe(false);
 
     // TTL expiry removes stale entries even while below the 32-entry cap.
-    internal.pendingSubagentChunks.set('stale-msg', { text: 'stale', updatedAt: Date.now() - 60_000 });
-    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+    subagents.pendingChunks.set('stale-msg', { text: 'stale', updatedAt: Date.now() - 60_000 });
+    subagents.message('root', 'session_message_chunk', {
       messageId: 'unowned-fresh',
       content: { type: 'text', text: 'fresh' },
     });
-    expect(internal.pendingSubagentChunks.size).toBeLessThan(32);
-    expect(internal.pendingSubagentChunks.has('stale-msg')).toBe(false);
-    expect(internal.pendingSubagentChunks.has('root:unowned-fresh')).toBe(true);
+    expect(subagents.pendingChunks.size).toBeLessThan(32);
+    expect(subagents.pendingChunks.has('stale-msg')).toBe(false);
+    expect(subagents.pendingChunks.has('root:unowned-fresh')).toBe(true);
 
     // Unowned pendingSubagentChunks stay bounded to 32 entries under bursty unowned traffic.
     for (let i = 0; i < 40; i += 1) {
-      internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+      subagents.message('root', 'session_message_chunk', {
         messageId: `unowned-${i}`,
         content: { type: 'text', text: `chunk-${i}` },
       });
     }
-    expect(internal.pendingSubagentChunks.size).toBeLessThanOrEqual(32);
-    expect(internal.pendingSubagentChunks.has('root:unowned-39')).toBe(true);
+    expect(subagents.pendingChunks.size).toBeLessThanOrEqual(32);
+    expect(subagents.pendingChunks.has('root:unowned-39')).toBe(true);
   });
 });

@@ -192,17 +192,15 @@ function enrichFromSources(
   const fromDetail = detail && sameCommit(detail, c) ? detail : null;
   const detailFileCount = fromDetail ? fromDetail.files.length + fromDetail.moreFiles : undefined;
   const detailFirstLine = fromDetail ? firstDescriptionLine(fromDetail.body) : undefined;
-  const prNumber = c.prNumber ?? r?.prNumber ?? fromDetail?.pr?.number;
-  const pr = c.pr ?? r?.pr ?? fromDetail?.pr ?? (prNumber !== undefined ? repoMeta?.pullRequests?.find((p) => p.number === prNumber) ?? null : undefined);
+  const prNumber = c.prNumber ?? r?.prNumber;
+  const pr = c.pr ?? r?.pr ?? (prNumber !== undefined ? repoMeta?.pullRequests?.find((p) => p.number === prNumber) ?? null : undefined);
   const onBase = c.onBase ?? r?.onBase;
   const branch = c.branch !== undefined
     ? c.branch
     : r?.branch !== undefined
       ? r.branch
-      : fromDetail?.branch !== undefined
-        ? fromDetail.branch
-        // The repository's current branch is evidence only for a commit that branch's own results list.
-        : r ? repoMeta?.branch : undefined;
+      // The repository's current branch is evidence only for a commit that branch's own results list.
+      : r ? repoMeta?.branch : undefined;
   const base = c.base !== undefined ? c.base : (r?.base !== undefined ? r.base : (r ? repoMeta?.base : undefined));
   const remoteRepo = c.remoteRepo ?? r?.remoteRepo ?? repoMeta?.remoteRepo ?? incMeta?.remoteRepo;
   return {
@@ -323,7 +321,7 @@ export function buildCommitRepoGroups(
           incoming: true,
           host: incRepo.host,
           webUrl: incomingCommit.webUrl ?? null,
-          ref: incomingCommit.ref ?? incRepo.ref ?? null,
+          ref: incRepo.ref ?? null,
           ...(incomingPr ? { prNumber: incomingPr.number, pr: incomingPr } : {}),
         };
         const key = commitKey(candidate);
@@ -403,12 +401,9 @@ export function buildCommitRepoGroups(
     }
 
     if (localCommits.length > 0) {
-      const detailBranch = detail && detail.repo === repoName ? detail.branch : undefined;
       const explicitBranch = recentRepo?.branch !== undefined
         ? recentRepo.branch
-        : detailBranch !== undefined
-          ? detailBranch
-          : localCommits.find((c) => c.branch !== undefined)?.branch;
+        : localCommits.find((c) => c.branch !== undefined)?.branch;
       const isDetached = explicitBranch === null;
       const rawBase = isDetached
         ? null

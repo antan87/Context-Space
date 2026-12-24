@@ -2,8 +2,8 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkDevelopmentSkills, readDevelopmentSkills } from './check-development-skills.mjs';
-import { saveSkill, getWorkspaceSkillsConfig, saveWorkspaceSkillsConfig } from '../dist/utils/skills-catalog.js';
-import { loadFeatureConfig } from '../dist/core/workspace.js';
+import { saveSkill, getWorkspaceSkillsConfig, saveWorkspaceSkillsConfig } from '../dist/resources/skills-catalog.js';
+import { loadFeatureConfig } from '../dist/core/workspace/workspace.js';
 
 // Catalog updates use the existing locked, atomic API; materialization is a separate refresh.
 const { values } = parseArgs({ options: { global: { type: 'boolean' }, workspace: { type: 'string' } } });

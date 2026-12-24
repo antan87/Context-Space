@@ -1,6 +1,6 @@
 import { Play } from 'lucide-react';
 import { Button } from '../../components/ui/button.js';
-import { useServiceAction, useWorkspaceServices } from '../../lib/api/queries.js';
+import { useServiceAction, useWorkspaceServices } from '../services/serviceRequests.js';
 
 export function WorkspaceServicesControl({ workspace, active }: { workspace: string; active: boolean }) {
   const services = useWorkspaceServices(active ? workspace : null);

@@ -5,23 +5,23 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { app } from './server.js';
-import * as config from './core/config.js';
-import * as workspace from './core/workspace.js';
-import * as launcher from './utils/workspace-launch.js';
+import * as config from './core/workspace/config.js';
+import * as workspace from './core/workspace/workspace.js';
+import * as launcher from './harnesses/workspace-launch.js';
 import { MAX_VIEWABLE_FILE_BYTES } from './services/repository-file.js';
 
 // Real files and real git throughout: these tests exist to prove path and
 // status handling that the mock-heavy server.test.ts cannot exercise.
-vi.mock('./core/config.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./core/config.js')>()),
+vi.mock('./core/workspace/config.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core/workspace/config.js')>()),
   loadConfig: vi.fn(),
 }));
-vi.mock('./core/workspace.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./core/workspace.js')>()),
+vi.mock('./core/workspace/workspace.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core/workspace/workspace.js')>()),
   loadFeatureConfig: vi.fn(),
 }));
-vi.mock('./utils/workspace-launch.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./utils/workspace-launch.js')>()),
+vi.mock('./harnesses/workspace-launch.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./harnesses/workspace-launch.js')>()),
   launchWorkspaceTarget: vi.fn().mockResolvedValue(undefined),
 }));
 

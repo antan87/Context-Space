@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { Hono } from 'hono';
 import { execa } from 'execa';
 import { registerCommitRoutes } from './commit-routes.js';
-import * as commitDetail from '../core/commit-detail.js';
+import * as commitDetail from '../core/commits/commit-detail.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
 

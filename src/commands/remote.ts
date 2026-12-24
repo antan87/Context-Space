@@ -1,11 +1,11 @@
 import chalk from 'chalk';
 
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
 import {
   addWorkspaceRemote,
   pullWorkspaceArtifacts,
   pushWorkspaceArtifacts,
-} from '../core/workspace-git.js';
+} from '../core/commits/workspace-git.js';
 
 async function workspace(workspaceArg: string | undefined): Promise<string | null> {
   return resolveWorkspaceInteractive(workspaceArg, 'Select a workspace artifact repository:');

@@ -3,10 +3,10 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { saveAgent, getAllAgents } from '../resources/agents-catalog.js';
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteJson, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteJson, readFileHandleAtMost } from '../utils/fs-safety.js';
 import { isSkillLicenseOrNoticeName } from '../resources/skill-package.js';
-import { getAllSkills, getNexusFlowHome, getUserSkillsDir, saveSkill } from '../utils/skills-catalog.js';
-import { getCurrentVersion } from '../utils/update-check.js';
+import { getAllSkills, getNexusFlowHome, getUserSkillsDir, saveSkill } from '../resources/skills-catalog.js';
+import { getCurrentVersion } from '../utils/version.js';
 import { getWorkflowTemplates, saveWorkflowTemplate } from '../utils/workflows.js';
 import {
   WORKROOM_MAX_FILE_BYTES,
@@ -17,14 +17,8 @@ import {
   type WorkroomResourcePackageV1,
 } from './contracts.js';
 import { digestResourcePackage, makeResourceFile, parseResourceDefinition, validateResourcePackage } from './resource-package.js';
-
-export interface LocalShareableResource {
-  readonly kind: 'skill' | 'agent' | 'workflow';
-  readonly id: string;
-  readonly name: string;
-  readonly description: string;
-  readonly custom: boolean;
-}
+import type { LocalShareableResource } from '../shared/workrooms.js';
+export type { LocalShareableResource } from '../shared/workrooms.js';
 
 type SemverTuple = readonly [number, number, number];
 

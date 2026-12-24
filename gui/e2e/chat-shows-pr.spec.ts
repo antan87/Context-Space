@@ -499,7 +499,7 @@ test.describe('The chat shows the pull request', () => {
     await expect(convo(page).getByTestId('pr-suggestion-chips').getByRole('button', { name: 'What changed?' })).toBeEnabled();
   });
 
-  test('a comment newer than the PR view\'s read is found after one fresh read', async ({ page }) => {
+  for (const late of [false, true]) test(`a comment newer than the PR view's read is found after one fresh read${late ? ', also when the screen shows that read a moment after it is back' : ''}`, async ({ page }) => {
     const NEW_URL = `${PR_URL}#discussion_r909`;
     const withNew = { ...basePrView, threads: [...basePrView.threads, { path: 'src/a.ts', line: 12, side: 'RIGHT' as const, resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: 'A brand new finding.', at: '2026-12-20T09:00:00Z', url: NEW_URL }] }] };
     const state = makeState();
@@ -513,6 +513,11 @@ test.describe('The chat shows the pull request', () => {
     });
     await page.goto('/#/workspaces/alpha/pulls');
     await expect(prPanel(page)).toBeVisible();
+    // The query library tells the screen about new data with a timer of 0 ms, so a busy browser can run that later.
+    if (late) await page.evaluate(() => {
+      const timer = window.setTimeout.bind(window);
+      window.setTimeout = ((run: TimerHandler, ms = 0, ...rest: unknown[]) => timer(run, ms || 25, ...rest)) as typeof window.setTimeout;
+    });
     // GitHub has the new comment now; the view still shows its earlier read.
     state.prDetail = withNew;
     sendFresh = true;
@@ -591,5 +596,134 @@ test.describe('The chat shows the pull request', () => {
     await expect.poll(() => state.detailRequests).toBeGreaterThan(0);
     await page.waitForTimeout(500);
     await expect(convo(page).getByTestId('chat-pr-card')).toHaveCount(0);
+  });
+
+  test('an Azure DevOps PR link and comment link in a chat answer become cards with Show and Merge now, and Show opens the PR view', async ({ page }) => {
+    const AZURE_PR_URL = 'https://dev.azure.com/org/My%20Project/_git/repo/pullrequest/562';
+    const AZURE_VS_URL = 'https://org.visualstudio.com/DefaultCollection/My%20Project/_git/repo/pullrequest/562?discussionId=12';
+    const AZURE_OTHER_URL = 'https://dev.azure.com/other/My%20Project/_git/repo/pullrequest/99';
+    const azureDetail = {
+      ...basePrView,
+      host: 'azure' as const,
+      editable: true,
+      azureStrategy: 'noFastForward' as const,
+      hostRepo: 'org/My Project/repo',
+      url: AZURE_PR_URL,
+      threads: [
+        {
+          path: 'src/a.ts',
+          line: 11,
+          side: 'RIGHT' as const,
+          resolved: false,
+          outdated: false,
+          comments: [
+            { author: 'alice', body: '**Preserve line locations.**\n\nCheck this line.', at: '2026-12-19T08:00:00Z', url: `${AZURE_PR_URL}?discussionId=12#comment-1` },
+          ],
+        },
+      ],
+      reviews: [],
+      issueComments: [],
+      checks: [{ group: 'Policies', name: 'Required review', state: 'success' as const }],
+    };
+    const state = makeState({
+      prList: { pullRequests: [{ host: 'azure', repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url: AZURE_PR_URL }], notes: [], pending: false },
+      prDetail: azureDetail,
+      entries: [
+        { kind: 'user', text: 'What is the Azure PR status?' },
+        {
+          kind: 'agent',
+          text: [
+            `Here is the pull request: [PR #562](${AZURE_PR_URL}).`,
+            `Alice left a comment at ${AZURE_VS_URL}.`,
+            `Another repo PR lives at ${AZURE_OTHER_URL}.`,
+          ].join('\n\n'),
+        },
+      ],
+    });
+    await mockApp(page, state);
+    await page.goto('/#/workspaces/alpha/chat');
+
+    const prCard = convo(page).getByTestId('chat-pr-card');
+    await expect(prCard).toBeVisible();
+    await expect(prCard).toContainText('#562');
+    await expect(prCard).toContainText('Read an answer as a page');
+    await expect(prCard).toContainText('1 passed');
+    await expect(prCard).toContainText('1 of 1 open');
+    await expect(prCard.getByRole('button', { name: 'Merge #562 into main by merge commit' })).toBeVisible();
+
+    const commentCard = convo(page).getByTestId('chat-pr-comment-card');
+    await expect(commentCard).toHaveCount(1);
+    await expect(commentCard).toContainText('alice');
+    await expect(commentCard).toContainText('a.ts line 11');
+    await expect(commentCard).toContainText('Preserve line locations.');
+
+    // Foreign Azure PR link stays plain.
+    await expect(convo(page).getByRole('link', { name: AZURE_OTHER_URL })).toBeVisible();
+
+    if (process.env.AZURE_PR_PICTURES) {
+      await page.screenshot({ path: process.env.AZURE_PR_PICTURES + '/azure-chat-card-light.png' });
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+      await page.screenshot({ path: process.env.AZURE_PR_PICTURES + '/azure-chat-card-dark.png' });
+      await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    }
+
+    // Show on the Azure PR card opens the PR view.
+    await prCard.getByRole('button', { name: 'Show pull request #562' }).click();
+    await expect(prPanel(page)).toBeVisible();
+    await expect(prPanel(page)).toContainText('Azure DevOps #562');
+
+    // Show on the Azure comment card opens Code at its line.
+    await commentCard.getByRole('button', { name: /Show comment/ }).click();
+    await expect(prPanel(page).getByRole('tab', { name: /Code/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(prPanel(page).locator('tr[data-new-line="11"]')).toHaveClass(/outline-primary/);
+  });
+
+  test('a general (non-file) Azure DevOps thread link renders a comment card and opens Comments', async ({ page }) => {
+    const AZURE_PR_URL = 'https://dev.azure.com/org/My%20Project/_git/repo/pullrequest/562';
+    const AZURE_GENERAL_URL = `${AZURE_PR_URL}?discussionId=20`;
+    const azureDetail = {
+      ...basePrView,
+      host: 'azure' as const,
+      editable: true,
+      azureStrategy: 'noFastForward' as const,
+      hostRepo: 'org/My Project/repo',
+      url: AZURE_PR_URL,
+      threads: [
+        {
+          path: '',
+          line: null,
+          side: 'RIGHT' as const,
+          resolved: false,
+          outdated: false,
+          comments: [
+            { author: 'carol', body: 'Looks good overall, one question on naming.', at: '2026-12-19T08:00:00Z', url: `${AZURE_PR_URL}?discussionId=20#comment-1` },
+          ],
+        },
+      ],
+      reviews: [],
+      issueComments: [],
+      checks: [],
+    };
+    const state = makeState({
+      prList: { pullRequests: [{ host: 'azure', repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url: AZURE_PR_URL }], notes: [], pending: false },
+      prDetail: azureDetail,
+      entries: [
+        { kind: 'user', text: 'Any general review comments?' },
+        { kind: 'agent', text: `Carol asked on the PR thread: ${AZURE_GENERAL_URL}.` },
+      ],
+    });
+    await mockApp(page, state);
+    await page.goto('/#/workspaces/alpha/chat');
+
+    const commentCard = convo(page).getByTestId('chat-pr-comment-card');
+    await expect(commentCard).toBeVisible();
+    await expect(commentCard).toContainText('carol');
+    await expect(commentCard).toContainText('#562');
+    await expect(commentCard).toContainText('Looks good overall, one question on naming.');
+
+    await commentCard.getByRole('button', { name: 'Show comment by carol' }).click();
+    await expect(prPanel(page)).toBeVisible();
+    await expect(prPanel(page).getByRole('tab', { name: /Comments/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(prPanel(page).locator('[data-highlighted="true"]')).toContainText('Looks good overall, one question on naming.');
   });
 });

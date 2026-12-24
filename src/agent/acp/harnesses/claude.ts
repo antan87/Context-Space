@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import type { QuotaStatusResponse } from '@agentclientprotocol/sdk/unstable';
 import { dirname, join } from 'node:path';
 import { REGISTERED_SERVER_NAMES } from '../../acp-mcp-config.js';
-import { classifyInstalledAgentError, detectClaudeCliStatus, hasClaudeAuthEnv } from '../../cliAvailability.js';
+import { classifyInstalledAgentError, detectClaudeCliStatus, hasClaudeAuthEnv } from '../../../harnesses/cliAvailability.js';
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { findBridged } from '../launch.js';
 import type { ConversationLimitStatus, ConversationLimitWindow, ConversationLimits } from '../../conversation-types.js';
@@ -27,6 +27,11 @@ export const claude: ChatHarness = {
     sessionMeta: () => ({ claudeCode: { options: {
       disallowedTools: REGISTERED_SERVER_NAMES.map((name) => `mcp__${name}`),
       mcpServersDelivery: 'argv',
+      // Blocking the tools still starts the person's own registration of ContextSpace beside this chat's server.
+      // Denying the servers keeps them from starting. Denials from every settings source add up, so theirs still count.
+      settings: { deniedMcpServers: REGISTERED_SERVER_NAMES.map((serverName) => ({ serverName })) },
+      // In the flag: the bridge's own choice needs Claude Code 2.1.327, and an older one would not start.
+      settingsDelivery: 'argv',
     } } }),
   },
   explainError: (error) => classifyInstalledAgentError('claude', error),

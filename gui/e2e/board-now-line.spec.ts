@@ -579,7 +579,6 @@ test.describe('an idle board does not keep a stale claim', () => {
     await page.clock.install({ time: new Date() });
     await routeNow(page, { now: { key: 'f1', by: 'claude', at: new Date().toISOString() } });
     await openBoard(page, true);
-    await expect(page.getByTestId('board-now-who')).toHaveText(/Claude · just now/).catch(() => undefined);
     await expect(main(page)).toContainText('Now');
     await page.clock.fastForward('02:21');
     await expect(main(page)).toHaveAttribute('title', /2 min ago/);

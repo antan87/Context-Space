@@ -3,7 +3,7 @@
  * The plan as markdown text, both ways.
  *
  * `exportPlanMarkdown` returns the header line and then the blocks verbatim, with `<!-- id -->` at the end of each item
- * and heading line; `core/workspace-db-exports` publishes it to `PLAN.md` and `contextspace-data.json`.
+ * and heading line; `core/database/workspace-db-exports` publishes it to `PLAN.md` and `contextspace-data.json`.
  *
  * `importPlanText` fills an EMPTY database from plan text (what the migration and the tests start from). It is not a
  * hand-edit import: that merges three ways and lives with publication.

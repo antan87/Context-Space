@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -19,7 +19,7 @@ import {
   stripContextSpaceEnvelopes,
 } from './conversation-room-relay.js';
 import { Conversations, withoutNotes } from './conversations.js';
-import { MCP_ROOM_TOKEN_FILE_ENV } from '../core/constants.js';
+import { MCP_ROOM_TOKEN_FILE_ENV } from '../utils/constants.js';
 import type { ConversationAgent } from './acp/catalogue.js';
 
 interface MockAgentHandle {
@@ -33,6 +33,12 @@ interface MockAgentHandle {
   stopCalls: number;
   setModeImpl?: (modeId: string) => Promise<void>;
 }
+
+/** Agents then start in the order they joined. While each reads its skills from disk first, a later one can overtake. */
+vi.mock('./conversation-commands.js', async (original) => ({
+  ...await original<typeof import('./conversation-commands.js')>(),
+  readWorkspaceSkillDescriptions: async () => new Map<string, string[]>(),
+}));
 
 function makeMockHandle(agent: ConversationAgent): MockAgentHandle {
   const adapter = new AcpCliAdapter({ executable: '', args: [], label: agent, contextSpaceMcp: false });
@@ -482,6 +488,20 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     expect(claudeRetryNotes).toContain('Codex parallel note');
     finishTurn(claude, 'Claude recovered');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+  });
+
+  it('does not switch to the mode chosen for the next answer in a workspace that is closing', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claude = handleFor('claude');
+    conversations.send(cwd, roomId, 'Work');
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    await conversations.changeMode(cwd, roomId, 'plan');
+    await conversations.whileClosingWorkspace(cwd, async () => {
+      finishTurn(claude, 'Done');
+      await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+      expect(claude.setModeCalls).toEqual([]);
+    });
   });
 
   it('gives every agent its own permission, so several can edit at once and changing one leaves the others alone', async () => {
@@ -962,6 +982,32 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const fallback = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     expect(fallback.get(cwd)).toMatchObject({ id: roomId, agent: 'claude', status: 'ended' });
     await fallback.dispose();
+  });
+
+  it('sums up a saved chat from its record, and reads the record again only when it changed', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    conversations.send(cwd, roomId, 'Keep the draft');
+    finishTurn(handles[0]!, 'Done');
+    await vi.waitFor(() => expect(conversations.summary(cwd)).toEqual({ title: 'Keep the draft', agent: 'Claude', status: 'ready' }));
+
+    // Another run of the app has no live room for this workspace, only the record.
+    await conversations.dispose();
+    const saved = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    const ended = { title: 'Keep the draft', agent: 'Claude', status: 'ended' };
+    const [roomFile] = readdirSync(join(records, 'rooms')).filter((name) => name.endsWith('.json'));
+    const record = join(records, 'rooms', roomFile!);
+    const written = new Date(2026, 0, 1);
+    utimesSync(record, written, written);
+    expect(saved.summary(cwd)).toEqual(ended);
+    writeFileSync(record, readFileSync(record, 'utf8').replace('Keep the draft', 'Lose the draft'), 'utf8');
+    utimesSync(record, written, written);
+    expect(saved.summary(cwd)).toEqual(ended);
+    utimesSync(record, written, new Date(2026, 0, 2));
+    expect(saved.summary(cwd)).toEqual({ ...ended, title: 'Lose the draft' });
+    rmSync(record);
+    expect(saved.summary(cwd)).toEqual({ ...ended, title: 'Claude' });
+    await saved.dispose();
   });
 
   it('gives an agent back the permission it had when it reconnects', async () => {
@@ -1573,13 +1619,21 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
       expect(codex.sent.length).toBe(2);
     });
     claude.adapter.emit('message', 'Quota ');
+    // The step's clock starts when it runs, not while it waits, and stops when it ends.
+    const clock = vi.spyOn(Date, 'now');
+    clock.mockReturnValue(1_000);
+    codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'pending', paths: ['src/a.ts'], kind: 'read' });
+    clock.mockReturnValue(5_000);
     codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'in_progress', paths: ['src/a.ts'], kind: 'read' });
+    clock.mockRestore();
     codex.adapter.emit('message', 'Codex between');
     claude.adapter.emit('message', 'exceeded.');
     claude.adapter.emit('error', new Error('Claude failed: Quota exceeded.'));
     claude.adapter.emit('turn_failed');
     claude.sent.at(-1)?.resolve();
+    const ended = vi.spyOn(Date, 'now').mockReturnValue(9_000);
     codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'completed', paths: ['src/a.ts'], kind: 'read' });
+    ended.mockRestore();
     finishTurn(codex, undefined);
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const entriesAfterSplit = conversations.get(cwd)!.entries;
@@ -1588,7 +1642,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     expect(claudeSplit.filter((e) => e.kind === 'notice' && e.text.includes('Quota exceeded.'))).toHaveLength(1);
     const codexToolEntries = entriesAfterSplit.filter((e) => e.kind === 'activity' && e.id === 'tool-1');
     expect(codexToolEntries).toHaveLength(1);
-    expect(codexToolEntries[0]).toMatchObject({ kind: 'activity', id: 'tool-1', status: 'completed' });
+    expect(codexToolEntries[0]).toMatchObject({ kind: 'activity', id: 'tool-1', status: 'completed', startedAt: 5_000, endedAt: 9_000 });
 
     // 4. Next participant changing-model publishes cleared activeParticipantId/activeTurnId so switchSequenceTurn succeeds.
     conversations.send(cwd, roomId, 'Busy next', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
@@ -2728,6 +2782,75 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(askCwd)?.room?.participants.find((p) => p.id === aCodexId)?.status).toBe('ended'));
     expect(conversations.get(askCwd)?.room?.pendingHops.find((h) => h.hopId === hopId)?.status).toBe('cancelled');
     expect(conversations.get(askCwd)?.room?.activeExchange?.hopsUsed).toBe(0);
+  });
+
+  it('keeps the words of each agent together when two write at the same time', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const [claude, codex] = handles as [MockAgentHandle, MockAgentHandle];
+    const written = () => conversations.get(cwd)!.entries.flatMap((entry) => (entry.kind === 'agent' || entry.kind === 'user' ? [entry.text] : [`(${entry.kind})`]));
+
+    conversations.send(cwd, roomId, 'Go', { targetParticipantIds: [claudeId, codexId], turnMode: 'parallel' });
+    for (const word of ['one', ' two', ' three']) {
+      claude.adapter.emit('message', word);
+      codex.adapter.emit('message', word.toUpperCase());
+    }
+    expect(written()).toEqual(['Go', 'one two three', 'ONE TWO THREE']);
+
+    // Its own step ends a message; what the other agent does in between does not.
+    claude.adapter.emit('activity', { id: 'read', title: 'Read', status: 'in_progress', paths: [], kind: 'read' });
+    codex.adapter.emit('message', ' FOUR');
+    claude.adapter.emit('message', 'after');
+    expect(written()).toEqual(['Go', 'one two three', 'ONE TWO THREE FOUR', '(activity)', 'after']);
+
+    // The next answer is a message of its own, also when the agent had the last word.
+    finishTurn(claude);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready'));
+    conversations.send(cwd, roomId, 'Again', { targetParticipantIds: [claudeId] });
+    codex.adapter.emit('message', ' FIVE');
+    claude.adapter.emit('message', 'new');
+    expect(written()).toEqual(['Go', 'one two three', 'ONE TWO THREE FOUR FIVE', '(activity)', 'after', 'Again', 'new']);
+    finishTurn(claude);
+    finishTurn(codex);
+  });
+
+  it('keeps the question and the answer so far when the app ends in the middle of an answer', async () => {
+    const saved = () => new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records).get(cwd)!;
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const { adapter } = handles[0]!;
+    const write = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      conversations.send(cwd, roomId, 'Build it');
+      expect(saved()).toMatchObject({ status: 'ended', entries: [{ kind: 'user', text: 'Build it' }] });
+
+      write.mockClear();
+      for (let n = 0; n < 100; n++) adapter.emit('message', 'x');
+      adapter.emit('activity', { id: 'run', title: 'Run', status: 'in_progress', paths: [], kind: 'execute' });
+      adapter.emit('approval_request', {
+        requestId: 'ask', card: { operation: 'edit', detailKind: 'text', detail: 'src/a.ts', unknown: false, allowOnce: true, scope: 'once' },
+      });
+      expect(write).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5_000);
+      // Once for all of that. Nothing runs in a saved chat, so it neither works on a step nor waits for an answer.
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(saved().entries).toMatchObject([
+        { kind: 'user' }, { kind: 'agent', text: 'x'.repeat(100) }, { kind: 'activity', status: 'stopped' }, { kind: 'permission', status: 'stopped' },
+      ]);
+      expect(conversations.get(cwd)!.entries[3]).toMatchObject({ status: 'waiting' });
+
+      // The app is closed in the usual way: the last words count too.
+      adapter.emit('message', 'the last words');
+      const closed = conversations.dispose();
+      expect(saved().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'the last words' });
+      await closed;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('works with fake-acp-agent.mjs for multi-agent join and send', async () => {

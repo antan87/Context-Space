@@ -4,7 +4,8 @@ import { CLI_NAME } from '../../brand.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from '../../components/ui/dialog.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
-import { useWorkspaceBackup, useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { useWorkspaceBackup } from './backupRequest.js';
+import { useWorkspaceRepositories } from '../changes/deliveryRequests.js';
 import { branchDrifts, switchBackCommand, type BranchDrift } from '../worktrees/branchDrift.js';
 
 // Browser storage can be missing, blocked or full; a mark must still render without it.

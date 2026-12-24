@@ -32,6 +32,8 @@ function makeWorld(overrides: Record<string, unknown> = {}) {
     commits: [{ subject: 'feat(backup): add the format', body: '' }], paused: 'false' as 'true' | 'false' | 'missing' | 'error',
     runs: [] as Array<Record<string, any>>, releases: new Set(['v2.31.1']), releaseAssets: {} as Record<string, string[]>,
     prs: [] as Pr[], checks: 'green' as 'green' | 'pending' | 'failed', npmVersions: new Set(['2.31.1']), npmLatest: '2.31.1',
+    // Tries of a job that GitHub gives no machine before one is found; `machine` is what GitHub says about the last one
+    machineTries: 0, tries: 1, machine: { steps: [] as unknown[], runner_id: 0, says: 'The job was not acquired by Runner of type hosted even after multiple attempts' }, runDone: true, movedTo: '',
     commitAgeMinutes: 60, pushRejected: false, remoteBranch: '' as string, branchMerged: true, mergeError: '', onSleep: [] as Array<(w: any) => void>, onWorkflowRun: undefined as undefined | ((w: any) => void),
     ...overrides,
   };
@@ -45,16 +47,17 @@ function makeCtx(world: World) {
   const logs: string[] = [];
   const unexpected = (tool: string, args: string[]) => Object.assign(new Error(`unexpected ${tool} ${args.join(' ')}`), { stderr: `unexpected ${tool} ${args.join(' ')}` });
 
-  const checkRuns = () => REQUIRED.map((name, index) => ({
+  const checkRuns = () => [...REQUIRED.map((name, index) => ({
     id: index + 1, name, head_sha: world.tip, app: { slug: 'github-actions' }, html_url: `https://x/${name}`,
     status: world.checks === 'pending' ? 'in_progress' : 'completed', conclusion: world.checks === 'failed' && index === 0 ? 'failure' : world.checks === 'pending' ? null : 'success',
-  }));
+  })), ...(world.tries <= world.machineTries ? [{ id: 100 + world.tries, name: 'security', head_sha: world.tip, app: { slug: 'github-actions' }, html_url: 'https://x/mac', status: 'completed', conclusion: 'cancelled' }] : [])];
 
   const git = async (args: string[], options?: { cwd?: string }) => {
     calls.push(['git', ...args]);
     const [command, ...rest] = args;
     const joined = args.join(' ');
     if (command === 'fetch') return '';
+    if (joined === 'ls-remote origin refs/heads/main') return `${world.movedTo || world.tip}\trefs/heads/main\n`;
     if (joined === 'rev-parse origin/main') return `${world.tip}\n`;
     if (joined === 'show origin/main:package.json') return JSON.stringify({ name: world.name, version: world.version });
     if (joined === 'ls-remote --tags --refs origin') return world.tags.map((t) => `${t.sha}\trefs/tags/v${t.version}`).join('\n');
@@ -113,6 +116,10 @@ function makeCtx(world: World) {
     if (args[0] === 'pr' && args[1] === 'list') {
       return JSON.stringify(world.prs.map(({ version, files, patch, ...rest }) => rest));
     }
+    if (/actions\/jobs\/1\d\d$/.test(joined)) return JSON.stringify({ run_id: 70, conclusion: 'cancelled', steps: world.machine.steps, runner_id: world.machine.runner_id });
+    if (/check-runs\/1\d\d\/annotations$/.test(joined)) return JSON.stringify([{ message: world.machine.says }]);
+    if (joined.endsWith('actions/runs/70')) return JSON.stringify({ run_attempt: world.tries, status: world.runDone ? 'completed' : 'in_progress' });
+    if (joined === 'run rerun 70 --failed --repo o/r') { world.tries += 1; return ''; }
     if (joined.includes('check-runs')) return checkRuns().map((run) => JSON.stringify(run)).join('\n');
     if (args[0] === 'pr' && args[1] === 'create') {
       // A brand-new PR: BLOCKED with no checks listed yet, as GitHub reports it for the first moments.
@@ -390,6 +397,55 @@ describe('ship: a whole release', () => {
     expect(result.code).toBe(0);
     const dispatch = calls.find((c) => c[0] === 'gh' && c[1] === 'workflow')!;
     expect(dispatch).toEqual(expect.arrayContaining(['version=2.31.1', `expected_sha=${TIP}`]));
+  });
+});
+
+describe('ship: a job that GitHub gave no machine', () => {
+  const prepared = { version: '2.32.0', releases: new Set(['v2.31.1']) };
+  const asked = (calls: string[][]) => calls.filter(([tool, a, b]) => tool === 'gh' && a === 'run' && b === 'rerun').length;
+
+  it('asks for it again until there is one, then goes on to release', async () => {
+    const { ctx, calls, logs } = setup({ ...prepared, machineTries: 2 });
+    const result = await ship(ctx, { pollMs: 1000, timeoutMs: 10_000 });
+    expect(asked(calls)).toBe(2);
+    expect(logs[0]).toBe('Next: ask for it again. GitHub had no machine for security on aaaaaaa.');
+    expect(calls.some(([tool, a, b]) => tool === 'gh' && a === 'workflow' && b === 'run')).toBe(true);
+    expect(result.code).toBe(3);
+  });
+
+  it('only waits while another job of the same run is still going, because GitHub refuses it then', async () => {
+    const { ctx, calls } = setup({ ...prepared, machineTries: 1, runDone: false });
+    expect((await ship(ctx, { pollMs: 1000, timeoutMs: 3000 })).code).toBe(3);
+    expect(asked(calls)).toBe(0);
+  });
+
+  it('gives up after a dozen tries, and says that the commit is not to blame', async () => {
+    const { ctx, calls } = setup({ ...prepared, machineTries: Infinity });
+    const result = await ship(ctx, FAST);
+    expect(result).toMatchObject({ code: 1, message: expect.stringContaining('Nothing is known to be wrong with the commit') });
+    expect(asked(calls)).toBe(11);
+  });
+
+  it.each([
+    ['a person or a newer push cancelled it', { steps: [], runner_id: 0, says: 'The run was canceled by @someone.' }],
+    ['it had a machine and was stopped on it', { steps: [{ name: 'Set up job' }], runner_id: 12, says: 'The job was not acquired by Runner of type hosted' }],
+  ])('stops as for any failed check when %s', async (_why, machine) => {
+    const { ctx, calls } = setup({ ...prepared, machineTries: 1, machine });
+    const result = await ship(ctx, FAST);
+    expect(result).toMatchObject({ code: 1, message: expect.stringContaining('security: cancelled') });
+    expect(asked(calls)).toBe(0);
+  });
+
+  it('stops when another check failed for real', async () => {
+    const { ctx, calls } = setup({ ...prepared, machineTries: 1, checks: 'failed' });
+    expect((await ship(ctx, FAST)).message).toContain('build: failure');
+    expect(asked(calls)).toBe(0);
+  });
+
+  it('does not ask for an old commit once main has moved: that would cancel the newest one\'s run', async () => {
+    const { ctx, calls } = setup({ ...prepared, machineTries: 1, movedTo: NEW_TIP });
+    expect((await ship(ctx, { pollMs: 1000, timeoutMs: 3000 })).code).toBe(3);
+    expect(asked(calls)).toBe(0);
   });
 });
 

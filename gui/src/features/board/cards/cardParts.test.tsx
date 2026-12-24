@@ -5,7 +5,7 @@ import { CardFrame } from '../../../design/index.js';
 import { brickPress, CardText, hasDragSelection } from './cardParts.js';
 
 /**
- * The shared pieces of a card, which moved out of BoardNodes.tsx (DS2b): what a press on a compact card does, and the
+ * The shared pieces of a card (DS2b): what a press on a compact card does, and the
  * classes of the card's frame in each state. The golden markup snapshots (cardMarkup.test.tsx) pin the whole cards.
  * There is no DOM in this test setup, so the press is tried with small stand-ins for the elements it asks about.
  */

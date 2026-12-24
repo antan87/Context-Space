@@ -45,6 +45,9 @@ afterEach(async () => {
   await rm(cwd, { force: true, recursive: true });
 });
 
+/** For tests with a real agent process: starting one takes over a second, the usual wait, when the computer is busy. */
+const AGENT_ANSWERS = { timeout: 10_000 };
+
 describe('conversation models and memory', () => {
   const config = (currentValue: string) => [{
     id: 'agent-model', category: 'model', type: 'select', name: 'Model', currentValue,
@@ -132,11 +135,11 @@ describe('conversation models and memory', () => {
     const live = new Conversations((agent) => fakeAgent(agent, ...(agent === 'claude' ? [] : ['--no-modes'])));
     try {
       const liveId = live.start(cwd, 'claude', null);
-      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }));
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }), AGENT_ANSWERS);
       live.send(cwd, liveId, 'Report Auto mode');
-      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Auto' }));
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Auto' }), AGENT_ANSWERS);
       live.start(cwd, 'codex', liveId);
-      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: null }));
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: null }), AGENT_ANSWERS);
     } finally {
       await live.dispose();
     }
@@ -166,13 +169,13 @@ describe('conversation permissions', () => {
     const live = new Conversations(() => harness);
     try {
       const liveId = live.start(cwd, 'codex', null);
-      await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'));
+      await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'), AGENT_ANSWERS);
       live.send(cwd, liveId, 'Withdraw permission');
       const findCard = () => live.get(cwd)?.entries.find((entry) => entry.kind === 'permission');
-      await vi.waitFor(() => expect(findCard()?.status).toBe('waiting'));
+      await vi.waitFor(() => expect(findCard()?.status).toBe('waiting'), AGENT_ANSWERS);
       await vi.waitFor(() => expect(live.get(cwd)?.entries).toContainEqual({
         kind: 'agent', text: 'Continuing without permission.',
-      }));
+      }), AGENT_ANSWERS);
       const card = findCard()!;
       expect(live.get(cwd)?.status).toBe('working');
       expect(() => live.answerPermission(cwd, liveId, card.requestId, 'allow'))
@@ -220,6 +223,39 @@ describe('conversation permissions', () => {
     expect(respond).not.toHaveBeenCalled();
     conversations.answerPermission(cwd, id, 'first', 'deny');
     expect(respond).toHaveBeenCalledExactlyOnceWith('first', 'deny');
+  });
+
+  it('gives no time to a step that is stopped before its turn, and says when a reply last got words', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      adapter.emit('message', 'One');
+      clock.mockReturnValue(31_000);
+      adapter.emit('message', ' two');
+      const view = conversations.get(cwd)!;
+      expect(view.entries.at(-1)).toMatchObject({ kind: 'agent', text: 'One two' });
+      expect(view.room!.entryMeta.at(-1)).toMatchObject({ createdAt: 1_000, updatedAt: 31_000 });
+      adapter.emit('activity', { id: 'waits', title: 'npm test', status: 'pending', paths: [], kind: 'execute' });
+      clock.mockReturnValue(91_000);
+      await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+      const stopped = conversations.get(cwd)!.entries.at(-1);
+      expect(stopped).toMatchObject({ kind: 'activity', id: 'waits', status: 'stopped' });
+      expect(stopped).not.toHaveProperty('startedAt');
+      expect(stopped).not.toHaveProperty('endedAt');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('stops the clock of a step that is stopped while it runs', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      adapter.emit('activity', { id: 'tests', title: 'npm test', status: 'in_progress', paths: [], kind: 'execute' });
+      clock.mockReturnValue(301_000);
+      await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+      expect(conversations.get(cwd)?.entries.at(-1)).toMatchObject({ kind: 'activity', id: 'tests', status: 'stopped', startedAt: 1_000, endedAt: 301_000 });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it.each(['stop', 'end', 'dispose', 'finish', 'disconnect'] as const)('stops every waiting request on %s', async (action) => {

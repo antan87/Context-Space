@@ -7,12 +7,13 @@
 import chalk from 'chalk';
 import ora from 'ora';
 
-import type { ProjectAnalysis, RepoInfo } from '../types.js';
+import type { ProjectAnalysis, RepoInfo, RepoState } from '../types.js';
 import {
   loadAnalysisCache,
   saveAnalysisCache,
-  getRepoFingerprint,
-} from '../core/analysis-cache.js';
+  analysisCacheKey,
+  readRepoState,
+} from './analysis-cache.js';
 import { detectTechStack } from './tech-stack.js';
 import { detectDependencies, detectProducedPackages, detectNuGetFeeds } from './detect-deps.js';
 import { detectPorts } from './detect-ports.js';
@@ -98,6 +99,8 @@ export interface CachedAnalysisResult {
   analyzed: string[];
   /** Names of repos whose cached analysis was reused. */
   reused: string[];
+  /** The state each repo was in just before it was analyzed, keyed by repo path. Leaves out a repo Git cannot read. */
+  states: Map<string, RepoState>;
 }
 
 /**
@@ -123,9 +126,15 @@ export async function analyzeAllReposCached(
 
   const spinner = ora('Analyzing projects...').start();
 
+  const states = new Map<string, RepoState>();
+  await Promise.all(repos.map(async (repo) => {
+    const state = await readRepoState(repo.path).catch(() => null);
+    if (state) states.set(repo.path, state);
+  }));
+
   for (let i = 0; i < repos.length; i++) {
     const repo = repos[i]!;
-    const fingerprint = await getRepoFingerprint(repo.path);
+    const fingerprint = analysisCacheKey(states.get(repo.path));
     const cached = cache.repos[repo.name];
 
     if (!options.force && fingerprint && cached && cached.fingerprint === fingerprint) {
@@ -169,7 +178,7 @@ export async function analyzeAllReposCached(
     spinner.succeed(`Analyzed ${chalk.bold(results.size)} projects`);
   }
 
-  return { analysis: results, analyzed, reused };
+  return { analysis: results, analyzed, reused, states };
 }
 
 // Re-export individual analyzers

@@ -12,15 +12,14 @@ import { cn } from '../../lib/utils.js';
 import { useDiffTokens } from './useDiffTokens.js';
 import { whenText } from '../plan/planView.js';
 import {
-  hostLabel, askAboutText, countChecks, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
+  hostLabel, askAboutText, countChecks, mergeStateFor, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
   type PullRequestThread, type PullRequestView,
   type MergeTarget,
 } from './pullRequests.js';
 import { pullRequestRequests, usePullRequestRequest, type OpenRequest, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { resolvePullRequestTarget } from './pullRequestLinks.js';
-
-type Tab = 'code' | 'comments' | 'checks';
+import type { PullRequestTab } from '../../../../src/shared/screen.js';
 /** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
 type Spot = { line: number; side: 'LEFT' | 'RIGHT' } | null;
 type GoTo = (path: string, spot: Spot) => void;
@@ -98,6 +97,9 @@ export function PullRequestsView({
   }, [current, view.data, view.isError, list.isError, onShownPrChange]);
   useEffect(() => () => { onShownPrChange?.(null); }, [onShownPrChange]);
 
+  // Here, above the pull request shown: it stays while another one is chosen and read, so a refusal is not lost.
+  const merge = useMergePullRequest(workspaceId);
+
   // An explicit Read again asks GitHub, past the server's few minutes of cache.
   const refresh = () => readPullRequestsAgain(queryClient, workspaceId);
 
@@ -139,7 +141,7 @@ export function PullRequestsView({
       {list.data.notes.filter(n => n.note.includes('Azure DevOps')).map(n => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
       {view.isPending ? <Loading text={`Reading #${current.number} from ${hostLabel(current.host)}`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
+          : <PullRequest workspaceId={workspaceId} merge={merge} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAt={view.dataUpdatedAt} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
   );
 }
@@ -161,13 +163,16 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
+function PullRequest({ workspaceId, merge, pr, readAt, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
   workspaceId: string;
+  merge: ReturnType<typeof useMergePullRequest>;
   pr: PullRequestView;
+  /** When the shown `pr` was read. */
+  readAt: number;
   refreshing: boolean;
   onRefresh: () => void;
-  /** Reads this pull request from GitHub again, past the few seconds it is kept. */
-  readAgain?: () => Promise<unknown>;
+  /** Reads this pull request from GitHub again, past the few seconds it is kept. Answers when its newest read was. */
+  readAgain?: () => Promise<{ dataUpdatedAt: number }>;
   onAsk?: Ask;
   canMerge: boolean;
   onOpenGoToFile?: () => void;
@@ -175,7 +180,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
   jump?: PullRequestJump | null;
   prRequest?: OpenRequest<PullRequestOpenRequest> | null;
 }) {
-  const [tab, setTab] = useState<Tab>('code');
+  const [tab, setTab] = useState<PullRequestTab>('code');
   const [file, setFile] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
   const [highlightedCommentUrl, setHighlightedCommentUrl] = useState<string | null>(null);
@@ -183,8 +188,10 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
   const [scrollSeq, setScrollSeq] = useState(0);
   const handledJumpRef = useRef(0);
   const handledRequestRef = useRef(0);
-  // A request whose comment is newer than this read: read once more before giving up on finding it.
-  const [readAgainFor, setReadAgainFor] = useState<{ id: number; done: boolean } | null>(null);
+  // A request whose comment is newer than this read: read once more before giving up on finding it. The read can be back
+  // a moment before `pr` holds it, so the request waits until what shows is that read (`until`), not until the read ends.
+  const [readAgainFor, setReadAgainFor] = useState<{ id: number; until: number | null } | null>(null);
+  const waitingForRead = readAgainFor !== null && (readAgainFor.until === null || readAt < readAgainFor.until);
   const readAgainStartedRef = useRef(0);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
@@ -205,7 +212,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     if (!jump || jump.seq === handledJumpRef.current || jump.repo !== pr.repo || jump.number !== pr.number) return;
     handledJumpRef.current = jump.seq;
     // A Go to file the person chose wins over a chat request still waiting on a fresh read.
-    if (readAgainFor && !readAgainFor.done) {
+    if (waitingForRead) {
       pullRequestRequests.discard(workspaceId);
       setReadAgainFor(null);
     }
@@ -214,7 +221,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     setSpot(jump.line ? { line: jump.line, side: 'RIGHT' } : null);
     setHighlightedCommentUrl(null);
     setJumpSeq(jump.seq);
-  }, [jump, pr.repo, pr.number, readAgainFor, workspaceId]);
+  }, [jump, pr.repo, pr.number, waitingForRead, workspaceId]);
 
   // Apply external request from chat cards or show_in_reader without stealing focus from the chat message box.
   useEffect(() => {
@@ -229,12 +236,13 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
       const id = prRequest.id;
       if (readAgainStartedRef.current === id) return;
       readAgainStartedRef.current = id;
-      setReadAgainFor({ id, done: false });
+      setReadAgainFor({ id, until: null });
       setTab(resolved.tab);
-      void readAgain!().finally(() => setReadAgainFor((state) => (state?.id === id ? { id, done: true } : state)));
+      const readUntil = (until: number) => setReadAgainFor((state) => (state?.id === id ? { id, until } : state));
+      void readAgain!().then((read) => readUntil(read.dataUpdatedAt), () => readUntil(0));
       return;
     }
-    if (missing && !readAgainFor?.done) return;
+    if (missing && waitingForRead) return;
     handledRequestRef.current = prRequest.id;
     setTab(resolved.tab);
     setFile(resolved.file);
@@ -243,7 +251,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     setJumpSeq(0);
     setScrollSeq((seq) => seq + 1);
     pullRequestRequests.acknowledge(workspaceId, prRequest.id);
-  }, [prRequest, pr, workspaceId, readAgain, readAgainFor]);
+  }, [prRequest, pr, workspaceId, readAgain, readAgainFor, waitingForRead]);
 
   // The file shown: the chosen one, even one GitHub did not list, else the first.
   const currentFilePath = file ?? pr.files[0]?.path ?? null;
@@ -254,7 +262,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
 
   // The person's own choice of tab or file wins over a chat request still waiting on a fresh read.
   const dropWaitingReveal = () => {
-    if (readAgainFor && !readAgainFor.done) {
+    if (waitingForRead) {
       pullRequestRequests.discard(workspaceId);
       setReadAgainFor(null);
     }
@@ -267,7 +275,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     setHighlightedCommentUrl(null);
   };
 
-  const tabs: Array<[Tab, string]> = [
+  const tabs: Array<[PullRequestTab, string]> = [
     ['code', `Code · ${pr.files.length + pr.filesMore} files`],
     ['comments', `Comments · ${commentCount}`],
     ['checks', `Checks · ${pr.checks.length + pr.checksMore}`],
@@ -289,7 +297,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
         </p>
       </header>
 
-      <Status workspaceId={workspaceId} pr={pr} counts={counts} open={open} canMerge={canMerge} />
+      <Status merge={merge} pr={pr} counts={counts} open={open} canMerge={canMerge} />
 
       <div role="tablist" aria-label="Pull request" className="flex gap-1 border-b border-border">
         {tabs.map(([id, label]) => (
@@ -312,12 +320,11 @@ function Count({ icon, n, words }: { icon: ReactNode; n: number; words: string }
   return <span className="inline-flex items-center gap-1" title={`${n} ${words}`}>{icon}<span>{n}</span><span className="sr-only"> {words}</span></span>;
 }
 
-function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: string; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number; canMerge: boolean }) {
+function Status({ merge, pr, counts, open, canMerge }: { merge: ReturnType<typeof useMergePullRequest>; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number; canMerge: boolean }) {
   const box = 'flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/60 px-3 py-1 text-sm';
   // Here, not in Merge now: a merge that GitHub made from other commits (or into another branch) says so in its
   // answer, and that must still show once the pull request reads as merged and Merge now is gone.
-  const merge = useMergePullRequest(workspaceId);
-  const mergeProblem = merge.isError && merge.variables?.hostRepo === pr.hostRepo && merge.variables.repo === pr.repo && merge.variables.number === pr.number ? merge.error.message : null;
+  const mergeProblem = mergeStateFor(merge, pr).problem;
   if (pr.state === 'MERGED') {
     return (
       <div className={box} data-testid="pull-request-status">
@@ -326,7 +333,14 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
       </div>
     );
   }
-  if (pr.state === 'CLOSED') return <p className={box} data-testid="pull-request-status"><CircleX className="size-4 text-muted-foreground" aria-hidden="true" />Closed without merging.</p>;
+  if (pr.state === 'CLOSED') {
+    return (
+      <div className={box} data-testid="pull-request-status">
+        <CircleX className="size-4 text-muted-foreground" aria-hidden="true" />Closed without merging.
+        {mergeProblem && <span role="alert" className="min-w-0 flex-1 text-xs text-destructive">{mergeProblem}</span>}
+      </div>
+    );
+  }
   const threads = pr.threads.length;
   const waits = waitsFor(pr, counts);
   const total = pr.checks.length;
@@ -347,26 +361,37 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
         pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes requested' : pr.reviewDecision === 'APPROVED' ? 'Approved' : 'Review required',
         pr.mergeState === 'BLOCKED' ? 'Blocked by policy' : 'Policies clear',
       ].filter(Boolean).join(' · ')}</span>}
-      {canMerge && pr.host !== 'azure' && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
+      <MergeNow pr={pr} merge={merge} canMerge={canMerge} />
     </div>
   );
 }
 
-/** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
-export function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null }) {
+const AZURE_STRATEGY_WORDS = { noFastForward: 'merge commit', squash: 'squash', rebase: 'rebase', rebaseMerge: 'rebase and merge commit' } as const;
+
+/**
+ * Merge now: an icon, then one more press to say yes. Not offered for a draft, a pull request with conflicts, archived
+ * work or a read-only reference; a merge already running, or why it was refused, still shows then.
+ */
+export function MergeNow({ pr, merge, canMerge }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; canMerge: boolean }) {
   // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
   // matches and the person is asked again; Yes sends only what was confirmed.
   const [asked, setAsked] = useState<MergeTarget | null>(null);
   const asking = sameMergeTarget(asked, pr);
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
-  if (pr.draft || pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return null;
-  const into = `#${pr.number} into ${pr.base}`;
-  if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
+  // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges.
+  // One merge at a time: while another pull request's runs, this one offers none, so its outcome is not lost.
+  const { pending, problem } = mergeStateFor(merge, pr);
+  const offered = canMerge && !merge.isPending && pr.editable !== false && !pr.draft && pr.mergeable !== 'CONFLICTING' && pr.mergeState !== 'DIRTY'
+    && (pr.host !== 'azure' || Boolean(pr.azureStrategy));
+  const into = `#${pr.number} into ${pr.base}${pr.host === 'azure' && pr.azureStrategy ? ` by ${AZURE_STRATEGY_WORDS[pr.azureStrategy]}` : ''}`;
+  if (pending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
+  const confirming = offered && asking;
+  if (!offered && !problem) return null;
   return (
     <span className="inline-flex items-center gap-0.5">
-      {problem && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={problem}>{problem}</span>}
-      {asking ? <>
+      {problem && !confirming && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={problem}>{problem}</span>}
+      {!offered ? null : confirming ? <>
         <span className="mr-1 text-xs text-foreground">Merge {into}?</span>
         <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { if (asked) merge.mutate(asked); setAsked(null); }} />
         <IconButton label="Don’t merge" icon={<X />} onClick={() => setAsked(null)} />

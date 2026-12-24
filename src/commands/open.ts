@@ -7,13 +7,13 @@ import chalk from 'chalk';
 import { execa } from 'execa';
 import { select, confirm, search } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces } from '../core/workspace/workspace.js';
 import { detectEditors } from '../utils/detect-editors.js';
-import { openInEditor } from '../utils/open-editor.js';
-import { promptSelectEditor } from '../utils/prompts.js';
-import { findSessions } from '../utils/session-finder.js';
-import { CLI_NAME } from '../core/constants.js';
+import { openInEditor } from '../harnesses/open-editor.js';
+import { promptSelectEditor } from './prompts.js';
+import { findSessions } from '../core/sessions/session-finder.js';
+import { CLI_NAME } from '../utils/constants.js';
 import { HARNESSES, isHarnessId } from '../harnesses/registry.js';
 
 /**

@@ -8,6 +8,8 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { gitStateFingerprint, reuseWhileGitStateIs } from './git-state.js';
 import { slugify } from './slug.js';
+import type { RepoBranches } from '../shared/commits.js';
+export type { RepoBranches } from '../shared/commits.js';
 
 /** Ensures `BatchMode=yes` is present on an SSH command string without dropping existing flags. */
 export function withBatchModeSsh(command: string): string {
@@ -173,7 +175,7 @@ export async function gitFetch(repoPath: string): Promise<void> {
  * Tries several strategies in order of authority so that repos without an
  * `origin/main`/`origin/master` remote branch — including remote-less local
  * repos — resolve to a real, checkout-able branch instead of a blind `'main'`
- * (which would make {@link import('../core/worktree.js')} fail with
+ * (which would make {@link import('../core/workspace/worktree.js')} fail with
  * `fatal: invalid reference: main`):
  *
  * 1. `origin/HEAD` symbolic-ref — authoritative, set at clone time.
@@ -261,14 +263,6 @@ async function findDefaultBranch(repoPath: string): Promise<string> {
 
   // 5. Last resort — assume main.
   return 'main';
-}
-
-/** Local and origin branches of a repository. */
-export interface RepoBranches {
-  /** Local branch names. */
-  local: string[];
-  /** Branches on origin (without the `origin/` prefix, `origin/HEAD` excluded). */
-  remote: string[];
 }
 
 /**

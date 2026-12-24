@@ -91,24 +91,47 @@ export function isVersionOnlyDiff(patch, expectedVersion) {
   return expectedVersion === undefined || added[0] === expectedVersion;
 }
 
+/** How often a job that GitHub gave no machine is asked for, counting the first time. Each try takes about 15 minutes. */
+export const MACHINE_TRIES = 12;
+
 /**
- * Turn per-check results (from evaluateRequiredChecks) into green, pending or failed.
+ * GitHub has few Mac machines. A job that gets none within about 15 minutes ends as "cancelled": nothing of it ran, so it says
+ * nothing about the commit. Only GitHub's own word for it counts; a job that a person or a newer push cancelled has none.
+ */
+export function neverGotAMachine(job, annotations) {
+  return job?.conclusion === 'cancelled' && Array.isArray(job.steps) && job.steps.length === 0 && !job.runner_id
+    && annotations.some((message) => /not acquired by Runner/i.test(message));
+}
+
+/**
+ * Turn per-check results (from evaluateRequiredChecks) into green, pending, failed or no-machine.
  * A check that has not appeared yet is pending for a grace period after the commit
  * landed, because GitHub creates check runs a little after the push.
+ *
+ * machineless: { [check name]: { runId, attempt, runDone } } for the jobs that never got a machine. When those are all that
+ * is wrong, their runs can be asked for again: `no-machine`, with the runs that have ended. A run that is still going cannot be.
  */
-export function classifyChecks(results, { commitAgeMinutes = 0, graceMinutes = 30 } = {}) {
+export function classifyChecks(results, { commitAgeMinutes = 0, graceMinutes = 30, machineless = {} } = {}) {
   if (!Array.isArray(results) || results.length === 0) {
     return { state: 'failed', problems: ['No required-check results could be read.'] };
   }
   const problems = [];
+  const runs = new Map();
   let pending = false;
   for (const { name, ok, reason } of results) {
     if (ok) continue;
+    const asked = machineless[name];
+    if (asked) {
+      if (!asked.runDone) pending = true;
+      else runs.set(asked.runId, { runId: asked.runId, attempt: asked.attempt, names: [...(runs.get(asked.runId)?.names ?? []), name] });
+      continue;
+    }
     const notYet = /^still /.test(reason) || reason === 'missing' || reason === 'no result for this exact SHA';
     if (notYet && (reason.startsWith('still ') || commitAgeMinutes < graceMinutes)) pending = true;
     else problems.push(`${name}: ${reason}`);
   }
   if (problems.length > 0) return { state: 'failed', problems };
+  if (runs.size > 0) return { state: 'no-machine', problems: [], runs: [...runs.values()] };
   return { state: pending ? 'pending' : 'green', problems: [] };
 }
 
@@ -160,10 +183,10 @@ function releasePrProblems(pr, { latestVersion }) {
  * - releaseExists: a GitHub Release exists for main's version
  * - commits: [{ subject, body }] on main since the latest tag
  * - releasePr: null or { number, headRef, title, version, files, diffVersionOnly, state }
- * - tipChecks: { state: 'green'|'pending'|'failed', problems } for the tip of main
+ * - tipChecks: { state: 'green'|'pending'|'failed'|'no-machine', problems, runs } for the tip of main
  * - requestedBump: 'patch'|'minor'|'major' when the caller chose it
  *
- * Returns { action: 'stop'|'wait'|'done'|'dispatch'|'create-release-pr'|'merge-release-pr'|'close-release-pr', ... }
+ * Returns { action: 'stop'|'wait'|'done'|'dispatch'|'create-release-pr'|'merge-release-pr'|'close-release-pr'|'ask-again', ... }
  */
 export function decideNextStep(facts) {
   const { paused, inFlightRuns = [], mainVersion, tipSha, latestTag, releaseExists, commits = [], releasePr, tipChecks, requestedBump } = facts;
@@ -184,6 +207,13 @@ export function decideNextStep(facts) {
 
   const dispatchable = (extra = {}) => {
     if (tipChecks?.state === 'pending') return wait('main-checks', `Required checks on ${tipSha.slice(0, 7)} are still running.`);
+    if (tipChecks?.state === 'no-machine') {
+      const names = tipChecks.runs.flatMap((run) => run.names).join(', ');
+      if (tipChecks.runs.some((run) => run.attempt >= MACHINE_TRIES)) {
+        return stop('no-machine', `GitHub had no machine for ${names} on ${tipSha.slice(0, 7)} in ${MACHINE_TRIES} tries. Nothing is known to be wrong with the commit. Run the command again later.`);
+      }
+      return { action: 'ask-again', tipSha, runs: tipChecks.runs, reason: `GitHub had no machine for ${names} on ${tipSha.slice(0, 7)}.` };
+    }
     if (tipChecks?.state !== 'green') {
       return stop('checks-failed', `Required checks on ${tipSha.slice(0, 7)} are not green:\n  - ${(tipChecks?.problems ?? ['unknown']).join('\n  - ')}`);
     }

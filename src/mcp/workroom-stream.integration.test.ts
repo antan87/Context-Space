@@ -10,10 +10,10 @@ import { PinnedWorkroomClient } from '../workrooms/client.js';
 import { WorkroomAuthorizationError, WORKROOM_SCHEMA_VERSION } from '../workrooms/contracts.js';
 import { evaluateMilestoneStatus } from '../workrooms/milestones.js';
 import { app } from '../server.js';
-import * as configModule from '../core/config.js';
-import * as workroomManager from '../workrooms/manager.js';
-import * as workspace from '../core/workspace.js';
-import { resolveWorkspaceChatLedger } from '../core/constants.js';
+import * as configModule from '../core/workspace/config.js';
+import * as workroomCredential from '../workrooms/active-credential.js';
+import * as workspace from '../core/workspace/workspace.js';
+import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import type { NexusFlowConfig } from '../types.js';
 
 const cleanupPaths: string[] = [];
@@ -123,7 +123,7 @@ describe('Connected Workroom Stream Integration', () => {
 
     // Provide the pinned client with hostAgentToken (agent authority)
     const agentClient = new PinnedWorkroomClient(host.url, host.certificateFingerprint, host.hostAgentToken);
-    vi.spyOn(workroomManager, 'loadPinnedWorkroomClientForWorkspace').mockResolvedValue(agentClient);
+    vi.spyOn(workroomCredential, 'loadPinnedWorkroomClientForWorkspace').mockResolvedValue(agentClient);
 
     const postTool = findTool('post_workroom_handoff')!;
     const readTool = findTool('read_workroom_stream')!;

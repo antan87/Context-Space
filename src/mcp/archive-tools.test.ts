@@ -10,12 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { enabledTools, findTool } from './tools.js';
 import { routeConsoleToStderr } from './server.js';
-import * as archive from '../core/archive.js';
-import * as workspace from '../core/workspace.js';
+import * as archive from '../workspaces/archive.js';
+import * as workspace from '../core/workspace/workspace.js';
 import type { NexusFlowConfig } from '../types.js';
 
-vi.mock('../core/archive.js');
-vi.mock('../core/workspace.js');
+vi.mock('../workspaces/archive.js');
+vi.mock('../core/workspace/workspace.js');
 
 const config = { version: '1.0', devDir: '/dev', workspacesDir: '/dev/workspaces', defaultAssistant: null, scanDepth: 2 } as NexusFlowConfig;
 const text = (result: { content: { text: string }[] }) => result.content[0]!.text;

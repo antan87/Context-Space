@@ -1,20 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { openCommand } from './open.js';
-import * as config from '../core/config.js';
-import * as workspace from '../core/workspace.js';
+import * as config from '../core/workspace/config.js';
+import * as workspace from '../core/workspace/workspace.js';
 import * as detectEditorsModule from '../utils/detect-editors.js';
-import * as promptsModule from '../utils/prompts.js';
-import * as sessionFinder from '../utils/session-finder.js';
+import * as promptsModule from './prompts.js';
+import * as sessionFinder from '../core/sessions/session-finder.js';
 import * as inquirerPrompts from '@inquirer/prompts';
 import { execa } from 'execa';
 
 vi.mock('execa');
-vi.mock('../core/config.js');
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/config.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../utils/detect-editors.js');
-vi.mock('../utils/open-editor.js');
-vi.mock('../utils/prompts.js');
-vi.mock('../utils/session-finder.js');
+vi.mock('../harnesses/open-editor.js');
+vi.mock('./prompts.js');
+vi.mock('../core/sessions/session-finder.js');
 vi.mock('@inquirer/prompts');
 
 describe('openCommand with Pi assistant', () => {

@@ -7,7 +7,7 @@
 
 import type { Hono, Context, Handler } from 'hono';
 import { z } from 'zod';
-import { GoToFileError, MAX_FACTS, listRepoFiles, readFileFacts } from '../core/go-to-file.js';
+import { GoToFileError, MAX_FACTS, listRepoFiles, readFileFacts } from '../core/documents/go-to-file.js';
 
 /** Mounted behind the server's existing local-origin boundary. */
 export function registerGoToFileRoutes(app: Hono, resolveWorkspace: (id: string) => Promise<string | null>) {

@@ -25,13 +25,13 @@ export const MIGRATED_BACKEND_FILES = [
   'src/utils/errors.ts',
   'src/utils/workflows.ts',
   'src/orchestration/runner.ts',
-  'src/utils/terminal-launch.ts',
-  'src/core/perf-counters.ts',
-  'src/utils/session-finder.ts',
+  'src/harnesses/terminal-launch.ts',
+  'src/core/app/perf-counters.ts',
+  'src/core/sessions/session-finder.ts',
   'src/utils/pi-sessions.ts',
   'src/core/plugins/loader.ts',
   'src/core/plugins/index.ts',
-  'src/core/attention.ts',
+  'src/core/questions/attention.ts',
   'src/commands/handoff.ts',
 ];
 

@@ -1,4 +1,4 @@
-import { useOpenChatFacts } from '../../lib/api/queries.js';
+import { useOpenChatFacts } from './attentionRequests.js';
 import type { Feature, ProgressFacts } from '../../types.js';
 import { threadSummary, type ThreadSummary } from './chatThreads.js';
 import { useFloatingChat } from './floatingChatStore.js';

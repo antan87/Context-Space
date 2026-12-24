@@ -1,0 +1,89 @@
+# Every browser test on Windows. It runs after each merge to main, and a release needs it to have passed on the exact commit
+# (.github/release-required-checks.json). Pull requests run a short list instead: gui-e2e-windows-short in ci.yml.
+name: Browser tests on Windows
+
+concurrency:
+  group: browser-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+  # For a branch that changes something Windows does differently
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gui-e2e:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shard: '1/6'
+          - os: windows-latest
+            shard: '2/6'
+          - os: windows-latest
+            shard: '3/6'
+          - os: windows-latest
+            shard: '4/6'
+          - os: windows-latest
+            shard: '5/6'
+          - os: windows-latest
+            shard: '6/6'
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install GUI Dependencies
+        run: npm ci --prefix gui
+
+      # board-database.spec.ts and documents-page.spec.ts import compiled backend modules from dist/.
+      - name: Build Backend
+        run: npm run build:backend
+
+      # Built once, so no page load has to compile the source. Development mode keeps React's own checks (StrictMode).
+      - name: Build GUI
+        env:
+          NODE_ENV: development
+        run: npm run build:e2e --prefix gui -- --outDir "${{ runner.temp }}/e2e-gui"
+
+      - name: Install Playwright Browsers
+        working-directory: gui
+        run: npx playwright install chromium
+
+      - name: Run GUI E2E Tests
+        working-directory: gui
+        env:
+          E2E_DIST: ${{ runner.temp }}/e2e-gui
+          # The app with its animations, as most people see it. Pull requests test it without them, which is faster.
+          E2E_MOTION: full
+          # One worker, to avoid contention for the machine's CPU
+          PLAYWRIGHT_WORKERS: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: npx playwright test --grep-invert @dev-server --shard=${{ matrix.shard }}
+
+      # These load the app's source in the page, so they need the development server
+      - name: Run development server E2E
+        if: matrix.shard == '1/6'
+        working-directory: gui
+        env:
+          E2E_MOTION: full
+          PLAYWRIGHT_WORKERS: '1'
+        run: npx playwright test --grep @dev-server

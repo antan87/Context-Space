@@ -5,7 +5,7 @@
  * It is one small file, `.contextspace/workspace-db-switch.json`, absent by default. While it is there, every writer of
  * the old files (PLAN.md through the plan store, the Board file, Now, the seen files, the plan checks in state.json)
  * refuses and says why: a write to an old file would be lost or would split the workspace in two. With the switch `on`,
- * the app, CLI and MCP read and write the database instead (core/workspace-db-app `storeOf`). Its states:
+ * the app, CLI and MCP read and write the database instead (core/database/workspace-db-app `storeOf`). Its states:
  * - `moving`: a move started and has not finished (or was interrupted). `ctxspace plan migrate` finishes or undoes it.
  * - `on`: the move finished.
  * - `restoring`: `ctxspace plan restore` started and has not finished. Running it again finishes it.
@@ -14,12 +14,13 @@
  * right before they write. A switch file that cannot be read still counts as on: the guard fails closed.
  *
  * Its presence in a backend's code (`dist/core/workspace-db-switch.js`) is also how `plan migrate` tells a ContextSpace
- * that knows the database from an older one that would keep writing the old files.
+ * that knows the database from an older one that would keep writing the old files. So this file stays here, beside the
+ * folders of `core`: ContextSpaces that are already installed look for it at this path.
  */
 
 import { lstatSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 
 /** Where the switch lives, relative to the workspace root (always with `/`). */
 export const SWITCH_FILE = '.contextspace/workspace-db-switch.json';

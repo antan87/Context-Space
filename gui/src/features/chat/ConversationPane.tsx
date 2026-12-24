@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
@@ -16,14 +16,15 @@ import {
   type RoomParticipantSnapshot,
   type RoomTurnMode,
 } from '../../../../src/agent/conversation-types.js';
-import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
+import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
 import {
-  Button, Card, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
+  Button, Composer, IconButton, Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
   needsSurface,
 } from '../../design/index.js';
-import { useLaunchTerminal, useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { useLaunchTerminal } from './launchTerminal.js';
+import { useWorkspaceRepositories } from '../changes/deliveryRequests.js';
 import { DRAFT_LENGTH_MESSAGE, isDraftRecovery, MAX_DRAFT_LENGTH, withoutDraft, workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { repoName } from '../../lib/status.js';
 import type { Feature } from '../../types.js';
@@ -34,11 +35,11 @@ import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { AgentPills } from './AgentPills.js';
 import { AgentSign } from './AgentSign.js';
-import { agentLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
-import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
-import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { canChooseMode, chosenMode, modeLabel } from './agentLook.js';
+import { PendingHopsBar } from './AgentMessageHandoffs.js';
+import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, reopenCodeWindow, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
-import { browserPath, goToWorkspace, parseWorkspacePath } from './chatRoute.js';
+import { browserPath, goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from './chatRoute.js';
 import { usePullRequests } from '../pulls/pullRequests.js';
 import {
   matchWorkspacePullRequestLink,
@@ -47,6 +48,7 @@ import {
   type WorkspacePullRequestLink,
 } from '../pulls/pullRequestLinks.js';
 import { ChatPullRequestCard } from '../pulls/ChatPullRequestCard.js';
+import { PullRequestCardsActive } from '../pulls/pullRequestCardsActive.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ModeOption } from './ModeOption.js';
@@ -63,13 +65,19 @@ import { droppedFiles, FILE_COUNT_MESSAGE, madeFiles, pastedFiles, useFileUpload
 import { changeConversationDraft, conversationDraftState, hasDraft, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
-import { conversationAvailability, conversationTitle, messageTopic } from './conversationViewState.js';
+import { conversationAvailability } from './conversationViewState.js';
+import { conversationTitle, messageTopic } from '../../../../src/agent/conversation-summary.js';
 import { useConversationAgents } from './useConversationAgents.js';
 import { resumeCandidate } from './chatLimits.js';
 import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
-import { groupWork } from './chatWork.js';
-import { WorkRun } from './WorkRun.js';
+import { currentStep, groupWork, stepLabel, turnWork, type TurnWork } from './chatWork.js';
+import { StepsButton, StepsLine } from './StepsLine.js';
+import { useNewestFirst } from './useNewestFirst.js';
+import { ChatMessage } from './ChatMessage.js';
+import { messageHandoff } from './messageHandoff.js';
+import { useReplaceAddress } from '../../lib/useReplaceAddress.js';
+import { useSteadyCallback } from '../../lib/useSteadyCallback.js';
 import { AgentWorking } from './AgentWorking.js';
 
 const NO_FILES: ConversationFile[] = [];
@@ -123,6 +131,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const path = conversationPath(workspace.branchName);
   const location = useLocation();
   const navigate = useNavigate();
+  const replaceAddress = useReplaceAddress();
   const pickerRequest = useRef<string>(undefined);
   const resumeRequest = useRef<string>(undefined);
   const launchTerminal = useLaunchTerminal();
@@ -161,7 +170,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const prList = usePullRequests(workspace.branchName, active);
   const workspacePrs = useMemo(() => prList.data?.pullRequests ?? [], [prList.data?.pullRequests]);
   const openPr = useMemo(() => (archived ? null : (workspacePrs.find((p) => p.state === 'OPEN') ?? null)), [archived, workspacePrs]);
-  const openPullRequest = useCallback((target: PullRequestOpenRequest) => {
+  const openPullRequest = useSteadyCallback((target: PullRequestOpenRequest) => {
     // A file still being located would open over the PR view when it answers: this newer request wins.
     invalidateReferenceIntent();
     pullRequestRequests.open(workspace.branchName, target);
@@ -170,7 +179,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (here?.workspace !== workspace.branchName || here.section !== 'pulls') {
       goToWorkspace(navigate, workspace.branchName, 'pulls');
     }
-  }, [navigate, workspace.branchName]);
+  });
   const [askedChipsByConv, setAskedChipsByConv] = useState<Record<string, ReadonlySet<string>>>({});
   const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
@@ -221,8 +230,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const arrived = useRef<{ id: string; from: number } | null>(null);
   if (snapshot && arrived.current?.id !== snapshot.id) arrived.current = { id: snapshot.id, from: snapshot.entries.length };
   const isNew = (index: number) => arrived.current !== null && index >= arrived.current.from;
-  // Runs of tool calls fold into one line; these are the ones the person opened.
-  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
   const [openHelpers, setOpenHelpers] = useState<ReadonlySet<string>>(() => new Set());
   const snapshotId = snapshot?.id ?? null;
   const [openSubagentState, setOpenSubagentState] = useState<{ id: string | null; sessionId: string | null }>({ id: null, sessionId: null });
@@ -416,6 +423,42 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   // Seen working (even while it waits for an answer), the turn's clock starts now.
   const workingSince = snapshot?.status === 'working' ? turnStarted(snapshot.turnId) : undefined;
   const waitingForAnswer = snapshot?.entries.some(isWaitingForPerson);
+  // An agent's steps in a turn are one line: while it works, the working line; after that, a line under its last words.
+  const turns = useMemo(() => snapshot ? turnWork(snapshot.entries, snapshot.room?.entryMeta) : [], [snapshot]);
+  const workingLinesFor = connection !== 'open' ? null
+    : isMultiAgentChat && activelyWorkingParticipants.length > 0 ? new Set(activelyWorkingParticipants.map((p) => p.id))
+      : snapshot?.status === 'working' ? 'everyone' : null;
+  const isLive = (turn: TurnWork) => turn.latest && workingLinesFor !== null && (workingLinesFor === 'everyone' || workingLinesFor.has(turn.participantId ?? ''));
+  const liveTurn = (participantId?: string) => turns.findLast((turn) => isLive(turn) && (participantId === undefined || turn.participantId === participantId));
+  const runningStep = (turn: TurnWork | undefined) => turn && currentStep(turn.steps)?.step;
+  const stepWords = (turn: TurnWork | undefined) => {
+    const step = runningStep(turn);
+    return step && stepLabel(step);
+  };
+  const here = parseWorkspacePath(location.pathname);
+  const stepsOpen = here?.workspace === workspace.branchName && here.section === 'steps' && !isCodeWindowOpen(workspace.branchName);
+  const openTurnKey = stepsOpen ? (turns.find((turn) => turn.key === new URLSearchParams(location.search).get('turn')) ?? turns.at(-1))?.key : undefined;
+  function toggleSteps(turn: TurnWork): void {
+    // A file still being located would open over the steps when it answers: this newer request wins.
+    invalidateReferenceIntent();
+    if (turn.key === openTurnKey) {
+      goToWorkspace(navigate, workspace.branchName, stepsReturnSection(location.state));
+      if (stepsReturnToReview(location.state)) reopenCodeWindow(workspace.branchName);
+      return;
+    }
+    // Review can lie over the steps: then what was there before them is still what to go back to.
+    const onSteps = here?.workspace === workspace.branchName && here.section === 'steps';
+    const reviewOpen = isCodeWindowOpen(workspace.branchName);
+    if (reviewOpen) closeCodeWindow(workspace.branchName, null);
+    goToSteps(navigate, workspace.branchName, turn.key,
+      onSteps ? stepsReturnSection(location.state) : here?.workspace === workspace.branchName ? here.section : 'chat',
+      onSteps ? stepsReturnToReview(location.state) : reviewOpen);
+  }
+  const stepsButton = (turn: TurnWork | undefined) => turn
+    && <StepsButton count={turn.steps.length} open={turn.key === openTurnKey} onToggle={() => toggleSteps(turn)} />;
+  const turnLines = (from: number, to = from) => turns
+    .filter((turn) => turn.lastIndex >= from && turn.lastIndex <= to && !isLive(turn))
+    .map((turn) => <StepsLine key={turn.key} turn={turn} name={isMultiAgentChat ? turn.agentLabel : undefined} open={turn.key === openTurnKey} onToggle={() => toggleSteps(turn)} />);
   const draftKey = !selecting && snapshot && !roomEnded ? snapshot.id : 'unassigned';
   const draftAgentId = draftKey === 'unassigned' ? undefined : snapshot?.agent;
   const draftRecipient = draftAgentId ? name : undefined;
@@ -430,6 +473,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }, setError);
   const draftUploads = uploads.filter((upload) => upload.draftKey === draftKey);
   const hasMessage = Boolean(draft.trim() || draftFiles.length) && draftUploads.length === 0;
+  /** An agent can be started, but not at this moment. */
+  const startsLater = pending || draftUploads.length > 0 || connection !== 'open';
   const canAttach = known && !archived && connection === 'open' && (selecting || (snapshot !== null && !roomEnded));
   const parsedDraftMentions = participants.length > 0
     ? parseMentionTargets(draft, orderedParticipants)
@@ -522,12 +567,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }, [convKey]);
 
   // Files and pictures in a reply: the agent names them by path, from the workspace folder.
+  const openMessageFile = useSteadyCallback((path: string, line?: number) => { void openFile({ path, line }); });
   const fileLinks = useMemo<MarkdownDocumentLinks>(() => ({
     workspaceRoot: workspace.workspacePath,
     resolveReferences: true,
     fileUrl: (file) => documentFileUrl(workspace.branchName, file),
-    onOpenFile: (file, line) => { void openFile({ path: file, line }); },
-  }), [workspace.workspacePath, workspace.branchName, openFile]);
+    onOpenFile: openMessageFile,
+  }), [workspace.workspacePath, workspace.branchName, openMessageFile]);
+  const chatItems = useMemo(() => groupWork(snapshot?.entries ?? []), [snapshot?.entries]);
+  const drawFrom = useNewestFirst(messages, snapshot?.id ?? null, chatItems.length, active);
   const filesMade = useMemo(() => madeFiles(snapshot?.entries ?? [], workspace.workspacePath), [snapshot?.entries, workspace.workspacePath]);
 
   const renderPrCards = useCallback((hrefs: string[]) => {
@@ -548,14 +596,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             key={link.url}
             workspaceId={workspace.branchName}
             link={link}
-            active={active}
             canMerge={!archived}
             onShow={openPullRequest}
           />
         ))}
       </>
     );
-  }, [workspacePrs, workspace.branchName, active, archived, openPullRequest]);
+  }, [workspacePrs, workspace.branchName, archived, openPullRequest]);
 
   /**
    * A message the ended conversation never sent goes back to the message box, after what is there.
@@ -645,9 +692,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }
     // The request is used once. Take it off the history entry, so Back to it after this pane was
     // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
-    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
-      { replace: true, state: { ...location.state, newConversation: undefined } });
-  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, newConversation: undefined });
+  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, replaceAddress]);
 
   // Resume in chat from a past session's transcript: open it here once, unless a turn is still running.
   useEffect(() => {
@@ -656,8 +703,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (!active || connection !== 'open' || !known || pending || asked?.workspace !== workspace.branchName
         || typeof asked.agent !== 'string' || typeof asked.sessionId !== 'string' || resumeRequest.current === location.key) return;
     resumeRequest.current = location.key;
-    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
-      { replace: true, state: { ...location.state, resumeSession: undefined } });
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, resumeSession: undefined });
     if (snapshot && snapshot.status !== 'ready' && snapshot.status !== 'ended') {
       setError('Finish or stop the current turn, then resume that session again.');
       return;
@@ -666,7 +713,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     void act({ action: 'start', agent: asked.agent, id: snapshot?.id ?? null, resume: { sessionId: asked.sessionId } });
     // `act` is recreated each render; the request is guarded by its history entry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, connection, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
+  }, [active, connection, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, replaceAddress]);
 
   function chooseAgain() {
     if (snapshot) setPicker({ previous: snapshot.id });
@@ -856,6 +903,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       }
     });
   }
+
+  const prefillReview = useSteadyCallback((peerId: string, peerAlias: string, author: string) => {
+    setTargetAll(false);
+    if (peerId !== focusedParticipantId) focusParticipant(peerId);
+    fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
+  });
+  const dismissAgent = useSteadyCallback((participantId: string) => { void act({ action: 'remove', participantId }); });
+  // Every message has these buttons, so what is on the way to the person is drawn before they are.
+  const handoffDisabled = useDeferredValue(participants.length > 1 && (connection !== 'open' || pending));
 
   function handleJoin(options: JoinOptions) {
     return act({ action: 'join', ...options }, (result) => {
@@ -1052,14 +1108,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         setOpenLauncherAgentId(dropped);
       }}
       className={`flex h-full min-h-0 min-w-0 flex-col bg-card ${dropHover ? 'ring-2 ring-inset ring-primary' : ''}`}>
-      <header className="@container shrink-0 border-b border-border px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <h2 className="min-w-0 flex-1 truncate text-base font-semibold">
+      {/* Two slim lines, so the messages keep the room: whose chat this is, and where the work stands. */}
+      <header className="@container shrink-0 border-b border-border px-4 py-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={selecting ? undefined : title}>
             {selecting ? 'New conversation' : title}
           </h2>
           {snapshot && !selecting && participants.length > 0 && (
             <AgentPills
-              className="order-last w-full @min-[600px]:order-none @min-[600px]:w-auto @min-[600px]:max-w-2/3 @min-[600px]:justify-end"
+              className={participants.length > 1
+                ? 'order-last w-full @min-[600px]:order-none @min-[600px]:w-auto @min-[600px]:max-w-2/3 @min-[600px]:justify-end'
+                : 'max-w-2/3 justify-end'}
               participants={participants}
               focusedParticipantId={focusedParticipantId}
               reservedParticipantIds={reservedSeqIds}
@@ -1086,30 +1145,36 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               onRemove={(participantId) => void act({ action: 'remove', participantId })}
             />
           )}
-          <Menu>
-            <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />
-            <MenuPopup align="end">
-              {snapshot && !selecting && !roomEnded && (
-                <MenuItem disabled={pending || (room ? !hasLiveParticipant || roomTurnRunning : !canSend)} onClick={chooseAgain}>
-                  New conversation
-                </MenuItem>
-              )}
-              <MenuItem onClick={onTerminal}><Terminal className="size-4" /> Open terminal</MenuItem>
-            </MenuPopup>
-          </Menu>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Menu>
+              <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />
+              <MenuPopup align="end">
+                {snapshot && !selecting && !roomEnded && (
+                  <MenuItem disabled={pending || (room ? !hasLiveParticipant || roomTurnRunning : !canSend)} onClick={chooseAgain}>
+                    New conversation
+                  </MenuItem>
+                )}
+                <MenuItem onClick={onTerminal}><Terminal className="size-4" /> Open terminal</MenuItem>
+                <MenuSeparator />
+                <MenuGroup>
+                  <MenuGroupLabel>Works in</MenuGroupLabel>
+                  <div data-testid="conversation-location" className="max-w-72 space-y-0.5 px-2 pb-1.5 text-xs break-words text-muted-foreground">
+                    {repos?.length ? repos.map((repo) => (
+                      <p key={repo.path} title={repo.path}>
+                        {repo.name} · {repo.branch?.replace(/^refs\/heads\//, '') ?? 'Detached'} · {repo.editable ? 'worktree' : 'read-only checkout'}
+                      </p>
+                    )) : workspace.repos.map((repo) => <p key={repo}>{repoName(repo)}</p>)}
+                    {!repos?.length && !workspace.repos.length && 'No repository'}
+                  </div>
+                </MenuGroup>
+              </MenuPopup>
+            </Menu>
+          </div>
         </div>
-        <div data-testid="conversation-location" className="mt-1 break-words text-xs text-muted-foreground">
-          {repos?.length ? repos.map((repo) => (
-            <p key={repo.path} title={repo.path}>
-              {repo.name} · {repo.branch?.replace(/^refs\/heads\//, '') ?? 'Detached'} · {repo.editable ? 'worktree' : 'read-only checkout'}
-            </p>
-          )) : workspace.repos.map((repo) => <p key={repo}>{repoName(repo)}</p>)}
-          {!repos?.length && !workspace.repos.length && 'No repository'}
+        <div className="-mx-1.5">
+          <WhereAreWeSummary strip={strip} />
         </div>
       </header>
-      <div className="shrink-0 border-b border-border px-2.5 py-1.5">
-        <WhereAreWeSummary strip={strip} />
-      </div>
       <div className="shrink-0">
         <WhereAreWeNotices strip={strip} />
       </div>
@@ -1146,9 +1211,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <div key={id}>
                   <Button type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
                     aria-describedby={`${agentDetailsId}-${id}`}
-                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
-                    disabled={!installed || pending || draftUploads.length > 0 || connection !== 'open'}
-                    onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
+                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? 'aria-disabled:cursor-default aria-disabled:opacity-40' : 'disabled:opacity-100'}`}
+                    disabled={!installed}
+                    // Only for a moment, as when the connection drops: `disabled` would take the keyboard off the button for good.
+                    aria-disabled={startsLater || undefined}
+                    onClick={() => !startsLater && void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
                       if (typeof result?.id === 'string') {
                         const conversationId = result.id;
                         const agent = { agentId: id, recipient: name };
@@ -1214,7 +1281,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
                 />
               )}
-              {snapshot && groupWork(snapshot.entries).map((item) => {
+              <PullRequestCardsActive value={active}>
+              {snapshot && chatItems.slice(drawFrom).map((item) => {
                 const startIndex = item.index;
                 const endIndex = item.type === 'work' ? item.index + item.steps.length - 1 : item.index;
                 const anchoredHelpers = [];
@@ -1236,18 +1304,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   />
                 ) : null;
                 const made = item.type === 'work' ? item.steps.flatMap((_, offset) => filesMade.get(item.index + offset) ?? []) : [];
+                const pictures = item.type === 'work' ? item.steps.reduce<ConversationFile[]>((all, step) => joinFiles(all, step.files), []) : [];
                 if (item.type === 'work') return (
                   <Fragment key={item.key}>
-                    <WorkRun steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(`${snapshot.id}/${item.key}`)} onToggle={() => setOpenRuns((current) => {
-                      const next = new Set(current);
-                      const key = `${snapshot.id}/${item.key}`;
-                      if (!next.delete(key)) next.add(key);
-                      return next;
-                    })}>
-                      <MessageFiles workspaceId={workspace.branchName} files={item.steps.reduce<ConversationFile[]>((all, step) => joinFiles(all, step.files), [])} />
-                      {made.length > 0 && <MadeFiles workspaceId={workspace.branchName} files={made} onOpen={(file) => void openFile({ path: file })} />}
-                    </WorkRun>
+                    {/* The steps themselves are in the turn's one line; what they made stays where it was made. */}
+                    {pictures.length > 0 && <MessageFiles workspaceId={workspace.branchName} files={pictures} />}
+                    {made.length > 0 && <MadeFiles workspaceId={workspace.branchName} files={made} onOpen={(file) => void openFile({ path: file })} />}
                     {helperNode}
+                    {turnLines(startIndex, endIndex)}
                   </Fragment>
                 );
                 const { entry, index } = item;
@@ -1307,77 +1371,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     </Fragment>
                   );
                 }
-                const isMultiAgentReply = entry.kind === 'agent' && isMultiAgentChat;
-                const stripe = isMultiAgentReply ? agentLook(ownerAgent).stripe : null;
-                const ownerModelLabel = meta?.authorModelLabel ?? null;
-                const articleContent = (
-                  <>
-                    {entry.kind === 'user' ? (
-                      <p className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                        <span>You</span>
-                        {meta?.targetLabel && (
-                          <span className="font-normal text-muted-foreground">
-                            → {meta.targetLabel}{meta.turnModeLabel && meta.turnModeLabel !== 'single' ? ` · ${meta.turnModeLabel}` : ''}
-                          </span>
-                        )}
-                      </p>
-                    ) : (
-                      <div className={isMultiAgentReply ? 'mb-2 flex items-center gap-2 border-b border-border/60 pb-1.5 text-xs' : 'mb-1 flex items-center gap-1.5 text-xs'}>
-                        <p className={isMultiAgentReply ? 'flex min-w-0 items-center gap-2 font-semibold text-foreground' : 'flex min-w-0 items-center gap-1.5 font-semibold'}>
-                          <AgentSign agent={ownerAgent} size={isMultiAgentReply ? 'md' : 'sm'} />
-                          <span className="truncate">{ownerLabel}</span>
-                        </p>
-                        {isMultiAgentReply && ownerModelLabel && !ownerLeft && (
-                          <span className="truncate font-normal text-muted-foreground">{ownerModelLabel}</span>
-                        )}
-                        {meta?.turnModeLabel === 'agent-to-agent' && meta.targetLabel && (
-                          <span className="text-muted-foreground">→ {meta.targetLabel}</span>
-                        )}
-                        {ownerLeft && <span className="text-muted-foreground">· Left chat</span>}
-                        {!ownerLeft && (
-                          <MessageHandoffIcons
-                            authorParticipantId={meta?.participantId}
-                            authorLabel={ownerLabel}
-                            participants={participants}
-                            primaryParticipantId={participants[0]?.id ?? null}
-                            disabled={connection !== 'open' || pending}
-                            onPrefillReview={(peerId, peerAlias, author) => {
-                              setTargetAll(false);
-                              if (peerId !== focusedParticipantId) focusParticipant(peerId);
-                              fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
-                            }}
-                            onDismiss={(participantId) => void act({ action: 'remove', participantId })}
-                          />
-                        )}
-                      </div>
-                    )}
-                    {entry.kind === 'agent'
-                      ? <ChatMarkdown content={entry.text} links={fileLinks} onCard localPictures renderAfterParagraph={renderPrCards} />
-                      : entry.text.trim() && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
-                    {entry.files && <MessageFiles workspaceId={workspace.branchName} files={entry.files} />}
-                  </>
-                );
                 return (
                   <Fragment key={index}>
-                    {stripe ? (
-                      <Card
-                        render={<article aria-label={ownerLabel} />}
-                        className={`group rounded-card border-l-3 ${stripe} px-3.5 py-2.5 shadow-none ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}
-                      >
-                        {articleContent}
-                      </Card>
-                    ) : (
-                      <article aria-label={entry.kind === 'user' ? 'You' : ownerLabel}
-                        className={`group ${entry.kind === 'user'
-                          ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20'
-                          : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
-                        {articleContent}
-                      </article>
-                    )}
+                    <ChatMessage kind={entry.kind} text={entry.text} files={entry.files} workspaceId={workspace.branchName}
+                      agent={ownerAgent} label={ownerLabel} modelLabel={meta?.authorModelLabel} targetLabel={meta?.targetLabel} turnMode={meta?.turnModeLabel}
+                      left={ownerLeft} several={isMultiAgentChat} arrive={isNew(index)} links={fileLinks} renderAfterParagraph={renderPrCards}
+                      {...messageHandoff(meta?.participantId, participants)} disabled={handoffDisabled} onPrefillReview={prefillReview} onDismiss={dismissAgent} />
                     {helperNode}
+                    {turnLines(index)}
                   </Fragment>
                 );
               })}
+              </PullRequestCardsActive>
               {isEmptyParticipants && (
                 <div className="space-y-2 py-6 text-center">
                   <p role="status" className="text-sm text-muted-foreground">No agents in this room. Bring one in to keep going.</p>
@@ -1420,27 +1425,38 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     && (room?.entryMeta[entryIdx]?.participantId === worker.id || (!room && participants.length === 1)));
                   const workerStatusId = idx === 0 ? workingStatusId : `${workingStatusId}-${worker.id}`;
                   return workerWaiting ? (
-                    <p key={worker.id} id={workerStatusId} role="status" className="text-xs text-muted-foreground">
-                      {worker.alias} is waiting for your answer above.
-                    </p>
+                    <div key={worker.id} className="relative flex items-center gap-3 text-xs text-muted-foreground">
+                      <p id={workerStatusId} role="status" className="min-w-0 flex-1">{worker.alias} is waiting for your answer above.</p>
+                      {stepsButton(liveTurn(worker.id))}
+                    </div>
                   ) : (
                     <AgentWorking
                       key={worker.id}
                       id={workerStatusId}
                       agent={worker.agent}
                       name={worker.alias}
-                      since={turnStarted(worker.turnId) ?? Date.now()}
+                      since={runningStep(liveTurn(worker.id))?.startedAt ?? turnStarted(worker.turnId)}
+                      step={stepWords(liveTurn(worker.id))}
+                      showName
                       silent={silentSinceStart(worker.turnId, worker.id)}
                       detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt."
-                    />
+                    >
+                      {stepsButton(liveTurn(worker.id))}
+                    </AgentWorking>
                   );
                 })
               )}
               {connection === 'open' && (!isMultiAgentChat || activelyWorkingParticipants.length === 0) && snapshot?.status === 'working' && (waitingForAnswer
-                ? <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">{name} is waiting for your answer above.</p>
-                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={workingSince ?? Date.now()}
+                ? <div className="relative flex items-center gap-3 text-xs text-muted-foreground">
+                    <p id={workingStatusId} role="status" className="min-w-0 flex-1">{name} is waiting for your answer above.</p>
+                    {stepsButton(liveTurn())}
+                  </div>
+                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name}
+                    since={runningStep(liveTurn())?.startedAt ?? workingSince ?? Date.now()} step={stepWords(liveTurn())}
                     silent={silentSinceStart(snapshot.turnId)}
-                    detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt." />)}
+                    detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt.">
+                    {stepsButton(liveTurn())}
+                  </AgentWorking>)}
               {recoverableDrafts}
               {(!snapshot || roomEnded) && earlierMessages}
               {snapshot && roomEnded && !isEmptyParticipants && (

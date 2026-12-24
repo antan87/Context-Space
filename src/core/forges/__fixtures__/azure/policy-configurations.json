@@ -1,0 +1,74 @@
+{
+  "count": 3,
+  "value": [
+    {
+      "id": 1,
+      "isEnabled": true,
+      "isBlocking": true,
+      "isDeleted": false,
+      "type": {
+        "id": "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab",
+        "displayName": "Require a merge strategy"
+      },
+      "settings": {
+        "allowNoFastForward": false,
+        "allowSquash": true,
+        "allowRebase": false,
+        "allowRebaseMerge": false,
+        "scope": [
+          {
+            "repositoryId": "repo-id",
+            "refName": "refs/heads/main",
+            "matchKind": "Exact"
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "isEnabled": true,
+      "isBlocking": true,
+      "isDeleted": false,
+      "type": {
+        "id": "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab",
+        "displayName": "Require a merge strategy"
+      },
+      "settings": {
+        "allowNoFastForward": false,
+        "allowSquash": false,
+        "allowRebase": false,
+        "allowRebaseMerge": true,
+        "scope": [
+          {
+            "repositoryId": "repo-id",
+            "refName": "refs/heads/release/",
+            "matchKind": "Prefix"
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "isEnabled": false,
+      "isBlocking": true,
+      "isDeleted": false,
+      "type": {
+        "id": "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab",
+        "displayName": "Require a merge strategy"
+      },
+      "settings": {
+        "allowNoFastForward": false,
+        "allowSquash": false,
+        "allowRebase": true,
+        "allowRebaseMerge": false,
+        "scope": [
+          {
+            "repositoryId": "repo-id",
+            "refName": "refs/heads/main",
+            "matchKind": "Exact"
+          }
+        ]
+      }
+    }
+  ]
+}

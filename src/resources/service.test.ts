@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import fse from 'fs-extra';
 
 import { saveAgent } from './agents-catalog.js';
-import { saveSkill, getAllSkills, type SkillDiagnostic } from '../utils/skills-catalog.js';
+import { saveSkill, getAllSkills, type SkillDiagnostic } from './skills-catalog.js';
 import {
   ResourceSelectionError,
   previewResourceSelections,

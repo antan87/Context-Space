@@ -9,7 +9,9 @@ import * as path from 'node:path';
 
 import type { Feature, ServiceConfig, OrchestrationDetection } from '../types.js';
 import { normalizeFeature, resolveFeatureRepoPath } from '../utils/feature.js';
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../utils/constants.js';
+import type { ProcfileSuggestion } from '../shared/setup.js';
+export type { ProcfileSuggestion } from '../shared/setup.js';
 
 /**
  * Detects existing orchestration tool configs in a directory.
@@ -210,9 +212,6 @@ export async function detectDeclaredServices(projectPath: string, projectName: s
   return [];
 }
 
-/** A suggested `Procfile.dev` for one repository, built from its guessed services. */
-export interface ProcfileSuggestion { file: string; content: string }
-
 /**
  * Turns guessed services into `Procfile.dev` suggestions, one file per
  * repository root, so declaring them is a review-and-save step. A service
@@ -390,7 +389,7 @@ export async function detectAllServices(
   // Prefer the manifest: it knows where the repos actually live (worktree
   // subdirectories, or the source repositories for in-place features, which
   // have no subdirectories to scan). Parsed directly — not via
-  // core/workspace.js — to keep this module free of import cycles.
+  // core/workspace/workspace.js — to keep this module free of import cycles.
   let feature: Feature | null = null;
   try {
     const raw = await fs.readFile(path.join(workspacePath, PRIMARY_MANIFEST_FILE), 'utf-8');

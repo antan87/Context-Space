@@ -23,15 +23,15 @@ import {
   findSessions,
   getSessionTranscript,
   clearSessionFinderCache,
-} from '../../../src/utils/session-finder.js';
+} from '../../../src/core/sessions/session-finder.js';
 
 // 2. CLI Status
 import { statusCommand } from '../../../src/commands/status.js';
 import * as orchestration from '../../../src/orchestration/index.js';
-import * as repositoryStatus from '../../../src/core/status.js';
-import * as generationLock from '../../../src/core/generation-lock.js';
-import * as workspaceState from '../../../src/core/workspace-state.js';
-import * as sessionFinderModule from '../../../src/utils/session-finder.js';
+import * as repositoryStatus from '../../../src/core/commits/status.js';
+import * as generationLock from '../../../src/core/workspace/generation-lock.js';
+import * as workspaceState from '../../../src/core/workspace/workspace-state.js';
+import * as sessionFinderModule from '../../../src/core/sessions/session-finder.js';
 
 import type { NormalizedUsage, AISession } from '../../../src/types.js';
 

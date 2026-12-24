@@ -7,10 +7,10 @@ import { execa } from 'execa';
 import { newsCommand, newsReader, renderNews } from './news.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import type { WhatsNew } from '../core/whats-new.js';
-import * as resolve from '../utils/resolve-workspace.js';
+import type { WhatsNew } from '../core/board/whats-new.js';
+import * as resolve from '../core/workspace/resolve-workspace.js';
 
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../core/workspace/resolve-workspace.js');
 
 const NOW = new Date('2026-06-17T12:00:00.000Z');
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();

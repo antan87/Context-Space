@@ -3,17 +3,17 @@ import { confirm } from '@inquirer/prompts';
 
 import { archiveCommand, unarchiveCommand } from './archive.js';
 import { listCommand } from './list.js';
-import * as archive from '../core/archive.js';
-import * as config from '../core/config.js';
-import * as workspace from '../core/workspace.js';
-import * as resolveWs from '../utils/resolve-workspace.js';
-import type { ArchiveReport } from '../core/archive.js';
+import * as archive from '../workspaces/archive.js';
+import * as config from '../core/workspace/config.js';
+import * as workspace from '../core/workspace/workspace.js';
+import * as resolveWs from '../core/workspace/resolve-workspace.js';
+import type { ArchiveReport } from '../workspaces/archive.js';
 import type { Feature } from '../types.js';
 
-vi.mock('../core/archive.js');
-vi.mock('../core/config.js');
-vi.mock('../core/workspace.js');
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../workspaces/archive.js');
+vi.mock('../core/workspace/config.js');
+vi.mock('../core/workspace/workspace.js');
+vi.mock('../core/workspace/resolve-workspace.js');
 vi.mock('@inquirer/prompts');
 
 function report(overrides: Partial<ArchiveReport> = {}): ArchiveReport {

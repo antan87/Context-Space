@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkDocument } from '../../types.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
-import { areaBoardLayout, areaPlace, areaRowOf, buildBoardAreas, type BoardArea } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
+import type { BoardArea } from './areas/types.js';
+import { areaBoardLayout, areaPlace, areaRowOf } from './boardRows.js';
 import { areaStory, isStoryArea, storyDrawn, storyPlace } from './areaStory.js';
 import type { BoardCard, BoardView } from './boardData.js';
 import {

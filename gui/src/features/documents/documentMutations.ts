@@ -1,6 +1,8 @@
 import { ApiError, apiFetch } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { normalizeCatalogPath, type DocumentCatalogItem, type DocumentCatalogKind } from './documentsCatalog.js';
+import type { DocumentConflictCode } from '../../../../src/shared/documents.js';
+export type { DocumentConflictCode } from '../../../../src/shared/documents.js';
 
 export const MAX_TEXT_BYTES = 1024 * 1024;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -50,8 +52,6 @@ export const UPLOAD_EXTENSIONS = new Set([
 
 const OPEN_HIDDEN_FOLDERS = new Set(['.claude', '.agents', '.github']);
 const IGNORED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.contextspace', '.vscode', '.idea']);
-
-export type DocumentConflictCode = 'CONFLICT' | 'ALREADY_EXISTS';
 
 export interface DocumentConflictDetails {
   code: DocumentConflictCode;

@@ -5,14 +5,14 @@ import { execa } from 'execa';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app } from './server.js';
-import * as configModule from './core/config.js';
-import { PRIMARY_MANIFEST_FILE } from './core/constants.js';
-import { loadWorkspaceState, recordVerificationReport, saveWorkspaceState } from './core/workspace-state.js';
-import { verifyRepo } from './core/verify.js';
-import { loadWorkspaceLifecycle } from './core/lifecycle.js';
-import { parsePlanFile } from './core/plan-file.js';
-import { readPlanChanges } from './core/plan-file-store.js';
-import { ANSWERED_IN_CHAT } from './core/plan-questions.js';
+import * as configModule from './core/workspace/config.js';
+import { PRIMARY_MANIFEST_FILE } from './utils/constants.js';
+import { loadWorkspaceState, recordVerificationReport, saveWorkspaceState } from './core/workspace/workspace-state.js';
+import { verifyRepo } from './core/workspace/verify.js';
+import { loadWorkspaceLifecycle } from './core/plan/lifecycle.js';
+import { parsePlanFile } from './core/plan/plan-file.js';
+import { readPlanChanges } from './core/plan/plan-file-store.js';
+import { ANSWERED_IN_CHAT } from './core/plan/plan-questions.js';
 import type { LifecycleStep } from './types.js';
 
 let root: string;

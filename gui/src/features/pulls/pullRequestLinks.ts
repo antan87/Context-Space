@@ -8,8 +8,7 @@ import type {
   PullRequestThread,
   PullRequestView,
 } from './pullRequests.js';
-
-export type PullRequestTab = 'code' | 'comments' | 'checks';
+import type { PullRequestTab } from '../../../../src/shared/screen.js';
 
 export type ParsedPullRequestLink =
   | { kind: 'pr'; hostRepo: string; number: number; url: string }
@@ -51,7 +50,91 @@ export type MatchedPullRequestComment =
 const GITHUB_PR_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/;
 const TRAILING_PUNCTUATION = /[.,;:!?)}\]]+$/;
 
-/** Parses a GitHub pull request or PR comment URL; returns null for other hosts, paths or fragments. */
+function decodeAzureSegment(raw: string): string | null {
+  try {
+    const decoded = decodeURIComponent(raw);
+    if (!decoded || decoded === '.' || decoded === '..' || /[/\\]/.test(decoded)) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function parseAzurePullRequestUrl(parsed: URL): ParsedPullRequestLink | null {
+  const host = parsed.hostname.toLowerCase();
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  let rawOrg: string | undefined;
+  let rawProject: string | undefined;
+  let rawRepo: string | undefined;
+  let rawId: string | undefined;
+
+  if (host === 'dev.azure.com') {
+    if (segments.length !== 6 || segments[2]?.toLowerCase() !== '_git' || segments[4]?.toLowerCase() !== 'pullrequest') return null;
+    [rawOrg, rawProject, , rawRepo, , rawId] = segments;
+  } else if (host.endsWith('.visualstudio.com')) {
+    const org = parsed.hostname.slice(0, -'.visualstudio.com'.length);
+    if (!org || org.includes('.')) return null;
+    rawOrg = org;
+    if (
+      segments.length === 6
+      && segments[0]?.toLowerCase() === 'defaultcollection'
+      && segments[2]?.toLowerCase() === '_git'
+      && segments[4]?.toLowerCase() === 'pullrequest'
+    ) {
+      [, rawProject, , rawRepo, , rawId] = segments;
+    } else if (
+      segments.length === 5
+      && segments[0]?.toLowerCase() !== 'defaultcollection'
+      && segments[1]?.toLowerCase() === '_git'
+      && segments[3]?.toLowerCase() === 'pullrequest'
+    ) {
+      [rawProject, , rawRepo, , rawId] = segments;
+    } else {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  if (!rawOrg || !rawProject || !rawRepo || !rawId || !/^\d+$/.test(rawId)) return null;
+  const org = decodeAzureSegment(rawOrg);
+  const project = decodeAzureSegment(rawProject);
+  const repo = decodeAzureSegment(rawRepo);
+  if (!org || !project || !repo) return null;
+  const number = Number(rawId);
+  if (!Number.isInteger(number) || number < 1) return null;
+
+  const hostRepo = `${org}/${project}/${repo}`;
+  const baseUrl = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${number}`;
+  if (parsed.searchParams.has('discussionId')) {
+    const discussionId = parsed.searchParams.get('discussionId');
+    if (!discussionId || !/^\d+$/.test(discussionId)) return null;
+    if (!parsed.hash) {
+      return {
+        kind: 'review-comment',
+        hostRepo,
+        number,
+        commentId: `discussionId=${discussionId}`,
+        numericId: discussionId,
+        url: `${baseUrl}?discussionId=${discussionId}`,
+      };
+    }
+    const commentMatch = /^#comment-(\d+)$/.exec(parsed.hash);
+    if (!commentMatch) return null;
+    return {
+      kind: 'review-comment',
+      hostRepo,
+      number,
+      commentId: `discussionId=${discussionId}#comment-${commentMatch[1]!}`,
+      numericId: commentMatch[1]!,
+      url: `${baseUrl}?discussionId=${discussionId}#comment-${commentMatch[1]!}`,
+    };
+  }
+  if (parsed.hash) return null;
+  return { kind: 'pr', hostRepo, number, url: baseUrl };
+}
+
+/** Parses a GitHub or Azure DevOps pull request or PR comment URL; returns null for other hosts, paths or fragments. */
 export function parsePullRequestUrl(raw: string): ParsedPullRequestLink | null {
   const cleaned = raw.trim().replace(TRAILING_PUNCTUATION, '');
   if (!cleaned) return null;
@@ -61,7 +144,14 @@ export function parsePullRequestUrl(raw: string): ParsedPullRequestLink | null {
   } catch {
     return null;
   }
-  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.hostname.toLowerCase() !== 'github.com') {
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'dev.azure.com' || host.endsWith('.visualstudio.com')) {
+    return parseAzurePullRequestUrl(parsed);
+  }
+  if (host !== 'github.com') {
     return null;
   }
   const pathMatch = GITHUB_PR_PATH.exec(parsed.pathname);
@@ -201,6 +291,23 @@ export function normalizeSuggestionText(text: string): string {
   return text.trim().replace(/’/g, "'").replace(/\s+/g, ' ').toLowerCase();
 }
 
+function azureCommentKeyOf(value: string): { discussionId: string; commentId?: string } | null {
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      const discussionId = parsed.searchParams.get('discussionId');
+      if (!discussionId || !/^\d+$/.test(discussionId)) return null;
+      if (!parsed.hash) return { discussionId };
+      const commentMatch = /^#comment-(\d+)$/.exec(parsed.hash);
+      return commentMatch ? { discussionId, commentId: commentMatch[1]! } : null;
+    } catch {
+      return null;
+    }
+  }
+  const match = /^\??discussionId=(\d+)(?:#comment-(\d+))?$/i.exec(value);
+  return match ? { discussionId: match[1]!, commentId: match[2] } : null;
+}
+
 function commentFragmentOf(url: string): { fragment: string; numericId: string } | null {
   const hashIndex = url.indexOf('#');
   if (hashIndex < 0) return null;
@@ -214,6 +321,19 @@ function commentMatchesQuery(url: string, query: string): boolean {
   const trimmed = query.trim().replace(TRAILING_PUNCTUATION, '');
   if (!trimmed) return false;
   if (url === trimmed) return true;
+  const azureUrl = azureCommentKeyOf(url);
+  if (azureUrl) {
+    const azureQuery = azureCommentKeyOf(trimmed);
+    if (!azureQuery || azureUrl.discussionId !== azureQuery.discussionId) return false;
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsedUrl = parsePullRequestUrl(url);
+      const parsedQuery = parsePullRequestUrl(trimmed);
+      if (!parsedUrl || !parsedQuery || parsedUrl.hostRepo.toLowerCase() !== parsedQuery.hostRepo.toLowerCase() || parsedUrl.number !== parsedQuery.number) {
+        return false;
+      }
+    }
+    return azureQuery.commentId === undefined || azureUrl.commentId === azureQuery.commentId;
+  }
   const parsed = commentFragmentOf(url);
   if (!parsed) return false;
   const hashIndex = trimmed.indexOf('#');

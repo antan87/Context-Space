@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
+import { repoChangesKey } from '../changes/useRepoChanges.js';
 import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
-import { progressFactsKey } from '../../lib/api/queries.js';
+import { progressFactsKey } from '../progress/progressRequests.js';
+import { useSkills, useWorkspaceSkills } from '../skills/skillRequests.js';
+import { summarySource, type SummarySource } from './workspaceSummaryModel.js';
 
 export const waitingQuestionsKey = (workspace: string) => ['workspace-waiting-questions', workspace] as const;
 
@@ -24,6 +28,7 @@ export function useSummarySessions(workspace: string) {
     queryFn: async ({ signal }) => {
       const result = await apiFetch<{ sessions: AISession[] }>(`/api/workspace/${encodeURIComponent(workspace)}/sessions?newest=1`, { signal });
       if (!Array.isArray(result.sessions)) throw new Error('Could not read the recent chats');
+      markWorkspaceData(workspace, 'sessions', signal);
       return result.sessions;
     },
     staleTime: 30_000,
@@ -41,10 +46,21 @@ export function useRerunWorkspaceTests(workspace: string) {
     onSettled: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['workspace-lifecycle', workspace] }),
-        client.invalidateQueries({ queryKey: ['repo-changes', workspace] }),
+        client.invalidateQueries({ queryKey: repoChangesKey(workspace) }),
         client.invalidateQueries({ queryKey: ['workspace-progression', workspace] }),
         client.invalidateQueries({ queryKey: progressFactsKey(workspace) }),
       ]);
     },
+  });
+}
+
+/** The skills the tools can read in the workspace now, whether they came by category or one by one. */
+export function useActiveSkillNames(workspace: string): SummarySource<string[]> {
+  const installed = useWorkspaceSkills(workspace);
+  const catalog = useSkills(workspace);
+  return summarySource({
+    isError: installed.isError || catalog.isError,
+    isPending: installed.isPending || catalog.isPending,
+    data: (catalog.data ?? []).filter((skill) => installed.data?.installedSkills.includes(skill.id)).map((skill) => skill.title || skill.name),
   });
 }

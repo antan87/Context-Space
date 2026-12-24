@@ -12,20 +12,16 @@ import { execa } from 'execa';
 
 import { confirm, input, select } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { scanForRepos } from '../core/scanner.js';
-import {
-  assertSafeWorkspaceTarget,
-  createWorkspace,
-  resolveRepoInfos,
-  WorkspaceTargetConflictError,
-} from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
+import { resolveRepoInfos } from '../core/workspace/workspace.js';
+import { assertSafeWorkspaceTarget, createWorkspace, WorkspaceTargetConflictError } from '../workspaces/create.js';
 import { generateContextFiles } from '../generators/index.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
-import { detectAIAssistants } from '../utils/detect-ai.js';
-import { withCleanPathEnv } from '../agent/cliAvailability.js';
+import { detectAIAssistants } from '../harnesses/detect-ai.js';
+import { withCleanPathEnv } from '../harnesses/cliAvailability.js';
 import { detectEditors } from '../utils/detect-editors.js';
-import { openInEditor } from '../utils/open-editor.js';
+import { openInEditor } from '../harnesses/open-editor.js';
 import { debugLog } from '../utils/debug.js';
 import { getSessionCwd } from '../utils/feature.js';
 import { checkReposFreshness, fastForwardRepos, type RepoFreshness } from '../utils/repo-freshness.js';
@@ -40,18 +36,18 @@ import {
   promptNewProjectName,
   promptRepoBranches,
   promptSelectSkills,
-} from '../utils/prompts.js';
-import { createNewRepo } from '../core/new-repo.js';
-import { loadProjects } from '../core/projects.js';
-import { getAllSkills, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+} from './prompts.js';
+import { createNewRepo } from '../core/workspace/new-repo.js';
+import { loadProjects } from '../core/workspace/projects.js';
+import { getAllSkills, saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import type { AIAssistant, Feature, Project, RepoInfo, RepoSelection, WorkspaceContext, WorkspaceMode } from '../types.js';
 import { suggestWorkflow } from '../utils/workflow-advisor.js';
 import { getWorkflowTemplates, saveWorkflowTemplate } from '../utils/workflows.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 import { offerBackupRemote } from './backup-offer.js';
 import { groupFolderNote } from '../utils/workspace-folders.js';
 import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
-import { resolveAndDedupeRepoSpecs, validateAndDedupeRepoPaths } from '../utils/repo-resolver.js';
+import { resolveAndDedupeRepoSpecs, validateAndDedupeRepoPaths } from '../core/workspace/repo-resolver.js';
 import { validateWorkspaceId } from '../utils/git.js';
 import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
 

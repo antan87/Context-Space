@@ -6,12 +6,12 @@
 import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { PLAN_FILE, PLAN_LINE_MAX, PlanFileError } from '../core/plan-file.js';
-import { changePlanFileForApp, planFileForApp, type PlanFileAppChange } from '../core/plan-file-app.js';
-import { PlanDbChangeError, changePlanDbForApp, planDbForApp } from '../core/plan-db-app.js';
-import { DRAFT_DIGEST, requireDraftDatabase } from '../core/workspace-db-drafts.js';
-import { runDbWrite } from '../core/workspace-db-write.js';
-import { storeOf } from '../core/workspace-db-app.js';
+import { PLAN_FILE, PLAN_LINE_MAX, PlanFileError } from '../core/plan/plan-file.js';
+import { changePlanFileForApp, planFileForApp, type PlanFileAppChange } from '../core/plan/plan-file-app.js';
+import { PlanDbChangeError, changePlanDbForApp, planDbForApp } from '../core/plan/plan-db-app.js';
+import { DRAFT_DIGEST, requireDraftDatabase } from '../core/database/workspace-db-drafts.js';
+import { runDbWrite } from '../core/database/workspace-db-write.js';
+import { storeOf } from '../core/database/workspace-db-app.js';
 import { WorkspaceMovedError } from '../core/workspace-db-switch.js';
 import { WorkspaceDbError } from '../core/workspace-db/index.js';
 

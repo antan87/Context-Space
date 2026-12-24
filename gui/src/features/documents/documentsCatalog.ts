@@ -1,44 +1,14 @@
 import { isSkillCopy } from './artifactFiles.js';
 import { artifactAuthorSearchText } from './artifactAuthor.js';
-export type DocumentCatalogKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
-
-export interface DocumentCatalogItem {
-  path: string;
-  name: string;
-  folder: string;
-  kind: DocumentCatalogKind;
-  size: number;
-  modifiedAt: string;
-  title: string;
-  excerpt: string;
-  firstLine?: string;
-  author?: string;
-  updatedBy?: string;
-  evidence: boolean;
-  editable: boolean;
-  readOnlyReason?: string;
-}
-
-export interface DocumentCatalogFolder {
-  path: string;
-  name: string;
-  parent: string;
-  evidence: boolean;
-  summary: string;
-  folderCount: number;
-  docCount: number;
-  pictureCount: number;
-  evidenceCount: number;
-}
-
-export interface DocumentCatalog {
-  items: DocumentCatalogItem[];
-  folders: DocumentCatalogFolder[];
-  recent: string[];
-}
-
+import type {
+  DocumentCatalog, DocumentCatalogFolder, DocumentCatalogItem, DocumentCatalogKind,
+} from '../../../../src/shared/documents.js';
+export type {
+  DocumentCatalog, DocumentCatalogFolder, DocumentCatalogItem, DocumentCatalogKind,
+} from '../../../../src/shared/documents.js';
 /** Shares the `['workspace-files', workspaceId]` prefix so `liveFeedHub` SSE `files` invalidations refresh it automatically. */
 export const documentCatalogKey = (workspaceId: string | null) => ['workspace-files', workspaceId, 'catalog'] as const;
+export const documentPreviewKey = (workspaceId: string, path: string) => ['documents-page-preview', workspaceId, path] as const;
 
 const VALID_KINDS = new Set<DocumentCatalogKind>(['markdown', 'text', 'html', 'pdf', 'image', 'download']);
 

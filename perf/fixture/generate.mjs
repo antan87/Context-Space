@@ -18,8 +18,9 @@ import { createWriteStream, existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fixtureEnv } from '../lib/env.mjs';
 
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 
 /**
  * Dataset tiers (design review v2 §5). Sizes are targets: rollout sizes are
@@ -57,6 +58,19 @@ export const TIERS = {
     codex: { rollouts: 500, totalMB: 1_200, maxMB: 80, matching: 120, largeCount: 5, largeMinMB: 50 },
     claude: { transcripts: 200, totalMB: 200, maxMB: 20, workspaces: 2 },
   },
+  // Scale the workspace list and history independently of the L monorepo.
+  XL: {
+    repos: [{ files: 20_000, isolateIn: 8 }, { files: 5_000, isolateIn: 4 }],
+    workspaces: 100,
+    reposPerWorkspace: 1,
+    dirtyWorktrees: 6,
+    untrackedInSource: 200,
+    codex: { rollouts: 500, totalMB: 1_200, maxMB: 80, matching: 120, largeCount: 5, largeMinMB: 50 },
+    claude: { transcripts: 200, totalMB: 200, maxMB: 20, workspaces: 8 },
+    chats: { count: 8, entries: 1_000 },
+    sqlite: [2, 4, 6],
+    checkpoints: 12,
+  },
 };
 
 const BASE_TIME = Date.parse('2026-09-01T08:00:00Z');
@@ -81,7 +95,7 @@ function uuid(rand) {
 
 const pad = (n, w = 3) => String(n).padStart(w, '0');
 
-/** Mirrors getClaudeProjectFolderName in src/utils/session-finder.ts. */
+/** Mirrors getClaudeProjectFolderName in src/core/sessions/session-finder.ts. */
 const claudeFolderName = (p) => p.replace(/[/\\]+$/, '').replace(/[^a-zA-Z0-9]/g, '-');
 
 const GIT_ENV = {
@@ -251,6 +265,53 @@ async function treeDigest(root, fixtureRoot) {
   return createHash('sha256').update(lines.sort().join('\n')).digest('hex');
 }
 
+function boardPlan(id, checkpoints = 1) {
+  let plan = `# ${id}\n\n## Checkpoints\n\n- [ ] Review ${id}\n  - [ ] Finish setup\n`;
+  for (let i = 1; i < checkpoints; i++) {
+    plan += `- [ ] Verify change ${i} in ${id}\n`;
+    for (let j = 1; j <= 10; j++) plan += `  - [ ] Check scenario ${i}.${j}\n`;
+  }
+  return plan;
+}
+
+/** Ended rooms use the app's on-disk format. No session IDs or live agent processes. */
+async function writeRooms(home, workspaces, chats, rand, digest) {
+  const dir = path.join(home, '.contextspace', 'conversations', 'rooms');
+  await fs.mkdir(dir, { recursive: true });
+  const openTabs = [];
+  for (const ws of workspaces.slice(0, chats.count)) {
+    const participants = ['claude', 'codex'].map((agent) => ({
+      id: uuid(rand), agent, alias: agent === 'claude' ? 'Claude' : 'Codex', role: 'ordinary', contextScope: 'all',
+    }));
+    const entries = [];
+    const entryMeta = [];
+    for (let i = 0; i < chats.entries; i++) {
+      const author = i % 3 === 0 ? null : participants[(i - 1) % 3];
+      const topic = `${ws.id} change ${Math.floor(i / 3) + 1}`;
+      const text = !author ? `Check ${topic} against the previous build.`
+        : author.agent === 'claude' ? `I reviewed ${topic}. The saved workspace still opens with its original branch and pending edits.`
+        : `I tested ${topic} with an empty history and a long conversation. Both restored the selected workspace.`;
+      entries.push({ kind: author ? 'agent' : 'user', text });
+      entryMeta.push({
+        entryId: uuid(rand), createdAt: BASE_TIME + i * 30_000, authorLabel: author?.alias ?? 'You',
+        ...(author && { participantId: author.id, authorHarness: author.agent }),
+      });
+    }
+    const id = uuid(rand);
+    const room = JSON.stringify({
+      version: 1, id, participants, entries, entryMeta,
+      lastAgent: 'codex', primaryParticipantId: participants[0].id, focusedParticipantId: participants[1].id,
+    });
+    const key = createHash('sha256').update(ws.cwd).digest('hex');
+    await fs.writeFile(path.join(dir, `${key}.json`), room);
+    // The pointer selects the current room. Without it the app opens an empty chat.
+    await fs.writeFile(path.join(path.dirname(dir), `${key}.json`), JSON.stringify({ id, agent: 'codex' }));
+    digest.update(ws.id).update(room);
+    openTabs.push(ws.id);
+  }
+  return { openTabs, entriesPerChat: chats.entries };
+}
+
 export async function generateFixture({ tier = 'S', seed = 1, out, faults = tier !== 'S', spec: specOverride }) {
   // `spec` replaces the tier's sizes (tests use a tiny one); `tier` still labels the manifest.
   const spec = specOverride ?? TIERS[tier];
@@ -259,6 +320,9 @@ export async function generateFixture({ tier = 'S', seed = 1, out, faults = tier
   const root = path.resolve(out);
   if (existsSync(root) && (await fs.readdir(root)).length) throw new Error(`Output directory is not empty: ${root}`);
 
+  if (spec.chats && (spec.chats.count > spec.workspaces || spec.chats.count < 1 || spec.chats.entries < 1)) {
+    throw new Error('Invalid chat count or history length');
+  }
   const rand = rng(seed);
   const home = path.join(root, 'home');
   const devDir = path.join(home, 'dev', 'projects');
@@ -313,8 +377,15 @@ export async function generateFixture({ tier = 'S', seed = 1, out, faults = tier
       createdAt: new Date(BASE_TIME + w * 60_000).toISOString(),
       workType: 'feature', flowType: 'feature', isolatedRepos,
     };
+    if (faults && tier === 'XL' && w === spec.workspaces - 1) {
+      // Keep exactly 100 entries in the overview, including the unavailable path.
+      const missing = path.join(root, 'does-not-exist', 'repo');
+      manifest.repos.push(missing);
+      manifest.originalRepos.push(missing);
+    }
     await fs.writeFile(path.join(workspacePath, 'contextspace.json'), JSON.stringify(manifest, null, 2));
     await fs.writeFile(path.join(workspacePath, 'AGENTS.md'), `# ${manifest.name}\n\n${manifest.description}\n`);
+    await fs.writeFile(path.join(workspacePath, 'PLAN.md'), boardPlan(id, spec.checkpoints));
     // Assistants run from the workspace root, as they do on real machines.
     workspaces.push({ id, path: workspacePath, cwd: workspacePath });
   }
@@ -324,7 +395,9 @@ export async function generateFixture({ tier = 'S', seed = 1, out, faults = tier
 
   const faultList = [];
   const unreadablePaths = [];
-  if (faults) {
+  if (faults && tier === 'XL') {
+    faultList.push('missing-repo');
+  } else if (faults) {
     const missing = path.join(workspacesDir, 'perf-fault-missing-repo');
     await fs.mkdir(missing, { recursive: true });
     await fs.writeFile(path.join(missing, 'contextspace.json'), JSON.stringify({
@@ -369,13 +442,28 @@ export async function generateFixture({ tier = 'S', seed = 1, out, faults = tier
 
   const manifest = {
     generatorVersion: GENERATOR_VERSION, tier, seed, root, home,
-    generatedIn: `${((Date.now() - started) / 1000).toFixed(1)}s`,
     repos: repos.map(({ name, files, commit }) => ({ name, files, commit })),
     workspaces: workspaces.length, faults: faultList, unreadablePaths,
     codex: { rollouts: codex.rollouts, matching: codex.matching, bytes: codexBytes },
     claude: { transcripts: claude.transcripts, bytes: claudeBytes },
   };
+  // Hash logical inputs before the CLI adds random database and archive IDs.
   manifest.treeDigest = await treeDigest(home, root);
+  if (spec.chats || spec.sqlite) {
+    const digest = createHash('sha256').update(manifest.treeDigest);
+    if (spec.chats) manifest.chats = await writeRooms(home, workspaces, spec.chats, rng(seed), digest);
+    const cli = fileURLToPath(new URL('../../dist/index.js', import.meta.url));
+    manifest.sqlite = [];
+    for (const index of spec.sqlite ?? []) {
+      const ws = workspaces[index];
+      execFileSync(process.execPath, [cli, 'plan', 'migrate', '--workspace', ws.path], {
+        cwd: ws.path, env: fixtureEnv(home), stdio: 'pipe', timeout: 30_000,
+      });
+      manifest.sqlite.push(ws.id);
+    }
+    manifest.treeDigest = digest.update(JSON.stringify(manifest.sqlite)).digest('hex');
+  }
+  manifest.generatedIn = `${((Date.now() - started) / 1000).toFixed(1)}s`;
   await fs.writeFile(path.join(root, 'fixture.json'), JSON.stringify(manifest, null, 2));
   return manifest;
 }

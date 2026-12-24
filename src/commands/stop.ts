@@ -6,8 +6,8 @@
 import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import {
   detectOrchestrationTools,
   readRawRunningState,
@@ -15,7 +15,7 @@ import {
   stopServices,
   stopRecordedOrchestrator,
 } from '../orchestration/index.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 /**
  * Stop all services — and any started orchestration tools — for a workspace.

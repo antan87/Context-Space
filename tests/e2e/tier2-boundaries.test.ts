@@ -20,27 +20,27 @@ import {
 import {
   saveSkill,
   parseSkillMarkdown,
-} from '../../src/utils/skills-catalog.js';
+} from '../../src/resources/skills-catalog.js';
 
 import {
   getDomainPack,
   resolveActiveDomainRules,
-} from '../../src/core/domain-packs.js';
+} from '../../src/core/workspace/domain-packs.js';
 
 import {
   buildHarnessCliCommand,
   formatTerminalTitle,
-} from '../../src/utils/terminal-launch.js';
-import { isValidSessionId } from '../../src/agent/session.js';
+} from '../../src/harnesses/terminal-launch.js';
+import { isValidSessionId } from '../../src/harnesses/session.js';
 
-import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
+import { loadWorkspaceLifecycle } from '../../src/core/plan/lifecycle.js';
 import {
   reconcileWorkspaceResources,
   ResourceConflictError,
 } from '../../src/resources/materializer.js';
 import { enabledTools, findTool } from '../../src/mcp/tools.js';
 import { resourceIdSchema } from '../../src/resources/contracts.js';
-import { refreshWorkspace } from '../../src/core/refresh.js';
+import { refreshWorkspace } from '../../src/workspaces/refresh.js';
 
 describe('Tier 2: Boundary Value Analysis & Edge Cases', () => {
   let ws: TestWorkspace;

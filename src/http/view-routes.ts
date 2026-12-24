@@ -1,7 +1,7 @@
 import type { Hono, Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { DocumentScopeInputError, resolveDocumentRoot } from '../core/document-scope.js';
+import { DocumentScopeInputError, resolveDocumentRoot } from '../core/workspace/document-scope.js';
 import {
   computeFileEtag,
   createFileByteStream,
@@ -17,7 +17,7 @@ import {
   ViewNotFoundError,
   type OpenScopedFileResult,
   type ViewTokenStore,
-} from '../services/workspace-file-stream.js';
+} from '../core/documents/workspace-file-stream.js';
 
 /**
  * What the trusted page's frame sends the app when Escape is pressed in it.

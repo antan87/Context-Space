@@ -9,67 +9,123 @@
  * your entire project.
  */
 
+import { enableCompileCache } from 'node:module';
 import { Command } from 'commander';
 import chalk from 'chalk';
 
-import { createCommand, type CreateCommandOptions } from './commands/create.js';
-import { listCommand } from './commands/list.js';
-import { openCommand } from './commands/open.js';
-import { initCommand } from './commands/init.js';
-import { startCommand } from './commands/start.js';
-import { stopCommand } from './commands/stop.js';
-import { logsCommand } from './commands/logs.js';
-import { statusCommand } from './commands/status.js';
-import { verifyCommand, type VerifyCommandOptions } from './commands/verify.js';
-import { flowCommand, type FlowCommandOptions } from './commands/flow.js';
-import { registerPlanCommand } from './commands/plan.js';
-import { registerNoteCommand } from './commands/note.js';
-import { registerExplainCommand } from './commands/explain.js';
-import { askCommand, type AskOptions } from './commands/ask.js';
-import { newsCommand, type NewsOptions } from './commands/news.js';
+import { registerExplainCommand } from './commands/explain-cli.js';
+import { registerNoteCommand } from './commands/note-cli.js';
+import { registerPlanCommand } from './commands/plan-cli.js';
+import { BRAND_NAME, BRAND_TAGLINE, CLI_NAME, CLI_ALIASES } from './utils/constants.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './core/knowledge/knowledge-limits.js';
 import { runsInsideAiTool } from './utils/ai-tool.js';
-import { uiCommand } from './commands/ui.js';
-import { tuiCommand } from './commands/tui.js';
-import { syncCommand } from './commands/sync.js';
-import { commitCommand } from './commands/commit.js';
-import { diffCommand } from './commands/diff.js';
-import { removeCommand } from './commands/remove.js';
-import { archiveCommand, unarchiveCommand } from './commands/archive.js';
-import { loadConfig } from './core/config.js';
-import { debugLog } from './utils/debug.js';
-import { loadPlugins } from './core/plugins/loader.js';
-import { addRepoCommand } from './commands/add-repo.js';
-import { isolateCommand } from './commands/isolate.js';
-import { mcpRunCommand, mcpSetupCommand, type McpRunOptions } from './commands/mcp.js';
-import { handoffCommand } from './commands/handoff.js';
-import { tagListCommand, tagAddCommand, tagRemoveCommand, tagShowCommand, type TagCommandOptions } from './commands/tag.js';
-import { skillListCommand, skillLintCommand, skillCreateCommand, skillDeleteCommand, skillShowCommand, skillQuarantineCommand, skillRestoreCommand, skillQuarantinedCommand, type SkillListOptions, type SkillLintOptions, type SkillCreateOptions, type SkillShowOptions } from './commands/skill.js';
-import { refreshCommand } from './commands/refresh.js';
-import { progressCommand } from './commands/progress.js';
-import { remoteAddCommand, remotePullCommand, remotePushCommand } from './commands/remote.js';
-import { doctorCommand } from './commands/doctor.js';
-import { dataGuideCommand, diagnosticPreviewCommand, diagnosticExportCommand } from './commands/diagnostics.js';
-import { knowledgeAddCommand, knowledgeSearchCommand, knowledgeShowCommand, knowledgePromoteCommand, type KnowledgeSearchOptions } from './commands/knowledge.js';
-import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './core/knowledge.js';
-import { strategyListCommand, strategyCreateCommand, strategyEditCommand, strategyDeleteCommand, strategyShowCommand } from './commands/strategy.js';
-import { projectListCommand, projectAddCommand, projectShowCommand, projectRemoveCommand } from './commands/project.js';
-import { finishCommand } from './commands/finish.js';
-import { desktopCommand, desktopInstallCommand } from './commands/desktop.js';
-import { configShowCommand, configGetCommand, configSetCommand } from './commands/config.js';
-import {
-  scheduleAddCommand,
-  scheduleListCommand,
-  scheduleRemoveCommand,
-  scheduleRunCommand,
-  scheduleToggleCommand,
-} from './commands/schedule.js';
-import { adapterListCommand, adapterUseCommand, adapterInfoCommand, adapterInitCommand } from './commands/adapter.js';
-import { getCurrentVersion, checkForUpdates, printUpdateBanner } from './utils/update-check.js';
-import { BRAND_NAME, BRAND_TAGLINE, CLI_NAME, CLI_ALIASES } from './core/constants.js';
-import { checkInteractiveTty } from './utils/interactive-tty.js';
 import { resolveCliOptions } from './utils/cli-options.js';
+import { debugLog } from './utils/debug.js';
+import { checkInteractiveTty } from './utils/interactive-tty.js';
+import { lazy } from './utils/lazy.js';
+import { getCurrentVersion } from './utils/version.js';
+import type { AskOptions } from './commands/ask.js';
+import type { CreateCommandOptions } from './commands/create.js';
+import type { FlowCommandOptions } from './commands/flow.js';
+import type { KnowledgeSearchOptions } from './commands/knowledge.js';
+import type { McpRunOptions } from './commands/mcp.js';
+import type { NewsOptions } from './commands/news.js';
+import type { SkillListOptions, SkillLintOptions, SkillCreateOptions, SkillShowOptions } from './commands/skill.js';
+import type { TagCommandOptions } from './commands/tag.js';
+import type { VerifyCommandOptions } from './commands/verify.js';
 
 export { resolveCliOptions };
+
+// Each command is loaded when it runs, so a start does not pay for the others. Import only types from ./commands here;
+// `npm run check:startup` fails when a start gets heavy again.
+const createCommand = lazy(() => import('./commands/create.js'), 'createCommand');
+const listCommand = lazy(() => import('./commands/list.js'), 'listCommand');
+const openCommand = lazy(() => import('./commands/open.js'), 'openCommand');
+const initCommand = lazy(() => import('./commands/init.js'), 'initCommand');
+const startCommand = lazy(() => import('./commands/start.js'), 'startCommand');
+const stopCommand = lazy(() => import('./commands/stop.js'), 'stopCommand');
+const logsCommand = lazy(() => import('./commands/logs.js'), 'logsCommand');
+const statusCommand = lazy(() => import('./commands/status.js'), 'statusCommand');
+const verifyCommand = lazy(() => import('./commands/verify.js'), 'verifyCommand');
+const flowCommand = lazy(() => import('./commands/flow.js'), 'flowCommand');
+const askCommand = lazy(() => import('./commands/ask.js'), 'askCommand');
+const newsCommand = lazy(() => import('./commands/news.js'), 'newsCommand');
+const uiCommand = lazy(() => import('./commands/ui.js'), 'uiCommand');
+const tuiCommand = lazy(() => import('./commands/tui.js'), 'tuiCommand');
+const syncCommand = lazy(() => import('./commands/sync.js'), 'syncCommand');
+const commitCommand = lazy(() => import('./commands/commit.js'), 'commitCommand');
+const diffCommand = lazy(() => import('./commands/diff.js'), 'diffCommand');
+const removeCommand = lazy(() => import('./commands/remove.js'), 'removeCommand');
+const archiveCommands = () => import('./commands/archive.js');
+const archiveCommand = lazy(archiveCommands, 'archiveCommand');
+const unarchiveCommand = lazy(archiveCommands, 'unarchiveCommand');
+const addRepoCommand = lazy(() => import('./commands/add-repo.js'), 'addRepoCommand');
+const isolateCommand = lazy(() => import('./commands/isolate.js'), 'isolateCommand');
+const mcpCommands = () => import('./commands/mcp.js');
+const mcpRunCommand = lazy(mcpCommands, 'mcpRunCommand');
+const mcpSetupCommand = lazy(mcpCommands, 'mcpSetupCommand');
+const migrateCommand = lazy(() => import('./commands/migrate.js'), 'migrateCommand');
+const handoffCommand = lazy(() => import('./commands/handoff.js'), 'handoffCommand');
+const tagCommands = () => import('./commands/tag.js');
+const tagListCommand = lazy(tagCommands, 'tagListCommand');
+const tagAddCommand = lazy(tagCommands, 'tagAddCommand');
+const tagRemoveCommand = lazy(tagCommands, 'tagRemoveCommand');
+const tagShowCommand = lazy(tagCommands, 'tagShowCommand');
+const skillCommands = () => import('./commands/skill.js');
+const skillListCommand = lazy(skillCommands, 'skillListCommand');
+const skillLintCommand = lazy(skillCommands, 'skillLintCommand');
+const skillCreateCommand = lazy(skillCommands, 'skillCreateCommand');
+const skillDeleteCommand = lazy(skillCommands, 'skillDeleteCommand');
+const skillShowCommand = lazy(skillCommands, 'skillShowCommand');
+const skillQuarantineCommand = lazy(skillCommands, 'skillQuarantineCommand');
+const skillRestoreCommand = lazy(skillCommands, 'skillRestoreCommand');
+const skillQuarantinedCommand = lazy(skillCommands, 'skillQuarantinedCommand');
+const refreshCommand = lazy(() => import('./commands/refresh.js'), 'refreshCommand');
+const progressCommand = lazy(() => import('./commands/progress.js'), 'progressCommand');
+const remoteCommands = () => import('./commands/remote.js');
+const remoteAddCommand = lazy(remoteCommands, 'remoteAddCommand');
+const remotePullCommand = lazy(remoteCommands, 'remotePullCommand');
+const remotePushCommand = lazy(remoteCommands, 'remotePushCommand');
+const doctorCommand = lazy(() => import('./commands/doctor.js'), 'doctorCommand');
+const diagnosticsCommands = () => import('./commands/diagnostics.js');
+const dataGuideCommand = lazy(diagnosticsCommands, 'dataGuideCommand');
+const diagnosticPreviewCommand = lazy(diagnosticsCommands, 'diagnosticPreviewCommand');
+const diagnosticExportCommand = lazy(diagnosticsCommands, 'diagnosticExportCommand');
+const knowledgeCommands = () => import('./commands/knowledge.js');
+const knowledgeAddCommand = lazy(knowledgeCommands, 'knowledgeAddCommand');
+const knowledgeSearchCommand = lazy(knowledgeCommands, 'knowledgeSearchCommand');
+const knowledgeShowCommand = lazy(knowledgeCommands, 'knowledgeShowCommand');
+const knowledgePromoteCommand = lazy(knowledgeCommands, 'knowledgePromoteCommand');
+const strategyCommands = () => import('./commands/strategy.js');
+const strategyListCommand = lazy(strategyCommands, 'strategyListCommand');
+const strategyCreateCommand = lazy(strategyCommands, 'strategyCreateCommand');
+const strategyEditCommand = lazy(strategyCommands, 'strategyEditCommand');
+const strategyDeleteCommand = lazy(strategyCommands, 'strategyDeleteCommand');
+const strategyShowCommand = lazy(strategyCommands, 'strategyShowCommand');
+const projectCommands = () => import('./commands/project.js');
+const projectListCommand = lazy(projectCommands, 'projectListCommand');
+const projectAddCommand = lazy(projectCommands, 'projectAddCommand');
+const projectShowCommand = lazy(projectCommands, 'projectShowCommand');
+const projectRemoveCommand = lazy(projectCommands, 'projectRemoveCommand');
+const finishCommand = lazy(() => import('./commands/finish.js'), 'finishCommand');
+const desktopCommands = () => import('./commands/desktop.js');
+const desktopCommand = lazy(desktopCommands, 'desktopCommand');
+const desktopInstallCommand = lazy(desktopCommands, 'desktopInstallCommand');
+const configCommands = () => import('./commands/config.js');
+const configShowCommand = lazy(configCommands, 'configShowCommand');
+const configGetCommand = lazy(configCommands, 'configGetCommand');
+const configSetCommand = lazy(configCommands, 'configSetCommand');
+const scheduleCommands = () => import('./commands/schedule.js');
+const scheduleAddCommand = lazy(scheduleCommands, 'scheduleAddCommand');
+const scheduleListCommand = lazy(scheduleCommands, 'scheduleListCommand');
+const scheduleRemoveCommand = lazy(scheduleCommands, 'scheduleRemoveCommand');
+const scheduleRunCommand = lazy(scheduleCommands, 'scheduleRunCommand');
+const scheduleToggleCommand = lazy(scheduleCommands, 'scheduleToggleCommand');
+const adapterCommands = () => import('./commands/adapter.js');
+const adapterListCommand = lazy(adapterCommands, 'adapterListCommand');
+const adapterUseCommand = lazy(adapterCommands, 'adapterUseCommand');
+const adapterInfoCommand = lazy(adapterCommands, 'adapterInfoCommand');
+const adapterInitCommand = lazy(adapterCommands, 'adapterInitCommand');
 
 const program = new Command();
 
@@ -636,7 +692,6 @@ program
   .option('--dry-run', 'Preview changes without modifying disk')
   .option('--no-refresh', 'Skip regenerating context files after migration')
   .action(runAction(async (workspace: string | undefined, options: { all?: boolean; global?: boolean; dryRun?: boolean; refresh?: boolean }) => {
-    const { migrateCommand } = await import('./commands/migrate.js');
     await migrateCommand(workspace, options);
   }));
 
@@ -967,6 +1022,7 @@ program.hook('postAction', async (thisCommand, actionCommand) => {
   }
 
   try {
+    const { checkForUpdates, printUpdateBanner } = await import('./core/app/update-check.js');
     const status = await checkForUpdates();
     if (status) {
       printUpdateBanner(status);
@@ -977,11 +1033,20 @@ program.hook('postAction', async (thisCommand, actionCommand) => {
 });
 
 async function bootstrap() {
+  enableCompileCache();
+  const args = process.argv.slice(2);
+  if (args.length === 1 && (args[0] === '--version' || args[0] === '-V')) {
+    await program.parseAsync(process.argv);
+    return;
+  }
+
   try {
     // Quiet: plugins (which may register storage adapters) are not loaded yet,
     // so a storage-adapter warning here would be a false alarm.
+    const { loadConfig } = await import('./core/workspace/config.js');
     const config = await loadConfig({ quiet: true });
     if (config.plugins && config.plugins.length > 0) {
+      const { loadPlugins } = await import('./core/plugins/loader.js');
       await loadPlugins(program, config.plugins);
     }
   } catch (error) {

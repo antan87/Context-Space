@@ -1,66 +1,18 @@
 /**
- * The workspace's pull requests, read from GitHub by the server, for the Pull requests view beside the chat. The shapes
- * follow `src/core/pull-request-view.ts`.
+ * The workspace's pull requests, read from GitHub by the server, for the Pull requests view beside the chat.
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { readWhileShown } from '../../lib/api/hiddenQuery.js';
+import type { PullRequestCheck, PullRequestList, PullRequestListItem, PullRequestThread, PullRequestView } from '../../../../src/shared/pull-requests.js';
+
+export type { PullRequestState } from '../../../../src/shared/plan.js';
+export type {
+  CheckState, DiffFile, DiffHunk, DiffLine, PullRequestCheck, PullRequestComment, PullRequestFile, PullRequestList, PullRequestListItem,
+  PullRequestReview, PullRequestThread, PullRequestView,
+} from '../../../../src/shared/pull-requests.js';
 
 export const hostLabel = (host?: 'github' | 'azure') => host === 'azure' ? 'Azure DevOps' : 'GitHub';
-
-export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
-
-export interface PullRequestListItem { host?: 'github' | 'azure'; repo: string; number: number; title: string; state: PullRequestState; url: string; /** Its branch, when the repository has moved on to another since. */ earlierBranch?: string }
-export interface PullRequestList {
-  pullRequests: PullRequestListItem[];
-  notes: Array<{ repo: string; note: string }>;
-  pending: boolean;
-  hosts?: Array<'github' | 'azure'>;
-  /** The repositories whose list GitHub gave, with when (ISO); `whole` when it left none out. */
-  seen?: Array<{ repo: string; at: string; whole: boolean }>;
-}
-
-export interface DiffLine { kind: ' ' | '+' | '-'; text: string; old?: number; new?: number }
-export interface DiffHunk { header: string; lines: DiffLine[] }
-export interface DiffFile { path: string; from?: string; binary: boolean; hunks: DiffHunk[]; more: number }
-export interface PullRequestFile { path: string; additions: number; deletions: number; change: string; diff?: DiffFile }
-export interface PullRequestComment { author: string; body: string; at: string; url: string }
-export interface PullRequestThread { path: string; line: number | null; side: 'LEFT' | 'RIGHT'; resolved: boolean; resolution?: string; outdated: boolean; comments: PullRequestComment[] }
-export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'neutral' | 'cancelled';
-export interface PullRequestCheck { group: string; name: string; state: CheckState; url?: string }
-export interface PullRequestReview { author: string; state: string; body: string; at: string; url: string }
-
-export interface PullRequestView {
-  host?: 'github' | 'azure';
-  repo: string;
-  /** False when the repository is a read-only reference in this workspace: nothing is merged from it. */
-  editable?: boolean;
-  hostRepo: string;
-  number: number;
-  title: string;
-  url: string;
-  state: PullRequestState;
-  draft: boolean;
-  head: string;
-  base: string;
-  headSha: string;
-  commits: number;
-  additions: number;
-  deletions: number;
-  mergedAt: string | null;
-  mergeable: string;
-  mergeState: string;
-  reviewDecision: string | null;
-  mergeMethod: 'merge' | 'squash' | 'rebase';
-  files: PullRequestFile[];
-  filesMore: number;
-  threads: PullRequestThread[];
-  threadsMore: number;
-  reviews: PullRequestReview[];
-  issueComments?: PullRequestComment[];
-  checks: PullRequestCheck[];
-  checksMore: number;
-  at: string;
-}
 
 const base = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/pull-requests`;
 
@@ -73,6 +25,7 @@ export function usePullRequests(workspace: string, enabled = true) {
     queryKey: pullRequestsKey(workspace),
     queryFn: ({ signal }) => apiFetch<PullRequestList>(base(workspace), { signal }),
     enabled,
+    ...readWhileShown(enabled),
     staleTime: 60_000,
     // A missing or signed-out gh does not mend itself: say so at once, with Try again.
     retry: false,
@@ -150,13 +103,13 @@ export function openThreads(pr: PullRequestView): number {
  * the pull request is read again, merged or not.
  */
 /** What a merge confirmation stands for: if any of it changes, the person is asked again. */
-export type MergeTarget = Pick<PullRequestView, 'repo' | 'hostRepo' | 'number' | 'headSha' | 'base' | 'mergeMethod'>;
+export type MergeTarget = Pick<PullRequestView, 'repo' | 'hostRepo' | 'number' | 'headSha' | 'base' | 'mergeMethod' | 'azureStrategy'>;
 
-export const mergeTargetOf = ({ repo, hostRepo, number, headSha, base, mergeMethod }: MergeTarget): MergeTarget =>
-  ({ repo, hostRepo, number, headSha, base, mergeMethod });
+export const mergeTargetOf = ({ repo, hostRepo, number, headSha, base, mergeMethod, azureStrategy }: MergeTarget): MergeTarget =>
+  ({ repo, hostRepo, number, headSha, base, mergeMethod, ...(azureStrategy ? { azureStrategy } : {}) });
 
 export const sameMergeTarget = (a: MergeTarget | null, b: MergeTarget) =>
-  a !== null && a.repo === b.repo && a.hostRepo === b.hostRepo && a.number === b.number && a.headSha === b.headSha && a.base === b.base && a.mergeMethod === b.mergeMethod;
+  a !== null && a.repo === b.repo && a.hostRepo === b.hostRepo && a.number === b.number && a.headSha === b.headSha && a.base === b.base && a.mergeMethod === b.mergeMethod && a.azureStrategy === b.azureStrategy;
 
 export function useMergePullRequest(workspace: string) {
   const queryClient = useQueryClient();
@@ -165,10 +118,16 @@ export function useMergePullRequest(workspace: string) {
     mutationFn: (target: MergeTarget) =>
       apiFetch<{ merged: true }>(`${base(workspace)}/${encodeURIComponent(target.repo)}/${target.number}/merge`, {
         method: 'POST',
-        body: JSON.stringify({ headSha: target.headSha, method: target.mergeMethod, base: target.base, hostRepo: target.hostRepo }),
+        body: JSON.stringify({ headSha: target.headSha, method: target.mergeMethod, base: target.base, hostRepo: target.hostRepo, ...(target.azureStrategy ? { strategy: target.azureStrategy } : {}) }),
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: pullRequestsKey(workspace) }),
   });
+}
+
+/** What the last Merge now says about this pull request; one merge state serves every pull request shown in its place. */
+export function mergeStateFor(merge: ReturnType<typeof useMergePullRequest>, pr: Pick<PullRequestView, 'hostRepo' | 'repo' | 'number'>): { pending: boolean; problem: string | null } {
+  const same = merge.variables?.hostRepo === pr.hostRepo && merge.variables.repo === pr.repo && merge.variables.number === pr.number;
+  return { pending: same && merge.isPending, problem: same && merge.isError ? merge.error.message : null };
 }
 
 const QUOTE_LIMIT = 280;

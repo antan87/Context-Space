@@ -5,15 +5,15 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { getStorageProvider, setActiveStorageProvider } from './adapters/registry.js';
-import { legacyDefaultSteps } from './legacy-lifecycle.js';
-import { advanceLifecycleStep, blockLifecycleStep, loadWorkspaceLifecycle, readWorkspaceLifecycle, reopenLifecycleStep, updateLifecyclePlan } from './lifecycle.js';
-import { PlanError, changePlan, mutatePlan, readPlan } from './plan.js';
-import { importPlanningNotes, preparePlan } from './plan-import.js';
-import { PLANNING_NOTES_FILE, readPlanningNotes, savePlanningNotes } from './planning-notes.js';
-import { moveRootDocument, writeRootDocument } from './root-documents.js';
+import { legacyDefaultSteps } from './plan/legacy-lifecycle.js';
+import { advanceLifecycleStep, blockLifecycleStep, loadWorkspaceLifecycle, readWorkspaceLifecycle, reopenLifecycleStep, updateLifecyclePlan } from './plan/lifecycle.js';
+import { PlanError, changePlan, mutatePlan, readPlan } from './plan/plan.js';
+import { importPlanningNotes, preparePlan } from './plan/plan-import.js';
+import { PLANNING_NOTES_FILE, readPlanningNotes, savePlanningNotes } from './plan/planning-notes.js';
+import { moveRootDocument, writeRootDocument } from './documents/root-documents.js';
 import { SWITCH_FILE, WorkspaceMovedError } from './workspace-db-switch.js';
-import { mutateWorkspaceState } from './workspace-state.js';
-import { pullWorkspaceArtifacts } from './workspace-git.js';
+import { mutateWorkspaceState } from './workspace/workspace-state.js';
+import { pullWorkspaceArtifacts } from './commits/workspace-git.js';
 
 /**
  * The writers of the older plan (contextspace-plan.json, the lifecycle and evidence in state.json, the planning notes)

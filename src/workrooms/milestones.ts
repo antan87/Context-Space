@@ -1,33 +1,11 @@
+import type { MilestoneEntry, MilestoneStatus } from '../shared/workrooms.js';
+export type { MilestoneEntry, MilestoneStatus, MilestoneStepProposal } from '../shared/workrooms.js';
+
 /**
  * Milestone status evaluation and verification contracts.
  * Preserves the Workroom proposal/confirmation distinction and prevents
  * unverified work, agent self-confirmations, or failure evidence from displaying as verified.
  */
-
-export type MilestoneStatus = 'proposed' | 'in_progress' | 'completed' | 'failed' | 'rejected';
-
-export interface MilestoneStepProposal {
-  stepId?: string;
-  status?: string;
-  evidence?: string;
-  revision?: number;
-  updatedAt?: string;
-  [key: string]: unknown;
-}
-
-export interface MilestoneEntry {
-  stepId?: string;
-  status?: string;
-  author?: string;
-  harness?: string;
-  confirmedBy?: string;
-  confirmedAt?: string;
-  stepProposal?: MilestoneStepProposal | null;
-  syncError?: string | null;
-  message?: string;
-  content?: string;
-  evidence?: string;
-}
 
 /**
  * Checks if a string contains explicit failure, error, or unverified indicators.

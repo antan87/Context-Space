@@ -25,7 +25,7 @@ import { Textarea } from '../../components/ui/textarea.js';
 import { Input } from '../../components/ui/input.js';
 import { Spinner } from '../../components/ui/spinner.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
-import { useWorkspaceStream, usePostWorkspaceStream } from '../../lib/api/queries.js';
+import { usePostWorkspaceStream, useWorkspaceStream } from './streamRequests.js';
 import type { Feature, WorkspaceStreamMessage } from '../../types.js';
 import { evaluateMilestoneStatus, isNegativeEvidence, type MilestoneStatus } from './milestones.js';
 

@@ -16,25 +16,25 @@ import { registerBoardRoutes } from './board-routes.js';
 import { registerNewsRoutes } from './news-routes.js';
 import { registerCommitNotesRoutes } from './commit-notes-routes.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
-import { migrateStatus, migrateWorkspace, restoreWorkspace, type MigrateOptions } from '../core/plan-migrate.js';
-import { closeAppDb, readAppDb, restoreBackupForApp } from '../core/workspace-db-app.js';
-import { exportSeams } from '../core/workspace-db-exports.js';
-import { planDbSeams } from '../core/plan-db-app.js';
-import { dbPollToken, watchLiveEvents } from '../core/screen-events.js';
-import { workspaceNeeds } from '../core/needs-you.js';
+import { migrateStatus, migrateWorkspace, restoreWorkspace, type MigrateOptions } from '../core/database/plan-migrate.js';
+import { closeAppDb, readAppDb, restoreBackupForApp } from '../core/database/workspace-db-app.js';
+import { exportSeams } from '../core/database/workspace-db-exports.js';
+import { planDbSeams } from '../core/plan/plan-db-app.js';
+import { dbPollToken, watchLiveEvents } from '../core/board/screen-events.js';
+import { workspaceNeeds } from '../core/questions/needs-you.js';
 import { applyBatch, beginImmediate, createWorkspaceDb, dbFilePath, exportPlanMarkdown, importPlanText, maybeBackup, openWorkspaceDb, openWorkspaceDbAsync, readDbId, readRevision, restoreBackup, getCard, listBackups, type WorkspaceDb } from '../core/workspace-db/index.js';
 import { applyDraftMerge, buildDraftMerge } from '../core/workspace-db/draft-merge.js';
 import { PLAN_EXPORT, recordExport } from '../core/workspace-db/export-records.js';
 import { SWITCH_FILE, readSwitch } from '../core/workspace-db-switch.js';
-import { readBoard } from '../core/board.js';
-import { acquireLock } from '../core/locks.js';
+import { readBoard } from '../core/board/board.js';
+import { acquireLock } from '../utils/locks.js';
 
 const check = vi.hoisted(() => ({
   result: { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def' }] } as unknown,
   handler: null as null | ((root: string, options?: { command?: string }) => Promise<unknown>),
   commands: [] as Array<string | undefined>,
 }));
-vi.mock('../core/verify.js', () => ({
+vi.mock('../core/workspace/verify.js', () => ({
   verifyWorkspace: vi.fn(async (workspaceRoot: string, options?: { command?: string }) => {
     check.commands.push(options?.command);
     if (check.handler) return check.handler(workspaceRoot, options);
@@ -965,6 +965,8 @@ describe('DB3b fix round 1: data-safety regressions', () => {
       holder.sqlite.exec('PRAGMA busy_timeout = 0');
       holder.sqlite.exec('BEGIN IMMEDIATE');
       restoreP = restoreBackupForApp(root, backup);
+      // The restore holds new reads back as soon as it has its last lock.
+      await vi.waitFor(() => fs.access(path.join(root, '.contextspace', 'seen.lock')), { timeout: 5_000, interval: 5 });
       await new Promise((r) => setTimeout(r, 30));
       releasePending(); // retire(old) completes while restoreP still holds entry.gate
       await new Promise((r) => setTimeout(r, 100));

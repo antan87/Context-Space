@@ -2,17 +2,17 @@
  * @module http/board-routes
  * The workspace board for the app: read it, and change it with a list of small operations (add, update or remove a
  * card, move, link, unlink) that are applied all or none. The app changes the board as `user`; an AI changes it through
- * the MCP tools. The rules, limits and the file itself are core/board.
+ * the MCP tools. The rules, limits and the file itself are core/board/board.
  */
 
 import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { ArchivedWorkspaceError } from '../core/archive-guard.js';
-import { BoardChangeError, BoardConflictError, BoardInputError, BoardWorkspaceError, changeBoard, readBoard } from '../core/board.js';
-import { boardDbForApp, boardHistoryForApp, boardRequestId, changeBoardDb, undoBoardChange } from '../core/board-db-app.js';
-import { PlanDbChangeError } from '../core/plan-db-app.js';
-import { storeOf } from '../core/workspace-db-app.js';
+import { ArchivedWorkspaceError } from '../core/workspace/archive-guard.js';
+import { BoardChangeError, BoardConflictError, BoardInputError, BoardWorkspaceError, changeBoard, readBoard } from '../core/board/board.js';
+import { boardDbForApp, boardHistoryForApp, boardRequestId, changeBoardDb, undoBoardChange } from '../core/board/board-db-app.js';
+import { PlanDbChangeError } from '../core/plan/plan-db-app.js';
+import { storeOf } from '../core/database/workspace-db-app.js';
 import { planErrorAnswer } from './plan-file-routes.js';
 import { WorkspaceMovedError } from '../core/workspace-db-switch.js';
 import { WorkspaceDbError } from '../core/workspace-db/index.js';

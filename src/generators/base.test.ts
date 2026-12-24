@@ -4,9 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { buildContextContent } from './base.js';
-import { renderPlanFileInstructions } from '../core/plan-file-text.js';
-import { LESSONS_MAX, renderLessonsSection } from './lessons.js';
-import type { KnowledgeLesson } from '../core/knowledge.js';
+import { renderPlanFileInstructions } from '../core/plan/plan-file-text.js';
+import { LESSONS_MAX, renderLessonsSection } from '../core/knowledge/lessons.js';
+import type { KnowledgeLesson } from '../core/knowledge/knowledge.js';
 import type { Feature, ProjectAnalysis, WorkspaceContext } from '../types.js';
 
 /** Minimal ProjectAnalysis with the fields the context builder reads. */
@@ -262,6 +262,14 @@ describe('buildContextContent', () => {
       expect(content.indexOf('## Where to look')).toBeLessThan(content.indexOf('`ctxspace news`'));
     });
 
+    it('prefers the workspace launchers over a CLI found on PATH', async () => {
+      const content = await buildContextContent(ctxFor({}));
+      const guidance = content.split('\n').find((line) => line.includes('./.contextspace/bin/ctxspace'));
+
+      expect(guidance).toContain('.\\.contextspace\\bin\\ctxspace.cmd');
+      expect(guidance).toContain('If missing, use `ctxspace` from PATH.');
+    });
+
     it('steers knowledge capture toward facts not recoverable from code', async () => {
       const content = await buildContextContent(ctxFor({}));
 
@@ -464,7 +472,7 @@ describe('buildContextContent', () => {
     });
 
     it('keeps its own cap: the longest titles of the longest type, with a repo label, still fit', () => {
-      // A title is at most 60 characters (core/knowledge MAX_TITLE_CHARS) and a repo name is cut at 20, so this is the
+      // A title is at most 60 characters (core/knowledge/knowledge MAX_TITLE_CHARS) and a repo name is cut at 20, so this is the
       // largest the section can be. Without repo labels it is under 2100.
       const longest = (repo?: string): KnowledgeLesson => ({ title: 'x'.repeat(60), type: 'assumption', ...(repo ? { repo } : {}) });
       const own = renderLessonsSection(Array.from({ length: LESSONS_MAX + 10 }, () => longest()));

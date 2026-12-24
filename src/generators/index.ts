@@ -1,5 +1,5 @@
-import { movePlanToFile } from '../core/plan-file-store.js';
-import { generateWorkspaceTools } from '../core/workspace-tools.js';
+import { movePlanToFile } from '../core/plan/plan-file-store.js';
+import { generateWorkspaceTools } from '../core/app/workspace-tools.js';
 import chalk from 'chalk';
 import path from 'node:path';
 import type { WorkspaceContext } from '../types.js';
@@ -8,22 +8,22 @@ import { generateClaudeConfig } from './claude.js';
 import { generateCopilotConfig } from './copilot.js';
 import { generateCursorConfig } from './cursor.js';
 import { buildContextContent } from './base.js';
-import { ensureWorkGuidance, WORK_ASSIGNMENT_FILE } from '../core/work-guidance.js';
+import { ensureWorkGuidance, WORK_ASSIGNMENT_FILE } from '../core/plan/work-guidance.js';
 import { generateSkills } from './skills-generator.js';
-import { syncWorkspaceWorktreeSkills } from '../core/worktree-skills.js';
+import { syncWorkspaceWorktreeSkills } from '../core/workspace/worktree-skills.js';
 import { resolveResourceLockPath } from '../resources/materializer.js';
-import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, workspaceFileExists } from '../core/storage.js';
+import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, workspaceFileExists } from '../core/workspace/storage.js';
 import {
   captureGenerationSnapshot,
   GENERATED_SNAPSHOT_HEADER,
   RETIRED_OUTPUTS,
   writeGenerationLock,
-} from '../core/generation-lock.js';
-import { commitWorkspaceArtifacts } from '../core/workspace-git.js';
+} from '../core/workspace/generation-lock.js';
+import { commitWorkspaceArtifacts } from '../core/commits/workspace-git.js';
 import { getActiveStorageProvider } from '../core/adapters/registry.js';
-import { readKnowledgeLessons, type KnowledgeLesson } from '../core/knowledge.js';
+import { readKnowledgeLessons, type KnowledgeLesson } from '../core/knowledge/knowledge.js';
 
-import { PRIMARY_KNOWLEDGE_FILE, CLI_NAME } from '../core/constants.js';
+import { PRIMARY_KNOWLEDGE_FILE, CLI_NAME } from '../utils/constants.js';
 
 /**
  * The generator of each harness that needs its own instruction file (`instructions` in the registry);
@@ -45,7 +45,7 @@ function buildKnowledgeContent(ctx: WorkspaceContext): string {
   // independent evaluating agents both reported as "100% unfilled template
   // placeholders, zero actual content" while this file is linked from the
   // generated context. `insertUnderHeading` appends a missing section at
-  // end-of-file (see core/knowledge.ts), so `ctxspace knowledge add` creates
+  // end-of-file (see core/knowledge/knowledge.ts), so `ctxspace knowledge add` creates
   // each one the moment it has something to put there.
   return `# Workspace Knowledge — ${feature.id}
 
@@ -87,37 +87,6 @@ export function removeGeneratedProgressChecklist(content: string, repoNames: str
   return [...lines.slice(0, heading + 1), ...body, ...lines.slice(end)].join(eol);
 }
 
-/**
- * Builds the base codebase knowledge starter content.
- *
- * Exported so the knowledge engine (`core/knowledge.ts`) can bootstrap a
- * missing base-knowledge file with the same section layout the generators use.
- */
-export function buildBaseKnowledgeContent(repoName: string): string {
-  return `# Base Codebase Knowledge — ${repoName}
-
-> **This is a persistent cross-session memory file for ${repoName}.**
-> AI assistants should read this at the start of each session, and append new architectural learnings, conventions, decisions, and gotchas at the end.
-> This file persists across all features and tasks for this repository.
-
-## Architecture & Domain Concepts
-<!-- Document major design patterns, domain layers, and system concepts here. -->
-- None recorded yet.
-
-## Coding Conventions & Invariants
-<!-- Document coding styles, library rules, and invariants that must not be broken. -->
-- None recorded yet.
-
-## Discovered Gotchas & Watch-outs
-<!-- Document weird behaviors, workarounds, or bugs to avoid repeating them. -->
-- None recorded yet.
-
-## Architecture Decisions
-<!-- Document key architectural decisions made for this repository over time. -->
-- None recorded yet.
-`;
-}
-
 /** The lessons AGENTS.md lists. A knowledge file that cannot be read leaves the list out; it must not stop generation. */
 async function readLessonsQuietly(workspacePath: string): Promise<KnowledgeLesson[]> {
   try {
@@ -147,7 +116,7 @@ export async function generateContextFiles(
   options: { commitArtifacts?: boolean; quiet?: boolean; instructionsOnly?: boolean } = {},
 ): Promise<void> {
   const log = options.quiet ? () => undefined : console.log;
-  const generation = await captureGenerationSnapshot(ctx.repos);
+  const generation = await captureGenerationSnapshot(ctx.repos, ctx.repoStates);
   const lessons = ctx.lessons ?? await readLessonsQuietly(workspacePath);
   const renderCtx: WorkspaceContext = { ...ctx, generation, lessons };
   const generatedOutputs: Array<{

@@ -2,7 +2,7 @@ import { isChatToggleKey } from '../app/chatToggleKey.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
-import { lazy, Suspense, useState, useEffect, useCallback, useRef, type ComponentProps } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -13,16 +13,6 @@ import {
   Code2,
   ChevronDown,
   Sparkles,
-  MessagesSquare,
-  Zap,
-  Building2,
-  Tag,
-  ShieldCheck,
-  Edit3,
-  Check,
-  Plus,
-  SlidersHorizontal,
-  RotateCcw,
   X,
   PanelLeftClose,
   PanelLeftOpen,
@@ -30,15 +20,18 @@ import {
 } from 'lucide-react';
 import { VscVscode, VscVscodeInsiders } from 'react-icons/vsc';
 import { AntigravityIcon } from '../components/icons/AntigravityIcon.js';
-import type { Feature, WorkspaceStatus, RepoInfo, DomainPack, ResolvedCategoryRules } from '../types.js';
+import type { Feature, WorkspaceStatus } from '../types.js';
 import { API_BASE } from '../lib/apiBase.js';
+import { loadWhenShown } from '../lib/loadWhenShown.js';
 import { perfMark } from '../lib/perfMarks.js';
 import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
 import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspacePlaces.js';
-import { ARCHIVED_RECORD_LABEL, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
+import { ARCHIVED_RECORD_LABEL, parseSection, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from '../features/chat/chatRoute.js';
+import { StepsView } from '../features/chat/StepsView.js';
 import { ArchivedNotice, ArchivedWorkspaceView } from '../features/workspace-shell/ArchivedWorkspaceView.js';
 import { cockpitStore, upcastWorkspaceToCockpit } from '../features/cockpit/cockpitStore.js';
 
@@ -67,20 +60,12 @@ const renderEditorIcon = (id: string, name: string) => {
 
 import {
   Button,
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
   IconButton,
-  Input,
   Menu,
   MenuItem,
   MenuPopup,
@@ -88,23 +73,15 @@ import {
   Spinner,
 } from '../design/index.js';
 import { AddRepoPicker } from '../components/AddRepoPicker.js';
-import {
-  useConfig,
-  useWorkspaceLaunchTargets,
-  useWorkspaceSkills,
-  useSkills,
-  useDomainPacks,
-  useCreateDomainPack,
-  useSaveDomainPack,
-  useDeleteDomainPack,
-  useWorkspaceLifecycle,
-  useWorkspaceRepositories,
-} from '../lib/api/queries.js';
+import { useConfig } from '../lib/api/config.js';
+import { useWorkspaceLaunchTargets } from '../features/workspace-launch/launchRequests.js';
+import { legacyWorkspaceKey, useIsLegacyWorkspace, useWorkspaceLifecycle } from '../lib/api/workspaces.js';
+import { useWorkspaceRepositories } from '../features/changes/deliveryRequests.js';
 import { repoName } from '../lib/status.js';
 import { apiFetch } from '../lib/api/client.js';
 import { cn } from '../lib/utils.js';
 import { toErrorMessage } from '../lib/errors.js';
-import { SessionHistory } from '../features/sessions/SessionHistory.js';
+import { SavedSessions } from '../features/sessions/SavedSessions.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { ChatDockSlot } from '../features/chat/ChatDockSlot.js';
 import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout } from '../features/chat/chatLayout.js';
@@ -113,17 +90,20 @@ import { focusWorkspaceChat } from '../features/chat/focusChat.js';
 import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
+import { useRepos } from '../lib/api/repos.js';
+import { copyContextPrompt } from '../features/workspace-shell/copyContextPrompt.js';
+import { useAddRepo } from '../features/workspace-shell/useAddRepo.js';
 import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
 import { PullRequestsView, type PullRequestJump, type ShownPullRequest } from '../features/pulls/PullRequestsView.js';
 import { GoToFileDialog, type GoToFileChoice, type GoToFileEntry } from '../features/go-to-file/index.js';
-import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
 import { WorkspaceSummary } from '../features/overview/WorkspaceSummary.js';
+import { WorkspaceDomainSettings } from '../features/workspace-settings/WorkspaceDomainSettings.js';
 import { summaryRepositories, summarySource } from '../features/overview/workspaceSummaryModel.js';
 import { useRepoChanges } from '../features/changes/useRepoChanges.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenParkedCodeWindow, showBoardOverview, useCodeWindowFile, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
+import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenCodeWindow, reopenParkedCodeWindow, showBoardOverview, useCodeWindowFile, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
@@ -132,8 +112,13 @@ type SubTab = WorkspaceSection;
 interface PrTrack { ws: string; shown: ShownPullRequest | null; lastFile: GoToFileEntry | null; jump: PullRequestJump | null }
 
 // React Flow is only needed once the Board is opened, so it loads then, in a chunk of its own.
-const BoardSection = lazy(() => import('../features/board/BoardSection.js').then((module) => ({ default: module.BoardSection })));
-const DocumentsPage = lazy(() => import('../features/documents/DocumentsPage.js').then((module) => ({ default: module.DocumentsPage })));
+const loadingNotice = (text: string) => (
+  <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+    <Spinner role="presentation" aria-hidden="true" className="size-4" />{text}
+  </div>
+);
+const BoardSection = loadWhenShown(() => import('../features/board/BoardSection.js').then((module) => module.BoardSection), { loading: loadingNotice('Loading the board') });
+const DocumentsPage = loadWhenShown(() => import('../features/documents/DocumentsPage.js').then((module) => module.DocumentsPage), { loading: loadingNotice('Loading artifacts') });
 
 // Per workspace, the sections already opened. Module scope keeps them across route changes in a session.
 const visitedByWorkspace = new Map<string, Set<WorkspaceSection>>();
@@ -154,20 +139,13 @@ interface WorkspacesPageProps {
   subTab: SubTab;
   onSelect?: (id: string) => void;
   onSelectTab: (id: string, tab: SubTab) => void;
-  handleCopyPrompt: (ws: Feature) => void;
-  handleDeleteWorkspace: (wsName: string) => Promise<void>;
+  handleDeleteWorkspace: (wsName: string) => void;
   /** Opens the archive dialog for a workspace. */
   handleArchiveWorkspace?: (wsName: string) => void;
   /** Restores an archived workspace as active. */
   handleUnarchiveWorkspace?: (wsName: string) => Promise<void>;
   deleteWsLoading: string | null;
-  repos: RepoInfo[];
-  addRepoLoading: boolean;
-  handleAddRepo: (wsName: string, repoPath: string) => Promise<void>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
-  sessionProps: Omit<ComponentProps<typeof SessionHistory>, 'ws'>;
-  /** What Code needs to commit, finish and sync. */
-  changesProps?: { gitChanges?: { repoName: string; files?: unknown[] }[]; [key: string]: unknown };
 }
 
 export function WorkspacesPage(props: WorkspacesPageProps) {
@@ -177,25 +155,26 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     selectedId,
     subTab: requestedSubTab,
     onSelectTab,
-    handleCopyPrompt,
     handleDeleteWorkspace,
     handleArchiveWorkspace,
     handleUnarchiveWorkspace,
     deleteWsLoading,
-    repos,
-    addRepoLoading,
-    handleAddRepo,
     showToast,
-    sessionProps,
-    changesProps,
   } = props;
+  const { data: repos = [] } = useRepos();
+  const addRepo = useAddRepo(showToast);
+
+  const copyPrompt = async (workspace: Feature) => {
+    if (await copyContextPrompt(workspace)) showToast?.('AI context prompt copied to clipboard!', 'success');
+    else showToast?.('Could not copy prompt to clipboard. Please check browser permissions.', 'error');
+  };
 
   const titleOf = (workspace: Feature) => workspaceTitle(workspace, props.customTitles[workspace.branchName]?.title);
   const selected = workspaces.find((w) => w.branchName === selectedId) ?? null;
   // An archived workspace shows only its record; deep links elsewhere land on its overview. With no section in the
   // address, it opens on that record rather than on the plan, where an active workspace opens.
   const archived = Boolean(selected?.archivedAt);
-  const { pathname, state: routeState, key: routeKey } = useLocation();
+  const { pathname, search, state: routeState, key: routeKey } = useLocation();
   const bareAddress = parseWorkspacePath(pathname) !== null && !/^\/workspaces\/[^/]+\/[^/]+/.test(pathname);
   const subTab = archived && bareAddress ? 'overview' : visibleSection(requestedSubTab, archived);
   const [restoring, setRestoring] = useState(false);
@@ -269,7 +248,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     return askInChat(range ? pointAndAskText(context, range.line, range.endLine) : `Regarding ${context}: `);
   }, [askInChat]);
 
-  const [isLegacy, setIsLegacy] = useState(false);
+  const isLegacy = useIsLegacyWorkspace(selected?.branchName ?? null).data ?? false;
+  const queryClient = useQueryClient();
   const [migrating, setMigrating] = useState(false);
   const summaryRetry = subTab === 'overview' && !archived ? false : undefined;
   const lifecycleQuery = useWorkspaceLifecycle(selected?.branchName ?? null, { retry: summaryRetry });
@@ -411,23 +391,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     });
   }, [selected, workspaceStatuses, lifecycleData, liveRepositories]);
 
-  useEffect(() => {
-    if (!selected?.branchName) {
-      setIsLegacy(false);
-      return;
-    }
-    const controller = new AbortController();
-    fetch(`${API_BASE}/api/workspace/${encodeURIComponent(selected.branchName)}/migration-status`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : { isLegacy: false }))
-      .then((data) => {
-        if (!controller.signal.aborted) setIsLegacy(Boolean(data?.isLegacy));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setIsLegacy(false);
-      });
-    return () => controller.abort();
-  }, [selected?.branchName]);
-
   const handleMigrateWorkspace = async () => {
     if (!selected?.branchName || migrating) return;
     setMigrating(true);
@@ -437,277 +400,12 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
       });
       if (!res.ok) throw new Error('Migration failed');
       showToast?.(`Workspace successfully upgraded to native ${BRAND_NAME}!`, 'success');
-      setIsLegacy(false);
+      queryClient.setQueryData(legacyWorkspaceKey(selected.branchName), false);
       props.fetchWorkspaces?.();
     } catch (e) {
       showToast?.(toErrorMessage(e, 'Failed to migrate workspace'), 'error');
     } finally {
       setMigrating(false);
-    }
-  };
-
-  // Active skills in this workspace
-  const workspaceSkillsQuery = useWorkspaceSkills(selected?.branchName ?? null);
-  const workspaceSkills = workspaceSkillsQuery.data;
-  const skillsQuery = useSkills(selected?.branchName);
-  const allSkills = skillsQuery.data ?? [];
-  // The skills the tools can read in the workspace now, whether they came by category or one by one.
-  const activeSkills = allSkills.filter((s) => workspaceSkills?.installedSkills.includes(s.id));
-
-  // Enterprise domain packs, hierarchical categories, and specifications
-  const [domainData, setDomainData] = useState<ResolvedCategoryRules | null>(null);
-  const { data: availableDomainPacks = [] } = useDomainPacks();
-  const createDomainPackMutation = useCreateDomainPack();
-  const saveDomainPackMutation = useSaveDomainPack();
-  const deleteDomainPackMutation = useDeleteDomainPack();
-  const [editingSpec, setEditingSpec] = useState(false);
-  const [specInput, setSpecInput] = useState('');
-  const [savingSpec, setSavingSpec] = useState(false);
-
-  // New Category / Trait dialog state
-  const [showCreateTagModal, setShowCreateTagModal] = useState(false);
-  const [newTagName, setNewTagName] = useState('');
-  const [newTagId, setNewTagId] = useState('');
-  const [newTagDescription, setNewTagDescription] = useState('');
-  const [newTagType, setNewTagType] = useState<'vertical' | 'trait'>('vertical');
-  const [newTagParent, setNewTagParent] = useState('');
-  const [newTagVerifyCmd, setNewTagVerifyCmd] = useState('');
-  const [newTagRules, setNewTagRules] = useState('');
-  const [newTagMicroserviceName, setNewTagMicroserviceName] = useState('');
-  const [newTagMicroserviceTarget, setNewTagMicroserviceTarget] = useState<'edit' | 'reference'>('edit');
-  const [savingNewTag, setSavingNewTag] = useState(false);
-
-  // Inspect / Edit Existing Category / Trait dialog state
-  const [inspectingTag, setInspectingTag] = useState<DomainPack | null>(null);
-  const [inspectTagName, setInspectTagName] = useState('');
-  const [inspectTagDescription, setInspectTagDescription] = useState('');
-  const [inspectTagType, setInspectTagType] = useState<'vertical' | 'trait'>('vertical');
-  const [inspectTagParent, setInspectTagParent] = useState('');
-  const [inspectTagVerifyCmd, setInspectTagVerifyCmd] = useState('');
-  const [inspectTagRules, setInspectTagRules] = useState('');
-  const [inspectTagMicroservices, setInspectTagMicroservices] = useState<Array<{ name: string; target: 'edit' | 'reference' }>>([]);
-  const [inspectNewMsName, setInspectNewMsName] = useState('');
-  const [inspectNewMsTarget, setInspectNewMsTarget] = useState<'edit' | 'reference'>('edit');
-  const [inspectTagSkills, setInspectTagSkills] = useState<string[]>([]);
-  const [inspectNewSkill, setInspectNewSkill] = useState('');
-  const [inspectTagTags, setInspectTagTags] = useState('');
-  const [savingTagDetails, setSavingTagDetails] = useState(false);
-  const [deletingTagDetails, setDeletingTagDetails] = useState(false);
-
-  const fetchDomainData = useCallback(async (wsId: string, signal?: AbortSignal) => {
-    try {
-      const res = await apiFetch<ResolvedCategoryRules>(`/api/workspace/${encodeURIComponent(wsId)}/domain-packs`, { signal });
-      // A response for a workspace the user already left must not replace the current one.
-      if (res && !signal?.aborted) setDomainData(res);
-    } catch {
-      if (!signal?.aborted) setDomainData(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!selected) {
-      setDomainData(null);
-      return;
-    }
-    setSpecInput(selected.description || '');
-    setEditingSpec(false);
-    const controller = new AbortController();
-    void fetchDomainData(selected.branchName, controller.signal);
-    return () => controller.abort();
-  }, [selected, fetchDomainData]);
-
-  const toggleDomainPack = async (packId: string) => {
-    if (!selected) return;
-    const current = new Set(domainData?.assignedDomainPackIds || selected.domainPacks || []);
-    if (current.has(packId)) {
-      current.delete(packId);
-    } else {
-      current.add(packId);
-    }
-    const nextPacks = Array.from(current);
-    try {
-      await apiFetch(`/api/workspace/${encodeURIComponent(selected.branchName)}/domain-packs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          domainPacks: nextPacks,
-        }),
-      });
-      await fetchDomainData(selected.branchName);
-      if (props.fetchWorkspaces) await props.fetchWorkspaces();
-      showToast?.(`Updated domain packs (${nextPacks.length} active)`, 'success');
-    } catch {
-      showToast?.('Failed to update domain packs', 'error');
-    }
-  };
-
-  const handleSaveSpec = async () => {
-    if (!selected || !specInput.trim()) return;
-    setSavingSpec(true);
-    try {
-      const res = await apiFetch<{ newlyMatched?: string[] }>(`/api/workspace/${encodeURIComponent(selected.branchName)}/update-spec`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          description: specInput.trim(),
-          autoMatchDomains: true,
-        }),
-      });
-      setEditingSpec(false);
-      await fetchDomainData(selected.branchName);
-      if (props.fetchWorkspaces) await props.fetchWorkspaces();
-      if (res?.newlyMatched && res.newlyMatched.length > 0) {
-        showToast?.(`Specification saved! Auto-attached domain packs: ${res.newlyMatched.join(', ')}`, 'success');
-      } else {
-        showToast?.('Specification updated and context refreshed', 'success');
-      }
-    } catch {
-      showToast?.('Failed to update specification', 'error');
-    } finally {
-      setSavingSpec(false);
-    }
-  };
-
-  const handleCreateDomainPack = async () => {
-    if (!newTagId.trim() || !newTagName.trim()) return;
-    setSavingNewTag(true);
-    try {
-      const rulesArray = newTagRules
-        .split('\n')
-        .map((r) => r.trim())
-        .filter(Boolean);
-      const microservicesArray = newTagMicroserviceName.trim()
-        ? [{ name: newTagMicroserviceName.trim(), target: newTagMicroserviceTarget }]
-        : undefined;
-
-      await createDomainPackMutation.mutateAsync({
-        id: newTagId.trim().toLowerCase(),
-        name: newTagName.trim(),
-        description: newTagDescription.trim(),
-        categoryType: newTagType,
-        parent: newTagType === 'vertical' && newTagParent.trim() ? newTagParent.trim() : undefined,
-        verifyCommand: newTagVerifyCmd.trim() || undefined,
-        rules: rulesArray.length > 0 ? rulesArray : undefined,
-        microservices: microservicesArray,
-        tags: [newTagId.trim().toLowerCase(), ...newTagName.trim().toLowerCase().split(/\s+/).filter(Boolean)],
-      });
-
-      if (selected) {
-        await toggleDomainPack(newTagId.trim().toLowerCase());
-      }
-
-      setShowCreateTagModal(false);
-      setNewTagId('');
-      setNewTagName('');
-      setNewTagDescription('');
-      setNewTagParent('');
-      setNewTagVerifyCmd('');
-      setNewTagRules('');
-      setNewTagMicroserviceName('');
-      showToast?.(`Created category "${newTagName}" and attached to workspace!`, 'success');
-    } catch (err) {
-      showToast?.(toErrorMessage(err, 'Failed to create category tag'), 'error');
-    } finally {
-      setSavingNewTag(false);
-    }
-  };
-
-  const handleOpenTagDetails = (tag: DomainPack) => {
-    setInspectingTag(tag);
-    setInspectTagName(tag.name || '');
-    setInspectTagDescription(tag.description || '');
-    setInspectTagType(tag.categoryType || 'vertical');
-    setInspectTagParent(tag.parent || '');
-    setInspectTagVerifyCmd(tag.verifyCommand || '');
-    setInspectTagRules(tag.rules ? tag.rules.join('\n') : '');
-    const msList: Array<{ name: string; target: 'edit' | 'reference' }> = tag.microservices
-      ? tag.microservices.map((m) => ({ name: m.name, target: m.target || 'edit' }))
-      : tag.defaultRepos
-        ? tag.defaultRepos.map((r) => ({ name: r, target: 'edit' as const }))
-        : [];
-    setInspectTagMicroservices(msList);
-    setInspectNewMsName('');
-    setInspectNewMsTarget('edit');
-    setInspectTagSkills(tag.skills ? [...tag.skills] : []);
-    setInspectNewSkill('');
-    setInspectTagTags(tag.tags ? tag.tags.join(', ') : '');
-  };
-
-  const handleSaveTagDetails = async () => {
-    if (!inspectingTag || !inspectTagName.trim()) return;
-    setSavingTagDetails(true);
-    try {
-      const rulesArray = inspectTagRules
-        .split('\n')
-        .map((r) => r.trim())
-        .filter(Boolean);
-      const tagsArray = inspectTagTags
-        .split(',')
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean);
-
-      const payload = {
-        id: inspectingTag.id,
-        name: inspectTagName.trim(),
-        description: inspectTagDescription.trim(),
-        categoryType: inspectTagType,
-        parent: inspectTagType === 'vertical' ? inspectTagParent.trim() : '',
-        verifyCommand: inspectTagVerifyCmd.trim(),
-        rules: rulesArray,
-        microservices: inspectTagMicroservices,
-        skills: inspectTagSkills,
-        tags: tagsArray.length > 0 ? tagsArray : [inspectingTag.id],
-      };
-
-      await saveDomainPackMutation.mutateAsync(payload);
-
-      if (selected) {
-        await fetchDomainData(selected.branchName);
-        if (props.fetchWorkspaces) await props.fetchWorkspaces();
-      }
-
-      showToast?.(`Tag "${inspectTagName.trim()}" updated successfully`, 'success');
-      setInspectingTag(null);
-    } catch (err) {
-      showToast?.(toErrorMessage(err, 'Failed to update tag'), 'error');
-    } finally {
-      setSavingTagDetails(false);
-    }
-  };
-
-  const handleDeleteOrResetTag = async () => {
-    if (!inspectingTag) return;
-    const isOverriddenBuiltin = Boolean(inspectingTag.builtin && !inspectingTag.isTemplate);
-    const actionLabel = isOverriddenBuiltin ? 'reset to built-in template' : 'delete';
-    if (!window.confirm(`Are you sure you want to ${actionLabel} the tag "${inspectingTag.name}"?`)) {
-      return;
-    }
-    setDeletingTagDetails(true);
-    try {
-      await deleteDomainPackMutation.mutateAsync(inspectingTag.id);
-
-      if (selected) {
-        const currentPacks = domainData?.assignedDomainPackIds || selected.domainPacks || [];
-        if (!isOverriddenBuiltin && currentPacks.includes(inspectingTag.id)) {
-          const updatedPacks = currentPacks.filter((p) => p !== inspectingTag.id);
-          await apiFetch(`/api/workspace/${encodeURIComponent(selected.branchName)}/domain-packs`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              domainPacks: updatedPacks,
-            }),
-          });
-        }
-        await fetchDomainData(selected.branchName);
-        if (props.fetchWorkspaces) await props.fetchWorkspaces();
-      }
-
-      showToast?.(isOverriddenBuiltin ? `Reset "${inspectingTag.name}" to built-in defaults` : `Deleted tag "${inspectingTag.name}"`, 'success');
-      setInspectingTag(null);
-    } catch (err) {
-      showToast?.(toErrorMessage(err, 'Failed to delete/reset tag'), 'error');
-    } finally {
-      setDeletingTagDetails(false);
     }
   };
 
@@ -788,6 +486,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     const showChat = !archived && ((subTab === 'chat' && !chatCovered) || reviewBeside || (roomBeside && !layout.hidden && (subTab !== 'plan' || sessionRunning)));
     const sessionsOnPlan = !archived && subTab === 'plan' && !showChat;
 
+    const stepsReturn = parseSection(stepsReturnSection(routeState));
     const panelActions = <>
       {roomBeside && !archived && (
         <IconButton
@@ -798,7 +497,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
         />
       )}
       {/* The keyboard goes to the chat's composer: the menu item that opened this may be folded away */}
-      {!archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
+      {subTab === 'steps' ? <IconButton size="sm" label="Close the steps" icon={<X />} onClick={() => { onSelectTab(selected.branchName, stepsReturn); if (stepsReturnToReview(routeState)) reopenCodeWindow(selected.branchName); focusWorkspaceChat(selected.branchName); }} />
+        : !archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
     </>;
 
     const PanelTitle = subTab === 'overview' ? 'h2' : 'p';
@@ -922,7 +622,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
 
           </>}
           menuItems={<>
-                  <MenuItem onClick={() => handleCopyPrompt(selected)} className="flex items-center gap-2 text-xs py-1.5">
+                  <MenuItem onClick={() => void copyPrompt(selected)} className="flex items-center gap-2 text-xs py-1.5">
                     <Copy size={12} /> <span>Copy AI Context</span>
                   </MenuItem>
                   {archived ? (
@@ -957,7 +657,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               cover={reviewBeside && panelEl ? panelEl : body}
               chatPlacement={reviewPlacement}
               onShowChat={showChatFromReview}
-              sectionProps={changesProps as never}
               showToast={showToast}
               askInCLI={askInCLI}
               askAI={askInChat}
@@ -1016,9 +715,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               stays mounted once opened, so coming back keeps where the canvas was looking. */}
           {visitedSections.has('board') && (
             <div role="region" aria-label={SECTION_LABELS.board} hidden={subTab !== 'board'} className="min-h-0 flex-1">
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading the board</div>}>
-                <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
-              </Suspense>
+              <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
             </div>
           )}
           {visitedSections.has('documents') && (
@@ -1028,18 +725,16 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               hidden={subTab !== 'documents'}
               className={cn('min-h-0 flex-1', subTab === 'documents' && 'flex flex-col')}
             >
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading artifacts</div>}>
-                <DocumentsPage
-                  key={selected.branchName}
-                  workspaceId={selected.branchName}
-                  workspacePath={selected.workspacePath}
-                  workspaceName={selected.name}
-                  active={subTab === 'documents'}
-                  panelActions={panelActions}
-                  readOnly={archived}
-                  askInCLI={archived ? undefined : askInCLI}
-                />
-              </Suspense>
+              <DocumentsPage
+                key={selected.branchName}
+                workspaceId={selected.branchName}
+                workspacePath={selected.workspacePath}
+                workspaceName={selected.name}
+                active={subTab === 'documents'}
+                panelActions={panelActions}
+                readOnly={archived}
+                askInCLI={archived ? undefined : askInCLI}
+              />
             </div>
           )}
           <div hidden={subTab === 'board' || subTab === 'documents'} className="min-h-0 flex-1 overflow-y-auto">
@@ -1058,380 +753,34 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   onBoard={() => { showBoardOverview(selected.branchName); onSelectTab(selected.branchName, 'board'); }}
                   onChat={() => onSelectTab(selected.branchName, 'chat')}
                   onConfigureSkills={() => onSelectTab(selected.branchName, 'skills')}
-                  skills={summarySource({
-                    isError: workspaceSkillsQuery.isError || skillsQuery.isError,
-                    isPending: workspaceSkillsQuery.isPending || skillsQuery.isPending,
-                    data: activeSkills.map(skill => skill.title || skill.name),
-                  })}
                   addRepo={<AddRepoPicker
                     label="Add repo"
                     repos={availableRepos}
-                    disabled={addRepoLoading}
+                    disabled={addRepo.isPending}
                     onAdd={(repoPath) => {
                       const promptMsg = selectedMode === 'in-place'
                         ? `Add repository "${repoName(repoPath)}" to this workspace?\nThis maps the repository and updates analysis.`
                         : `Add repository "${repoName(repoPath)}" to this workspace?\nThis creates a new git worktree and re-runs analysis.`;
-                      if (window.confirm(promptMsg)) void handleAddRepo(selected.branchName, repoPath);
+                      if (window.confirm(promptMsg)) addRepo.mutate({ workspace: selected.branchName, repoPath });
                     }}
                   />}
                   settings={<>
-                        <details key={routeKey} open={routeState?.workspaceSettings === 'brief'} className="group/domain">
-                          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
-                            <span>Domain context: <span className="font-normal text-muted-foreground">optional rules for this kind of work</span></span>
-                            <ChevronDown aria-hidden="true" size={14} className="text-muted-foreground transition-transform group-open/domain:rotate-180" />
-                          </summary>
-                        <div className="space-y-3 border-t border-border/60 p-4">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Zap size={14} className="text-primary" />
-                              <h4 className="text-xs font-semibold text-foreground">
-                                Task brief & category rules
-                              </h4>
-                            </div>
-                            {!editingSpec ? (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => {
-                                  setSpecInput(selected.description || '');
-                                  setEditingSpec(true);
-                                }}
-                                className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
-                              >
-                                <Edit3 size={11} />
-                                <span>Edit brief</span>
-                              </Button>
-                            ) : (
-                              <div className="flex items-center gap-1.5">
-                                <Button
-                                  size="xs"
-                                  variant="ghost"
-                                  onClick={() => setEditingSpec(false)}
-                                  className="h-6 px-2 text-xs text-muted-foreground"
-                                  disabled={savingSpec}
-                                >
-                                  Cancel
-                                </Button>
-                                <Button
-                                  size="xs"
-                                  variant="default"
-                                  onClick={() => void handleSaveSpec()}
-                                  className="h-6 px-2.5 text-xs gap-1 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
-                                  disabled={savingSpec}
-                                >
-                                  {savingSpec ? <Spinner size="sm" /> : <Check size={11} />}
-                                  <span>Save & Match</span>
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* ENTERPRISE ORGANIZATION & DOMAIN PACK BADGES */}
-                          <div className="space-y-2 pt-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {/* Organization Root Badge (if configured) */}
-                                {domainData?.organization && (
-                                  <div
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-border bg-muted text-foreground shadow-xs"
-                                    title={`Universal Root Conventions: ${domainData.organization.name}. Commit pattern: ${domainData.organization.commitMessagePattern}`}
-                                  >
-                                    <Building2 size={11} className="text-primary shrink-0" />
-                                    <span>{domainData.organization.name} Root</span>
-                                    <span className="text-xs px-1 py-0.2 rounded bg-muted text-muted-foreground font-mono">Conventions</span>
-                                  </div>
-                                )}
-
-                                {/* Empty State */}
-                                {availableDomainPacks.length === 0 && !domainData?.organization && (
-                                  <span className="text-xs text-muted-foreground italic py-1">
-                                    No category or trait tags defined yet.
-                                  </span>
-                                )}
-
-                                {/* Subsystem Verticals (Grouped with Children) */}
-                                {availableDomainPacks
-                                  .filter((p) => p.categoryType !== 'trait' && (!p.parent || !availableDomainPacks.some((parent) => parent.id === p.parent)))
-                                  .map((root) => {
-                                    const isRootAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(root.id);
-                                    const children = availableDomainPacks.filter((c) => c.parent === root.id);
-                                    return (
-                                      <div key={root.id} className="inline-flex items-center rounded-lg border border-border/60 bg-muted/20 p-0.5 gap-1">
-                                        <div className="inline-flex items-center">
-                                          <button
-                                            type="button"
-                                            onClick={() => void toggleDomainPack(root.id)}
-                                            className={cn(
-                                              'inline-flex items-center gap-1 px-2 min-h-6 py-0.5 rounded-l-md text-xs font-medium transition-all cursor-pointer',
-                                              isRootAssigned
-                                                ? 'bg-muted text-success-foreground font-semibold shadow-xs'
-                                                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                                            )}
-                                            title={`${root.name}: ${root.description} (Click to toggle)`}
-                                          >
-                                            <Tag size={10} className={isRootAssigned ? 'text-success-foreground' : 'text-muted-foreground'} />
-                                            <span>{root.name}</span>
-                                            {!root.isTemplate && (
-                                              <span className="text-xs px-1 py-0.2 rounded bg-muted text-warning-foreground font-mono">custom</span>
-                                            )}
-                                            {isRootAssigned ? (
-                                              <span className="size-1.5 rounded-full bg-[var(--state-done)]" />
-                                            ) : (
-                                              <Plus size={10} className="opacity-50" />
-                                            )}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleOpenTagDetails(root);
-                                            }}
-                                            className={cn(
-                                              'px-1 py-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer',
-                                              isRootAssigned ? 'bg-muted text-success-foreground/80 hover:text-foreground' : '',
-                                            )}
-                                            title={`Inspect & edit ${root.name} details`}
-                                            aria-label={`Inspect & edit ${root.name} details`}
-                                          >
-                                            <SlidersHorizontal size={10} />
-                                          </button>
-                                        </div>
-                                        {children.map((child) => {
-                                          const isChildAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(child.id);
-                                          return (
-                                            <div key={child.id} className="inline-flex items-center">
-                                              <button
-                                                type="button"
-                                                onClick={() => void toggleDomainPack(child.id)}
-                                                className={cn(
-                                                  'inline-flex items-center gap-1 px-1.5 min-h-6 py-0.5 rounded-l-md text-xs font-medium transition-all cursor-pointer border-y border-l',
-                                                  isChildAssigned
-                                                    ? 'border-border bg-muted text-success-foreground font-semibold shadow-xs'
-                                                    : 'border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                                                )}
-                                                title={`${child.name} (Inherits ${root.name}): ${child.description} (Click to toggle)`}
-                                              >
-                                                <span className="text-muted-foreground text-xs">↳</span>
-                                                <span>{child.name.replace(/^.*\s*›\s*/, '')}</span>
-                                                {!child.isTemplate && (
-                                                  <span className="text-xs px-1 py-0.2 rounded bg-muted text-warning-foreground font-mono">custom</span>
-                                                )}
-                                                {isChildAssigned ? (
-                                                  <span className="size-1.5 rounded-full bg-[var(--state-done)]" />
-                                                ) : (
-                                                  <Plus size={9} className="opacity-50" />
-                                                )}
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  handleOpenTagDetails(child);
-                                                }}
-                                                className={cn(
-                                                  'px-1 py-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer border-y border-r',
-                                                  isChildAssigned ? 'border-border bg-muted text-success-foreground hover:text-foreground' : 'border-transparent',
-                                                )}
-                                                title={`Inspect & edit ${child.name} details`}
-                                                aria-label={`Inspect & edit ${child.name} details`}
-                                              >
-                                                <SlidersHorizontal size={9} />
-                                              </button>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    );
-                                  })}
-
-                                {/* Horizontal Traits */}
-                                {availableDomainPacks
-                                  .filter((p) => p.categoryType === 'trait')
-                                  .map((trait) => {
-                                    const isAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(trait.id);
-                                    return (
-                                      <div
-                                        key={trait.id}
-                                        className={cn(
-                                          'inline-flex items-center rounded-lg border transition-all p-0.5 gap-0.5',
-                                          isAssigned
-                                            ? 'border-border bg-muted text-muted-foreground shadow-xs'
-                                            : 'border-border/60 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                                        )}
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => void toggleDomainPack(trait.id)}
-                                          className="inline-flex items-center gap-1 px-2 min-h-6 py-0.5 rounded-l-md text-xs font-medium cursor-pointer"
-                                          title={`Cross-cutting Trait: ${trait.name} - ${trait.description} (Click to toggle)`}
-                                        >
-                                          <ShieldCheck size={11} className={isAssigned ? 'text-primary' : 'text-muted-foreground'} />
-                                          <span>{trait.name}</span>
-                                          <span className="text-xs px-1 py-0.2 rounded bg-muted text-muted-foreground font-mono">Trait</span>
-                                          {!trait.isTemplate && (
-                                            <span className="text-xs px-1 py-0.2 rounded bg-muted text-warning-foreground font-mono">custom</span>
-                                          )}
-                                          {isAssigned ? (
-                                            <span className="size-1.5 rounded-full bg-primary" />
-                                          ) : (
-                                            <Plus size={10} className="opacity-50" />
-                                          )}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleOpenTagDetails(trait);
-                                          }}
-                                          className="p-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                                          title={`Inspect & edit ${trait.name} details`}
-                                          aria-label={`Inspect & edit ${trait.name} details`}
-                                        >
-                                          <SlidersHorizontal size={10} />
-                                        </button>
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-
-                              {/* Add Category Button */}
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => setShowCreateTagModal(true)}
-                                className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground border border-dashed border-border/80"
-                              >
-                                <Plus size={11} />
-                                <span>New Category / Trait</span>
-                              </Button>
-                            </div>
-
-                            {/* SCOPED MICROSERVICES CONTAINER */}
-                            {((domainData?.editRepos && domainData.editRepos.length > 0) ||
-                              (domainData?.referenceRepos && domainData.referenceRepos.length > 0)) && (
-                              <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-muted/40 border border-border/60 text-xs">
-                                <span className="font-semibold text-muted-foreground flex items-center gap-1 text-xs">
-                                  <FolderGit2 size={12} className="text-primary" />
-                                  <span>Scoped Microservices:</span>
-                                </span>
-                                {domainData.editRepos?.map((repo) => (
-                                  <span
-                                    key={repo}
-                                    className="px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono text-xs flex items-center gap-1 shadow-xs"
-                                    title="Active Worktree (Edit Mode)"
-                                  >
-                                    <Edit3 size={10} />
-                                    <span>{repo}</span>
-                                    <span className="text-xs opacity-75 font-sans font-semibold">(edit)</span>
-                                  </span>
-                                ))}
-                                {domainData.referenceRepos?.map((repo) => (
-                                  <span
-                                    key={repo}
-                                    className="px-2 py-0.5 rounded bg-muted text-muted-foreground border border-border/80 font-mono text-xs flex items-center gap-1"
-                                    title="Reference Mode (Read-only context)"
-                                  >
-                                    <span>{repo}</span>
-                                    <span className="text-xs opacity-75 font-sans">(ref)</span>
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* SPEC CONTENT OR EDITOR */}
-                          {editingSpec ? (
-                            <div className="space-y-2 pt-1">
-                              <textarea
-                                value={specInput}
-                                onChange={(e) => setSpecInput(e.target.value)}
-                                rows={5}
-                                placeholder="Describe the intended outcome and acceptance criteria. Attach detailed source documents in Plan."
-                                className="w-full text-xs font-mono p-3 rounded-lg border border-border/80 bg-background/80 text-foreground focus:outline-none focus:ring-1 focus:ring-primary leading-relaxed resize-y"
-                              />
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                                <span className="flex items-center gap-1">
-                                  <Sparkles size={11} className="text-warning-foreground" />
-                                  <span>Auto-detects subsystem domain tags upon saving</span>
-                                </span>
-                                <span>{specInput.length} chars</span>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="text-xs leading-relaxed text-foreground/90 max-h-44 overflow-y-auto pr-1">
-                              {selected.description ? (
-                                <ChatMarkdown content={selected.description} />
-                              ) : (
-                                <div className="text-muted-foreground italic py-2">
-                                  No task brief yet. Add a short outcome here and attach detailed sources in Plan.
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {/* ACTIVE SUBSYSTEM RULES & COMPLIANCE PREVIEW */}
-                          {domainData?.allRules && domainData.allRules.length > 0 && (
-                            <div className="mt-2 pt-2 border-t border-border/50 space-y-1.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                                  <ShieldCheck size={12} className="text-success-foreground" />
-                                  <span>Active Rules & Verification ({domainData.allRules.length})</span>
-                                </div>
-                                <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                                  <span className="px-1 py-0.2 rounded bg-muted text-foreground">Org Root</span>
-                                  <span>›</span>
-                                  <span className="px-1 py-0.2 rounded bg-muted text-success-foreground">Verticals</span>
-                                  <span>›</span>
-                                  <span className="px-1 py-0.2 rounded bg-muted text-muted-foreground">Traits</span>
-                                </div>
-                              </div>
-                              <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
-                                {domainData.allRules.slice(0, 4).map((rule, idx) => (
-                                  <div key={idx} className="text-xs text-muted-foreground flex items-start gap-1.5 leading-snug">
-                                    <span className="text-primary font-bold">›</span>
-                                    <span className="truncate">{rule}</span>
-                                  </div>
-                                ))}
-                                {domainData.allRules.length > 4 && (
-                                  <div className="text-xs text-muted-foreground italic pl-3">
-                                    +{domainData.allRules.length - 4} more domain rules active in AGENTS.md
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        </details>
+                    <WorkspaceDomainSettings
+                      workspace={selected}
+                      open={routeState?.workspaceSettings === 'brief'}
+                      openKey={routeKey}
+                      onWorkspaceChanged={props.fetchWorkspaces}
+                      showToast={showToast}
+                    />
                     {migrationNotice}
                   </>}
                 />
               )}
               {subTab === 'sessions' && (
-                <section aria-labelledby="session-history-heading" className="space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card shadow-xs">
-                    <div>
-                      <h2 id="session-history-heading" className="text-sm font-semibold text-foreground">
-                        AI Sessions & History
-                      </h2>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Inspect recorded session logs, turns, and token usage, or open active conversations in CLI chat.
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      onClick={() => openChat(selected.branchName)}
-                      className="shrink-0 cursor-pointer self-start sm:self-auto"
-                      title="Open CLI chat for this workspace"
-                    >
-                      <MessagesSquare className="size-3.5" />
-                      <span>Open CLI Chat</span>
-                    </Button>
-                  </div>
-                  <SessionHistory ws={selected} showToast={showToast} {...sessionProps} />
-                </section>
+                <SavedSessions ws={selected} showToast={showToast} onOpenChat={() => openChat(selected.branchName)} />
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
+              {subTab === 'steps' && <StepsView key={selected.branchName} workspaceId={selected.branchName} turnKey={new URLSearchParams(search).get('turn')} />}
               {subTab === 'pulls' && (
                 <PullRequestsView
                   key={selected.branchName}
@@ -1487,477 +836,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           />}
         </div>
       )}
-
-      {/* MODAL: CREATE NEW CATEGORY / TRAIT */}
-      <Dialog open={showCreateTagModal} onOpenChange={setShowCreateTagModal}>
-        <DialogPopup className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Tag size={16} className="text-primary" />
-              <span>Create Enterprise Category or Trait</span>
-            </DialogTitle>
-            <DialogDescription>
-              Define a vertical business subsystem or horizontal cross-cutting trait with architectural invariants, microservice bindings, and verification commands.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel className="space-y-3.5 py-2">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Name</label>
-                <Input
-                  value={newTagName}
-                  onChange={(e) => setNewTagName(e.target.value)}
-                  placeholder="e.g. Order Processing"
-                  size="sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Tag ID / Slug</label>
-                <Input
-                  value={newTagId}
-                  onChange={(e) => setNewTagId(e.target.value)}
-                  placeholder="e.g. orders"
-                  size="sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Type</label>
-                <select
-                  value={newTagType}
-                  onChange={(e) => setNewTagType(e.target.value as 'vertical' | 'trait')}
-                  className="w-full h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                >
-                  <option value="vertical">Vertical Subsystem</option>
-                  <option value="trait">Horizontal Trait</option>
-                </select>
-              </div>
-              {newTagType === 'vertical' && (
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-foreground">Parent Category (optional)</label>
-                  <select
-                    value={newTagParent}
-                    onChange={(e) => setNewTagParent(e.target.value)}
-                    className="w-full h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                  >
-                    <option value="">None (Top-level vertical)</option>
-                    {availableDomainPacks
-                      .filter((p) => p.categoryType !== 'trait' && !p.parent)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (#{p.id})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Description</label>
-              <Input
-                value={newTagDescription}
-                onChange={(e) => setNewTagDescription(e.target.value)}
-                placeholder="Brief description of scope & responsibility"
-                size="sm"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Verification Command</label>
-              <Input
-                value={newTagVerifyCmd}
-                onChange={(e) => setNewTagVerifyCmd(e.target.value)}
-                placeholder="e.g. npm test -- orders"
-                size="sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-2 space-y-1">
-                <label className="text-xs font-semibold text-foreground">Microservice Binding (optional)</label>
-                <Input
-                  value={newTagMicroserviceName}
-                  onChange={(e) => setNewTagMicroserviceName(e.target.value)}
-                  placeholder="e.g. orders-service"
-                  size="sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Target Mode</label>
-                <select
-                  value={newTagMicroserviceTarget}
-                  onChange={(e) => setNewTagMicroserviceTarget(e.target.value as 'edit' | 'reference')}
-                  className="w-full h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                >
-                  <option value="edit">Edit (Worktree)</option>
-                  <option value="reference">Reference Only</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Architectural Invariants & Rules (one per line)</label>
-              <textarea
-                rows={3}
-                value={newTagRules}
-                onChange={(e) => setNewTagRules(e.target.value)}
-                placeholder="e.g. Order amounts must always include currency code and tax breakdown."
-                className="w-full text-xs font-mono p-2 rounded-md border border-border bg-background text-foreground resize-y"
-              />
-            </div>
-          </DialogPanel>
-          <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setShowCreateTagModal(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={!newTagId.trim() || !newTagName.trim() || savingNewTag}
-              onClick={() => void handleCreateDomainPack()}
-            >
-              {savingNewTag ? <Spinner size="sm" /> : <Check size={12} />}
-              <span>Create Category</span>
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
-
-      {/* MODAL: INSPECT & EDIT EXISTING CATEGORY / TRAIT TAG */}
-      <Dialog open={!!inspectingTag} onOpenChange={(open) => !open && setInspectingTag(null)}>
-        <DialogPopup className="max-w-xl max-h-[90vh] flex flex-col">
-          <DialogHeader>
-            <div className="flex items-center justify-between pr-6">
-              <DialogTitle className="flex items-center gap-2">
-                {inspectTagType === 'trait' ? (
-                  <ShieldCheck size={18} className="text-primary" />
-                ) : (
-                  <Tag size={18} className="text-primary" />
-                )}
-                <span>Inspect & Edit {inspectTagType === 'trait' ? 'Trait' : 'Category'}</span>
-              </DialogTitle>
-              {inspectingTag && (
-                <span
-                  className={cn(
-                    'text-xs px-2 py-0.5 rounded-full font-mono font-semibold border',
-                    inspectingTag.isTemplate
-                      ? 'border-blue-500/30 bg-blue-500/10 text-blue-300'
-                      : 'border-border bg-muted text-warning-foreground',
-                  )}
-                >
-                  {inspectingTag.isTemplate ? 'Built-in Template' : 'Custom / Overridden'}
-                </span>
-              )}
-            </div>
-            <DialogDescription>
-              View and configure full details: architectural invariants, verification command, scoped microservices, and attached agent skills.
-            </DialogDescription>
-          </DialogHeader>
-
-          <DialogPanel className="space-y-4 py-2 overflow-y-auto flex-1 pr-1">
-            {/* Name & ID Slug */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Name</label>
-                <Input
-                  value={inspectTagName}
-                  onChange={(e) => setInspectTagName(e.target.value)}
-                  placeholder="e.g. Order Processing"
-                  size="sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Tag ID / Slug</label>
-                <Input
-                  value={inspectingTag?.id || ''}
-                  disabled
-                  size="sm"
-                  className="bg-muted/50 font-mono text-xs cursor-not-allowed"
-                />
-              </div>
-            </div>
-
-            {/* Type & Parent */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Category Type</label>
-                <select
-                  value={inspectTagType}
-                  onChange={(e) => setInspectTagType(e.target.value as 'vertical' | 'trait')}
-                  className="w-full h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                >
-                  <option value="vertical">Vertical Subsystem</option>
-                  <option value="trait">Horizontal Trait</option>
-                </select>
-              </div>
-              {inspectTagType === 'vertical' && (
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-foreground">Parent Category</label>
-                  <select
-                    value={inspectTagParent}
-                    onChange={(e) => setInspectTagParent(e.target.value)}
-                    className="w-full h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                  >
-                    <option value="">None (Top-level vertical)</option>
-                    {availableDomainPacks
-                      .filter((p) => p.categoryType !== 'trait' && !p.parent && p.id !== inspectingTag?.id)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (#{p.id})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-            </div>
-
-            {/* Description */}
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Description</label>
-              <Input
-                value={inspectTagDescription}
-                onChange={(e) => setInspectTagDescription(e.target.value)}
-                placeholder="Brief description of scope & responsibility"
-                size="sm"
-              />
-            </div>
-
-            {/* Architectural Invariants & Rules */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-foreground">Architectural Invariants & Rules</label>
-                <span className="text-xs text-muted-foreground">Injected into workspace AGENTS.md</span>
-              </div>
-              <textarea
-                rows={4}
-                value={inspectTagRules}
-                onChange={(e) => setInspectTagRules(e.target.value)}
-                placeholder="e.g. Orders must be signed before publishing to event bus.&#10;Amounts must include ISO-4217 currency code."
-                className="w-full text-xs font-mono p-2 rounded-md border border-border bg-background text-foreground resize-y leading-relaxed"
-              />
-            </div>
-
-            {/* Verification Command */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-foreground">Mechanical Verification Command</label>
-                <span className="text-xs text-muted-foreground">Runs during verification gates</span>
-              </div>
-              <Input
-                value={inspectTagVerifyCmd}
-                onChange={(e) => setInspectTagVerifyCmd(e.target.value)}
-                placeholder="e.g. npm test -- orders"
-                size="sm"
-                className="font-mono text-xs"
-              />
-            </div>
-
-            {/* Scoped Microservices */}
-            <div className="space-y-2 p-3 rounded-lg bg-muted/20 border border-border/60">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <FolderGit2 size={13} className="text-primary" />
-                  <span>Scoped Microservices ({inspectTagMicroservices.length})</span>
-                </label>
-                <span className="text-xs text-muted-foreground">Worktrees created when tag attached</span>
-              </div>
-
-              {inspectTagMicroservices.length > 0 && (
-                <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
-                  {inspectTagMicroservices.map((ms, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between px-2 py-1 rounded bg-card border border-border/60 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-medium text-foreground">{ms.name}</span>
-                        <span
-                          className={cn(
-                            'text-xs px-1.5 py-0.2 rounded font-semibold',
-                            ms.target === 'edit'
-                              ? 'bg-primary/15 text-primary border border-primary/20'
-                              : 'bg-muted text-muted-foreground',
-                          )}
-                        >
-                          {ms.target === 'edit' ? 'Edit (Worktree)' : 'Reference'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setInspectTagMicroservices((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="p-1 text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
-                        title="Remove microservice binding"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex items-center gap-2 pt-1">
-                <Input
-                  value={inspectNewMsName}
-                  onChange={(e) => setInspectNewMsName(e.target.value)}
-                  placeholder="Microservice repo name (e.g. orders-service)"
-                  size="sm"
-                  className="flex-1 text-xs font-mono"
-                />
-                <select
-                  value={inspectNewMsTarget}
-                  onChange={(e) => setInspectNewMsTarget(e.target.value as 'edit' | 'reference')}
-                  className="h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                >
-                  <option value="edit">Edit (Worktree)</option>
-                  <option value="reference">Reference Only</option>
-                </select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={!inspectNewMsName.trim()}
-                  onClick={() => {
-                    if (!inspectNewMsName.trim()) return;
-                    setInspectTagMicroservices((prev) => [
-                      ...prev,
-                      { name: inspectNewMsName.trim(), target: inspectNewMsTarget },
-                    ]);
-                    setInspectNewMsName('');
-                  }}
-                  className="h-7.5 text-xs shrink-0"
-                >
-                  <Plus size={11} className="mr-1" />
-                  Add
-                </Button>
-              </div>
-            </div>
-
-            {/* Attached Skills */}
-            <div className="space-y-2 p-3 rounded-lg bg-muted/20 border border-border/60">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <Sparkles size={13} className="text-primary" />
-                  <span>Attached Skills ({inspectTagSkills.length})</span>
-                </label>
-                <span className="text-xs text-muted-foreground">Auto-activated when tag is selected</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 min-h-7">
-                {inspectTagSkills.length === 0 ? (
-                  <span className="text-xs text-muted-foreground italic">No attached skills.</span>
-                ) : (
-                  inspectTagSkills.map((skId) => {
-                    const skillObj = allSkills.find((s) => s.id === skId);
-                    return (
-                      <span
-                        key={skId}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs bg-primary/10 text-primary border border-primary/20 font-medium"
-                      >
-                        <span>{skillObj?.title || skillObj?.name || skId}</span>
-                        <button
-                          type="button"
-                          onClick={() => setInspectTagSkills((prev) => prev.filter((id) => id !== skId))}
-                          className="hover:text-destructive cursor-pointer ml-0.5"
-                        >
-                          <X size={11} />
-                        </button>
-                      </span>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <select
-                  value={inspectNewSkill}
-                  onChange={(e) => setInspectNewSkill(e.target.value)}
-                  className="flex-1 h-7.5 px-2 text-xs rounded-md border border-border bg-background text-foreground"
-                >
-                  <option value="">Select a skill to attach...</option>
-                  {allSkills
-                    .filter((s) => !inspectTagSkills.includes(s.id))
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title || s.name} ({s.id})
-                      </option>
-                    ))}
-                </select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={!inspectNewSkill}
-                  onClick={() => {
-                    if (!inspectNewSkill) return;
-                    setInspectTagSkills((prev) => [...prev, inspectNewSkill]);
-                    setInspectNewSkill('');
-                  }}
-                  className="h-7.5 text-xs shrink-0"
-                >
-                  <Plus size={11} className="mr-1" />
-                  Attach Skill
-                </Button>
-              </div>
-            </div>
-
-            {/* Tags / Keywords */}
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Discovery Tags (comma-separated)</label>
-              <Input
-                value={inspectTagTags}
-                onChange={(e) => setInspectTagTags(e.target.value)}
-                placeholder="e.g. economy, finance, invoicing"
-                size="sm"
-                className="font-mono text-xs"
-              />
-            </div>
-          </DialogPanel>
-
-          <DialogFooter className="flex items-center justify-between sm:justify-between w-full pt-3 border-t">
-            <div>
-              {Boolean(inspectingTag && (!inspectingTag.builtin || !inspectingTag.isTemplate)) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleDeleteOrResetTag()}
-                  disabled={deletingTagDetails || savingTagDetails}
-                  className="text-destructive hover:bg-destructive/10 border-destructive/30 text-xs gap-1.5"
-                >
-                  {deletingTagDetails ? (
-                    <Spinner size="sm" />
-                  ) : (
-                    <RotateCcw size={12} />
-                  )}
-                  <span>
-                    {inspectingTag?.builtin ? 'Reset to Defaults' : 'Delete Tag'}
-                  </span>
-                </Button>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setInspectingTag(null)}>
-                Cancel
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                disabled={!inspectTagName.trim() || savingTagDetails}
-                onClick={() => void handleSaveTagDetails()}
-                className="gap-1.5"
-              >
-                {savingTagDetails ? <Spinner size="sm" /> : <Check size={12} />}
-                <span>Save Changes</span>
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
     </div>
   );
 }

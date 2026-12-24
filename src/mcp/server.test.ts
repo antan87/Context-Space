@@ -5,10 +5,11 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { getDefaultConfig } from '../core/config.js';
-import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { getDefaultConfig } from '../core/workspace/config.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
 import { createMcpServer, resolveMcpExecutionRole, resolveMcpWorkspacePath, startMcpServer } from './server.js';
-import { AGENT_ROLES, enabledTools } from './tools.js';
+import { AGENT_ROLES } from '../agent/mcp-roles.js';
+import { enabledTools } from './tools.js';
 
 describe('MCP server execution policy', () => {
   afterEach(() => vi.unstubAllEnvs());

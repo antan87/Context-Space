@@ -10,12 +10,13 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
 import { cacheChatAgents, inspectChatAgents } from '../../dist/agent/acp/installation.js';
 import { Conversations } from '../../dist/agent/conversations.js';
-import { loadConfig } from '../../dist/core/config.js';
+import { loadConfig } from '../../dist/core/workspace/config.js';
 import { registerTerminalRoutes } from '../../dist/terminal/routes.js';
 import { registerConversationRoutes } from '../../dist/http/conversation-routes.js';
 
 if (!process.env.GUI_DIST) throw new Error('Set GUI_DIST to the out-of-tree GUI build.');
-const root = await mkdtemp(join(process.env.CONVERSATION_TEST_SCRATCH ?? tmpdir(), 'conversation-e2e-'));
+// A test that restarts the server names the folder, so the second one finds what the first one saved.
+const root = process.env.CONVERSATION_TEST_ROOT ?? await mkdtemp(join(process.env.CONVERSATION_TEST_SCRATCH ?? tmpdir(), 'conversation-e2e-'));
 const configHome = join(root, 'config');
 process.env.CONTEXTSPACE_HOME = configHome;
 process.env.NEXUSFLOW_HOME = configHome;
@@ -25,7 +26,7 @@ await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({
   version: '1.0.0', devDir: root, workspacesDir: dirname(workspace), storageProvider: 'local',
 }));
-const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume', 'files'].map((id) => [id, join(dirname(workspace), id)]));
+const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume', 'files', 'wire', 'wire-ask', 'left', 'right', 'pair'].map((id) => [id, join(dirname(workspace), id)]));
 for (const [id, cwd] of workspaces) {
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({

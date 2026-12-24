@@ -225,19 +225,27 @@ export function openCodeWindow(workspace: string, options: { opener?: HTMLElemen
   const held = typeof document !== 'undefined' ? document.activeElement : null;
   const opener = options.opener !== undefined ? options.opener : (typeof HTMLElement !== 'undefined' && held instanceof HTMLElement && held !== document.body ? held : null);
   const openerTarget = options.openerTarget !== undefined ? options.openerTarget : describeOpener(opener);
-  return codeWindowRequests.open(workspace, { intent, workspaceFile: options.workspaceFile, commit: options.commit, area: options.area ?? options.commit?.sequence?.label, opener, openerTarget, at: Date.now(), navigated: options.navigated === true, locationKey: options.locationKey });
+  const id = codeWindowRequests.open(workspace, { intent, workspaceFile: options.workspaceFile, commit: options.commit, area: options.area ?? options.commit?.sequence?.label, opener, openerTarget, at: Date.now(), navigated: options.navigated === true, locationKey: options.locationKey });
+  if (options.locationKey) waitingForEntry.set(workspace, { id, locationKey: options.locationKey });
+  return id;
 }
 const acceptedCodeWindowRequest = new Map<string, number>();
+const waitingForEntry = new Map<string, { id: number; locationKey: string }>();
 /** The Code window took this request: it opened for it, so Back may bring it back. */
 export function acceptCodeWindowRequest(workspace: string, id: number): void {
   acceptedCodeWindowRequest.set(workspace, id);
 }
 /**
- * A Review asked for while its workspace was still loading waits for that history entry. When the person leaves
- * the entry before any window took it, the request is dropped, so a later Back does not open Review unasked.
+ * A Review asked for while its workspace was still loading waits for that history entry. When the person goes to another
+ * entry before any window took it, the request is dropped, so a later Back does not open Review unasked. A request that
+ * waits for no entry, or a newer one, stays.
  */
-export function dropUnacceptedCodeWindowRequest(workspace: string, id: number): void {
-  if (codeWindowRequests.get(workspace)?.id === id && acceptedCodeWindowRequest.get(workspace) !== id) codeWindowRequests.discard(workspace);
+export function dropCodeWindowRequestsLeftBehind(currentLocationKey: string): void {
+  for (const [workspace, { id, locationKey }] of waitingForEntry) {
+    if (locationKey === currentLocationKey) continue;
+    waitingForEntry.delete(workspace);
+    if (codeWindowRequests.get(workspace)?.id === id && acceptedCodeWindowRequest.get(workspace) !== id) codeWindowRequests.discard(workspace);
+  }
 }
 export function closeCodeWindow(workspace: string, opener: HTMLElement | null): void {
   codeWindowRequests.open(workspace, { ...codeWindowRequests.get(workspace)?.request, commit: undefined, close: true, opener, intent, at: Date.now(), navigated: false });
@@ -268,6 +276,11 @@ const reopenListeners = new Set<() => void>();
 export function reopenParkedCodeWindow(workspace: string): void {
   reopenCounts.set(workspace, (reopenCounts.get(workspace) ?? 0) + 1);
   for (const listener of reopenListeners) listener();
+}
+/** Opens Review again as it was, or anew when its window is gone, as after a visit to another workspace. */
+export function reopenCodeWindow(workspace: string): void {
+  if (mountedWindows.has(workspace)) reopenParkedCodeWindow(workspace);
+  else openCodeWindow(workspace, { opener: null });
 }
 export function useCodeWindowReopens(workspace: string): number {
   return useSyncExternalStore((listener) => { reopenListeners.add(listener); return () => { reopenListeners.delete(listener); }; }, () => reopenCounts.get(workspace) ?? 0, () => 0);
@@ -337,6 +350,8 @@ export interface BoardOverviewRequest { at: number; /** Set when the person pres
 export const boardOverviewRequests = createRequestStore<BoardOverviewRequest>();
 /** A request that waited longer than this (the Board never became the open part) is dropped, so a later visit is not pulled. */
 export const BOARD_OVERVIEW_REQUEST_MS = 5000;
+/** Whether a request made `at` this time may still be answered. */
+export const isLiveOverviewRequest = (at: number) => Date.now() - at <= BOARD_OVERVIEW_REQUEST_MS;
 export function showBoardOverview(workspace: string): number {
   const request: BoardOverviewRequest = { at: Date.now(), acted: false };
   // The Board may load after the person has already clicked into the chat and started typing; it must know.

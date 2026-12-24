@@ -2,15 +2,15 @@ import { z } from 'zod';
 import {
   addWorkDocument, updateWorkDocument, updateWorkGuidance, getWorkContext,
   documentInputSchema, documentMetadataSchema, guidanceUpdateSchema,
-} from '../core/work-guidance.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace.js';
+} from '../core/plan/work-guidance.js';
+import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
 import type { NexusFlowTool } from './tools.js';
-import { applyPlanBatch, planBatchSchema, planDbJson } from '../core/plan-db-command.js';
-import { storeOf } from '../core/workspace-db-app.js';
-import { readPlanTextReadOnly } from '../core/plan-file-store.js';
-import { boardActorName } from '../core/board.js';
-import { normalizeMcpArtifactActor } from '../core/artifact-authors.js';
-import { refreshPlanningContext } from '../core/planning-refresh.js';
+import { applyPlanBatch, planBatchSchema, planDbJson } from '../core/plan/plan-db-command.js';
+import { storeOf } from '../core/database/workspace-db-app.js';
+import { readPlanTextReadOnly } from '../core/plan/plan-file-store.js';
+import { boardActorName } from '../core/board/board.js';
+import { normalizeMcpArtifactActor } from '../core/documents/artifact-authors.js';
+import { refreshPlanningContext } from '../workspaces/planning-refresh.js';
 
 /** Publish and validate the same input contract used by the core mutations. */
 function planningTool<T extends z.ZodObject>(

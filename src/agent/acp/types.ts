@@ -1,6 +1,6 @@
 import type { QuotaStatusResponse } from '@agentclientprotocol/sdk/unstable';
 import type { ConversationLimits } from '../conversation-types.js';
-import type { AgentLaunch, ResolveInstalledAgentOptions, resolveDirectExecutable, resolveInstalledAgent } from '../cliAvailability.js';
+import type { AgentLaunch, ResolveInstalledAgentOptions, resolveDirectExecutable, resolveInstalledAgent } from '../../harnesses/cliAvailability.js';
 
 export type ChatRole = 'developer' | 'review';
 

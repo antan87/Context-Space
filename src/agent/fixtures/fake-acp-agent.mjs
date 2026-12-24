@@ -941,7 +941,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           { toolCallId: 'look-read', kind: 'read', title: 'Read the draft code', locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/store.ts' }] },
           { toolCallId: 'look-read-2', kind: 'read', title: 'Read the tests', locations: [{ path: 'src/chat/draft.test.ts' }] },
           { toolCallId: 'look-search', kind: 'search', title: 'Search for saveDraft' },
-          { toolCallId: 'look-test', kind: 'execute', title: 'npm test', status: 'failed' },
+          { toolCallId: 'look-test', kind: 'execute', title: 'cd app && npm test 2>&1 | tail -40', status: 'failed', rawInput: { command: 'cd app && npm test 2>&1 | tail -40', description: 'Run the tests' } },
           { toolCallId: 'look-lint', kind: 'execute', title: 'npm run lint' },
         ];
         for (const { status = 'completed', ...step } of steps) {
@@ -1002,6 +1002,15 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         if (outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
         await reply(client, outcome.optionId === allow.optionId ? 'It ran.' : 'It did not run.');
         return { stopReason: 'end_turn' };
+      }
+      // A long answer in many small pieces. Each word is different, so a lost, doubled or misplaced piece shows.
+      const count = /^Count (\w+) to (\d+)$/.exec(prompt ?? '');
+      if (count) {
+        for (let n = 1; n <= Number(count[2]) && !cancelled; n++) {
+          await reply(client, `${n > 1 ? ' ' : ''}${count[1]}${n}`);
+          await wait(15);
+        }
+        return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
       }
       if (prompt === 'Say nothing') {
         while (!cancelled) await wait(25);

@@ -13,7 +13,10 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '../
 import { Separator } from '../components/ui/separator.js';
 import { Spinner } from '../components/ui/spinner.js';
 import { Switch } from '../components/ui/switch.js';
-import type { DetectedEditor, ContextSpaceConfig, StorageAdapterMeta, ToolStatus } from '../types.js';
+import type { ContextSpaceConfig, StorageAdapterMeta } from '../types.js';
+import type { ShowToast } from '../app/useToasts.js';
+import { useToolUpdates } from '../features/settings/useToolUpdates.js';
+import { useEditorDetect } from '../lib/api/tools.js';
 import { FolderField } from '../features/setup/FolderField.js';
 import { checkFolders, repoSummary, type ConfigPathsReport, type FolderKey } from '../features/setup/setupApi.js';
 
@@ -23,16 +26,11 @@ interface SettingsPageProps {
   setConfig: (config: ContextSpaceConfig) => void;
   saveStatus: 'success' | 'error' | null;
   saveError?: { message: string; fields: ConfigPathsReport | null } | null;
-  editors: DetectedEditor[];
   adapters: StorageAdapterMeta[];
   saveAppConfig: (config: ContextSpaceConfig) => void;
-  isSettingsFormValid: boolean;
-
-  toolsStatus: ToolStatus[];
-  toolsLoading: boolean;
-  updatingToolId: string | null;
-  fetchToolsStatus: (force?: boolean) => void;
-  handleUpdateTool: (toolId: string) => void;
+  showToast: ShowToast;
+  /** A tool was updated: the app may be one of them, so its own version is asked for again. */
+  onToolUpdated: () => void;
 }
 
 export function SettingsPage({
@@ -41,17 +39,13 @@ export function SettingsPage({
   setConfig,
   saveStatus,
   saveError,
-  editors,
   adapters,
   saveAppConfig,
-  isSettingsFormValid,
-
-  toolsStatus,
-  toolsLoading,
-  updatingToolId,
-  fetchToolsStatus,
-  handleUpdateTool,
+  showToast,
+  onToolUpdated,
 }: SettingsPageProps) {
+  const { data: editors = [] } = useEditorDetect();
+  const { toolsStatus, toolsLoading, updatingToolId, checkTools, updateTool } = useToolUpdates({ showToast, onUpdated: onToolUpdated });
   const [folderReport, setFolderReport] = useState<ConfigPathsReport | null>(null);
   const [checking, setChecking] = useState<Partial<Record<FolderKey, boolean>>>({});
   const checkRequest = useRef(0);
@@ -59,6 +53,7 @@ export function SettingsPage({
   useEffect(() => { if (saveError?.fields) setFolderReport(saveError.fields); }, [saveError]);
 
   if (!config) return null;
+  const isSettingsFormValid = Boolean(config.devDir?.trim() && config.workspacesDir?.trim());
 
   const checkFolder = async (field: FolderKey, value: string) => {
     if (!value.trim()) return;
@@ -275,7 +270,7 @@ export function SettingsPage({
               Monitor and update the CLI packages and assistants in your workflow.
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => fetchToolsStatus(true)} disabled={toolsLoading}>
+          <Button variant="outline" size="sm" onClick={() => void checkTools(true)} disabled={toolsLoading}>
             {toolsLoading ? <Spinner className="size-3" /> : <RefreshCw size={13} />}
             {toolsLoading ? 'Checking...' : 'Check Now'}
           </Button>
@@ -317,7 +312,7 @@ export function SettingsPage({
 
                 <div className="flex shrink-0 items-center gap-3">
                   {tool.updateAvailable ? (
-                    <Button size="sm" onClick={() => handleUpdateTool(tool.id)} disabled={updatingToolId !== null}>
+                    <Button size="sm" onClick={() => void updateTool(tool.id)} disabled={updatingToolId !== null}>
                       {updatingToolId === tool.id ? (
                         <>
                           <Spinner className="size-3" /> Updating...
@@ -334,7 +329,7 @@ export function SettingsPage({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => handleUpdateTool(tool.id)}
+                        onClick={() => void updateTool(tool.id)}
                         disabled={updatingToolId !== null}
                       >
                         {updatingToolId === tool.id ? (
@@ -350,7 +345,7 @@ export function SettingsPage({
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => handleUpdateTool(tool.id)}
+                      onClick={() => void updateTool(tool.id)}
                       disabled={updatingToolId !== null}
                     >
                       {updatingToolId === tool.id ? (

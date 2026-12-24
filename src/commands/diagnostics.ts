@@ -1,9 +1,9 @@
-import { resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
-import { getDataGuide, renderDataGuide } from '../core/data-guide.js';
+import { resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
+import { getDataGuide, renderDataGuide } from '../core/health/data-guide.js';
 import {
   collectDiagnostics, previewDiagnostics, readDiagnosticCandidate, reviewedDiagnostics,
   saveDiagnosticFile, DiagnosticError,
-} from '../core/diagnostics.js';
+} from '../core/health/diagnostics.js';
 
 async function workspaceForDiagnostics(workspace?: string): Promise<string | undefined> {
   try { return (await resolveWorkspaceQuiet(workspace)) ?? undefined; }

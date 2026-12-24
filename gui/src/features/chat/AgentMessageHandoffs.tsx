@@ -9,6 +9,7 @@ import { Button, IconButton, questionSurface } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { AgentSign } from './AgentSign.js';
 import { recipientLimitText, usageNow } from './chatLimits.js';
+import type { MessageHandoff } from './messageHandoff.js';
 
 const LONG_MESSAGE_CHARS = 180;
 
@@ -174,49 +175,28 @@ export function PendingHopsBar({
   );
 }
 
-export function MessageHandoffIcons({
-  authorParticipantId,
-  authorLabel,
-  participants,
-  primaryParticipantId,
-  disabled,
-  onPrefillReview,
-  onDismiss,
-}: {
-  authorParticipantId: string | undefined;
-  authorLabel: string;
-  participants: readonly RoomParticipantSnapshot[];
-  primaryParticipantId: string | null;
-  disabled: boolean;
-  onPrefillReview: (peerId: string, peerAlias: string, authorLabel: string) => void;
-  onDismiss: (participantId: string) => void;
-}) {
-  if (!authorParticipantId || participants.length < 2) return null;
-  const author = participants.find((participant) => participant.id === authorParticipantId);
-  if (!author) return null;
-  const peer = participants.find((participant) => participant.id !== authorParticipantId && participant.status !== 'ended');
-  const canDismiss = author.id !== primaryParticipantId;
-
+export function MessageHandoffIcons({ authorId, authorAlias, authorLabel, peerId, peerAlias, canDismiss, disabled, onPrefillReview, onDismiss }: MessageHandoff & { authorLabel: string }) {
+  if (!authorId) return null;
   return (
     <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-      {peer && (
+      {peerId && peerAlias !== undefined && (
         <IconButton
           type="button"
           size="xs"
-          label={`Ask ${peer.alias} to review ${authorLabel}'s message`}
+          label={`Ask ${peerAlias} to review ${authorLabel}'s message`}
           icon={<Eye className="size-3" aria-hidden="true" />}
           disabled={disabled}
-          onClick={() => onPrefillReview(peer.id, peer.alias, authorLabel)}
+          onClick={() => onPrefillReview(peerId, peerAlias, authorLabel)}
         />
       )}
       {canDismiss && (
         <IconButton
           type="button"
           size="xs"
-          label={`Dismiss ${author.alias} from chat`}
+          label={`Dismiss ${authorAlias} from chat`}
           icon={<UserMinus className="size-3" aria-hidden="true" />}
           disabled={disabled}
-          onClick={() => onDismiss(author.id)}
+          onClick={() => onDismiss(authorId)}
         />
       )}
     </div>

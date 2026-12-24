@@ -1,7 +1,9 @@
 import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
-import { assertPathWithin, assertNoLinkedPathComponents, assertFileHandleMatchesPath, assertRegularFile } from '../resources/fs-safety.js';
+import { assertPathWithin, assertNoLinkedPathComponents, assertFileHandleMatchesPath, assertRegularFile } from '../utils/fs-safety.js';
+import type { OmittedReason } from '../shared/commits.js';
+export type { OmittedReason } from '../shared/commits.js';
 
 export class RepositoryFileAccessError extends Error {}
 
@@ -32,8 +34,6 @@ export function looksBinary(sample: string | Buffer): boolean {
     ? sample.slice(0, BINARY_SNIFF_BYTES).includes('\0')
     : sample.subarray(0, BINARY_SNIFF_BYTES).includes(0);
 }
-
-export type OmittedReason = 'binary' | 'too-large';
 
 /** A file read for viewing: its text, or the reason it was not loaded. */
 export type ViewableFile = { content: string; omitted?: undefined } | { content: ''; omitted: OmittedReason };

@@ -12,7 +12,7 @@ import {
   RepoNotFoundError,
   readCommit,
   readCommitFileDiff,
-} from '../core/commit-detail.js';
+} from '../core/commits/commit-detail.js';
 
 const workspaceId = z.string().trim().min(1, 'Workspace id is required.');
 const repoName = z.string().trim().min(1, 'Repository name is required.');

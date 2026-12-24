@@ -13,7 +13,7 @@ import { resolveWorkspaceShortcut } from '../workspace-shell/sessionShortcuts.js
 import { ResumeSessions } from './ResumeSessions.js';
 import { findTerminalUsageSession, SessionUsageDetails } from './SessionUsage.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { MCP_AGENTS_QUERY_KEY, fetchMcpAgents, useConnectMcpAgents, useMcpAgents } from '../../lib/api/queries.js';
+import { MCP_AGENTS_QUERY_KEY, fetchMcpAgents, useConnectMcpAgents, useMcpAgents } from './mcpAgentRequests.js';
 import { clipboardHtmlToText, readClipboardText, safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import { describeShownMcpStatus, formatConnectFailures, toMcpAgentId, type McpConnectNotice } from './mcpTools.js';

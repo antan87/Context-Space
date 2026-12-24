@@ -25,7 +25,7 @@ import { WorkroomSqliteStore } from './sqlite-store.js';
 import { digestPortableWorkroomContext, escapeMarkdownTableCell, normalizeGitRemote, scanPortableContextWarnings } from './portable.js';
 import { validateWorkroomExportPayload, WorkroomManager } from './manager.js';
 import { assertExportPlaintextSize, decryptExport, encryptedExportSchema, encryptExport } from './crypto.js';
-import { saveSkill } from '../utils/skills-catalog.js';
+import { saveSkill } from '../resources/skills-catalog.js';
 import { createWorkroomApp, discardQuarantinedWorkroom, listPausedWorkrooms, listQuarantinedWorkrooms, prepareHostedWorkroomCredentialRotation, resumeHostedWorkroom, startHostedWorkroom, type HostedWorkroom } from './host.js';
 
 const cleanupPaths: string[] = [];

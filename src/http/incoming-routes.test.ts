@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { Hono } from 'hono';
 import { execa } from 'execa';
 import { registerIncomingRoutes } from './incoming-routes.js';
-import { resetIncomingCommitsState, waitForIncomingFetches } from '../core/incoming-commits.js';
+import { resetIncomingCommitsState, waitForIncomingFetches } from '../core/commits/incoming-commits.js';
 
 const git = async (cwd: string, ...args: string[]) => {
   const { stdout } = await execa('git', args, { cwd });

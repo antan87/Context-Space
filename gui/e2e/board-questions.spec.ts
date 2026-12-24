@@ -401,10 +401,17 @@ test('answers read again on focus: an open reader, the keyboard, an opened code 
   await codeToggle(page, 5).click();
   await expect(codeToggle(page, 5)).toHaveAttribute('aria-expanded', 'true');
   const scroller = answerDoc(page);
-  await scroller.evaluate((el) => { el.scrollTop = 120; });
-  const scrolled = await scroller.evaluate((el) => el.scrollTop);
   const reading = answerDoc(page).getByRole('button', { name: 'Read the file in the reader' });
-  await reading.click();
+  // Opened with the keyboard: the button is above what shows now, and a click would scroll the page back up to it
+  await reading.focus();
+  const scrolled = await scroller.evaluate(async (el) => {
+    el.scrollTop = 120;
+    // The page hears of a scroll with the next frame
+    for (let frame = 0; frame < 2; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+    return el.scrollTop;
+  });
+  expect(scrolled).toBe(120);
+  await page.keyboard.press('Enter');
   await expect(readerOf(page)).toBeVisible();
 
   // The copy now matches, and a new answer has arrived

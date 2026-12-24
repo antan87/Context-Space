@@ -10,7 +10,7 @@ repository file; doing so leaves stale guidance on later feature branches.
 - `src/index.ts` wires the CLI; keep command handlers thin.
 - `src/core/` owns workspace, Git, persistence, and orchestration behavior.
 - `src/generators/` renders assistant-facing workspace artifacts.
-- `src/core/storage.ts` is the port for workspace/base knowledge persistence;
+- `src/core/workspace/storage.ts` is the port for workspace/base knowledge persistence;
   do not bypass it for documents owned by a storage adapter.
 - `src/resources/` owns transactional skill and agent materialization.
 - Preserve the worktree isolation model and never edit another checkout of a

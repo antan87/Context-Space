@@ -14,12 +14,12 @@ import {
   getProject,
   createProject,
   removeProject,
-} from '../core/projects.js';
-import { loadConfig } from '../core/config.js';
-import { scanForRepos } from '../core/scanner.js';
-import { promptSelectRepos } from '../utils/prompts.js';
+} from '../core/workspace/projects.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
+import { promptSelectRepos } from './prompts.js';
 import type { Project, ProjectRepo } from '../types.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 function printProject(project: Project): void {
   console.log(`    ${chalk.green('●')} ${chalk.bold(project.name)} ${chalk.dim(`(${project.id})`)}`);

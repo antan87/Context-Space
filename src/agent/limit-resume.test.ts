@@ -210,6 +210,33 @@ describe('continuing when a limit resets', () => {
     expect(sent).toEqual(['done at the limit', 'work', 'crash']);
   });
 
+  it('starts nothing, and plans nothing, in a workspace that began to close while the limit was read', async () => {
+    let close = () => {};
+    let closing: Promise<void> | undefined;
+    onQuota = () => {
+      closing ??= conversations.whileClosingWorkspace(cwd, () => new Promise<void>((resolve) => { close = resolve; }));
+    };
+    plan();
+    await pass(2 * HOUR + RESUME_GRACE_MS);
+    expect(closing).toBeDefined();
+    expect(sent).toEqual([]);
+    expect(notices().at(-1)).toMatch(/^Could not continue: /);
+    close();
+    await closing;
+
+    closing = undefined;
+    always = true;
+    conversations.send(cwd, id, 'work');
+    adapter.emit('limits', reached(Date.now() + HOUR));
+    adapter.emit('turn_failed');
+    finish.shift()!();
+    await vi.waitFor(() => expect(closing).toBeDefined());
+    await pass(10);
+    expect(view().limitResume).toBeUndefined();
+    close();
+    await closing;
+  });
+
   it('leaves the reason in the saved chat when the app closes', async () => {
     plan();
     await conversations.dispose();

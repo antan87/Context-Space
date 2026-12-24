@@ -4,20 +4,20 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { enabledTools, findTool, type ToolContext } from './tools.js';
-import * as workspace from '../core/workspace.js';
-import { PRIMARY_MANIFEST_FILE } from '../core/constants.js';
-import { SCREEN_EVENTS_FILE } from '../core/screen-events.js';
-import { setScreenSharing, saveScreenContext } from '../core/screen-context.js';
+import * as workspace from '../core/workspace/workspace.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
+import { SCREEN_EVENTS_FILE } from '../core/board/screen-events.js';
+import { setScreenSharing, saveScreenContext } from '../core/board/screen-context.js';
 import type { NexusFlowConfig } from '../types.js';
 
-vi.mock('../core/planning-refresh.js', () => ({ refreshPlanningContext: vi.fn(async () => ({ contextRefreshed: true })) }));
+vi.mock('../workspaces/planning-refresh.js', () => ({ refreshPlanningContext: vi.fn(async () => ({ contextRefreshed: true })) }));
 vi.mock('../utils/multi-git.js', () => ({ getWorkspaceRepoPaths: vi.fn(async () => []) }));
-vi.mock('../core/pull-request-view.js', () => ({
+vi.mock('../core/commits/pull-request-view.js', () => ({
   listPullRequests: vi.fn(async () => ({ pullRequests: [], notes: [], pending: false, seen: [] })),
 }));
-import { refreshPlanningContext } from '../core/planning-refresh.js';
+import { refreshPlanningContext } from '../workspaces/planning-refresh.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
-import { listPullRequests } from '../core/pull-request-view.js';
+import { listPullRequests } from '../core/commits/pull-request-view.js';
 
 const config: NexusFlowConfig = { version: '1.0', devDir: '/dev', workspacesDir: '/dev/workspaces', defaultAssistant: null, scanDepth: 2 };
 

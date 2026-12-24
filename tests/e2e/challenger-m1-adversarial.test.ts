@@ -12,7 +12,7 @@ import * as os from 'node:os';
 import fse from 'fs-extra';
 
 import type { AIAssistant, SkillItem } from '../../src/types.js';
-import { getAllSkills, saveSkill, saveWorkspaceSkillsConfig } from '../../src/utils/skills-catalog.js';
+import { getAllSkills, saveSkill, saveWorkspaceSkillsConfig } from '../../src/resources/skills-catalog.js';
 import {
   reconcileWorkspaceResources,
   ResourceConflictError,

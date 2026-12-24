@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { readQuestions } from '../core/questions.js';
+import { readQuestions } from '../core/questions/questions.js';
 
 const skillFile = path.resolve(__dirname, '..', '..', 'resources', 'skills', 'contextspace-explain', 'SKILL.md');
 

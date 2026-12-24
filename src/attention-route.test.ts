@@ -4,8 +4,8 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app } from './server.js';
-import * as configModule from './core/config.js';
-import * as workspace from './core/workspace.js';
+import * as configModule from './core/workspace/config.js';
+import * as workspace from './core/workspace/workspace.js';
 import { findTool } from './mcp/tools.js';
 
 let root: string;

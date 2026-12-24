@@ -41,8 +41,8 @@ import {
 } from '../../components/ui/empty.js';
 import { Spinner } from '../../components/ui/spinner.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { useWorkspaceLaunchTargets, useWorkspaceRecentSessions } from '../../lib/api/queries.js';
-import { useConfig } from '../../lib/api/queries.js';
+import { useWorkspaceLaunchTargets, useWorkspaceRecentSessions } from './launchRequests.js';
+import { useConfig } from '../../lib/api/config.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import { EXTENSION_NAME } from '../../brand.js';

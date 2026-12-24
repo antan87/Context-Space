@@ -1,5 +1,5 @@
 import { ApiError, apiFetch } from '../lib/api/client.js';
-import type { ConfigResponse } from '../lib/api/queries.js';
+import type { ConfigResponse } from '../lib/api/config.js';
 
 const STARTUP_RETRY_MS = 8_000;
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);

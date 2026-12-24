@@ -11,8 +11,8 @@ import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import {
   addSchedule,
   formatInterval,
@@ -23,8 +23,8 @@ import {
   runJob,
   setScheduleEnabled,
   type ScheduleTask,
-} from '../core/scheduler.js';
-import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+} from '../workspaces/scheduler.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { findActiveServerPort } from './ui.js';
 
 /**

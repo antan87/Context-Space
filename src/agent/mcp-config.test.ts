@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getLocalCliEntry, getLocalMcpServerConfig } from './mcp-config.js';
 import { applyAcpMcpProcessEnv } from './acp-mcp-config.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
-import { MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
 
 describe('Local MCP Server Config Helper', () => {
   it('resolves the local CLI entry path', () => {
@@ -25,11 +25,15 @@ describe('Local MCP Server Config Helper', () => {
     expect(() => getLocalCliEntry('/non/existent/dist/index.js')).toThrow(/Run "npm run build:backend"/);
   });
 
-  it('disallows only the registered ContextSpace names in Claude session options', () => {
+  it('blocks the registered ContextSpace servers, and nothing else, in Claude session options', () => {
     expect(CHAT_HARNESSES.claude.mcp?.sessionMeta?.()).toEqual({
       claudeCode: { options: {
         disallowedTools: ['mcp__contextspace-mcp', 'mcp__nexusflow-mcp', 'mcp__contextspace', 'mcp__nexusflow'],
         mcpServersDelivery: 'argv',
+        settings: { deniedMcpServers: [
+          { serverName: 'contextspace-mcp' }, { serverName: 'nexusflow-mcp' }, { serverName: 'contextspace' }, { serverName: 'nexusflow' },
+        ] },
+        settingsDelivery: 'argv',
       } },
     });
   });

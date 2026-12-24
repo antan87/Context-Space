@@ -4,11 +4,11 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { askCommand, askHarness } from './ask.js';
-import * as workspace from '../core/workspace.js';
-import * as resolve from '../utils/resolve-workspace.js';
-import { PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import * as workspace from '../core/workspace/workspace.js';
+import * as resolve from '../core/workspace/resolve-workspace.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../core/workspace/resolve-workspace.js');
 
 describe('askHarness', () => {
   it('prefers --harness, then CTXSPACE_HARNESS, then Claude Code, then just "agent"', () => {

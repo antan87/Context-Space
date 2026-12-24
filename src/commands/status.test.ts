@@ -2,18 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { statusCommand } from './status.js';
 import * as orchestration from '../orchestration/index.js';
-import * as repositoryStatus from '../core/status.js';
-import * as generationLock from '../core/generation-lock.js';
-import * as workspaceState from '../core/workspace-state.js';
-import * as sessionFinder from '../utils/session-finder.js';
+import * as repositoryStatus from '../core/commits/status.js';
+import * as generationLock from '../core/workspace/generation-lock.js';
+import * as workspaceState from '../core/workspace/workspace-state.js';
+import * as sessionFinder from '../core/sessions/session-finder.js';
 
-vi.mock('../core/config.js');
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/config.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../orchestration/index.js');
-vi.mock('../core/status.js');
-vi.mock('../core/generation-lock.js');
-vi.mock('../core/workspace-state.js');
-vi.mock('../utils/session-finder.js');
+vi.mock('../core/commits/status.js');
+vi.mock('../core/workspace/generation-lock.js');
+vi.mock('../core/workspace/workspace-state.js');
+vi.mock('../core/sessions/session-finder.js');
 
 describe('statusCommand', () => {
   beforeEach(() => {

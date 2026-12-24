@@ -6,10 +6,10 @@
 import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import { showLogs, getServiceStatus } from '../orchestration/index.js';
-import { BRAND_NAME, resolveWorkspaceFilePathSync } from '../core/constants.js';
+import { BRAND_NAME, resolveWorkspaceFilePathSync } from '../utils/constants.js';
 
 /**
  * Shows logs and status for services in a workspace.

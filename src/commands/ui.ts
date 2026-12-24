@@ -10,9 +10,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-import { getConfigDir } from '../core/config.js';
+import { getConfigDir } from '../core/workspace/config.js';
 import { startServer } from '../server.js';
-import { BRAND_NAME, CLI_NAME, resolveGlobalDurablePath } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME, resolveGlobalDurablePath } from '../utils/constants.js';
 
 export interface DaemonState {
   pid: number;

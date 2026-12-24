@@ -16,8 +16,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { listStorageProviders, getStorageProvider } from '../core/adapters/registry.js';
-import { loadConfig, saveConfig } from '../core/config.js';
-import { BRAND_NAME, CLI_NAME, PRIMARY_CONFIG_DIR_NAME, GITHUB_REPO_URL, ENGINE_NPM_PACKAGE } from '../core/constants.js';
+import { loadConfig, saveConfig } from '../core/workspace/config.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_CONFIG_DIR_NAME, GITHUB_REPO_URL, ENGINE_NPM_PACKAGE } from '../utils/constants.js';
 
 /**
  * Lists all registered storage adapters in a formatted table.

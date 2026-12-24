@@ -3,9 +3,6 @@
  * Shared interfaces and types for NexusFlow.
  */
 
-import type { KnowledgeLesson } from './core/knowledge.js';
-import type { HarnessId } from './harnesses/registry.js';
-
 export interface QuotaWindow {
   /** Unit of measurement for the quota window. */
   unit: 'tokens' | 'requests' | 'percent';
@@ -71,7 +68,8 @@ export type NormalizedUsage = {
   remainingQuota?: NormalizedRemainingQuota;
 };
 
-/** Supported AI assistant identifiers: the keys of the harness registry. */
+/** The AI assistants the app knows. Each has an entry in `HARNESSES` (`src/harnesses/registry.ts`). */
+export type HarnessId = 'claude' | 'antigravity' | 'codex' | 'copilot' | 'cursor' | 'pi';
 export type AIAssistant = HarnessId;
 /** Kept for callers that predate Pi becoming a full assistant. */
 export type SessionAssistant = AIAssistant;
@@ -188,6 +186,21 @@ export interface RepoInfo {
 
   /** Default branch — typically 'main' or 'master'. */
   defaultBranch: string;
+}
+
+/** What a repo looks like at one moment. */
+export interface RepoState {
+  /** The checked-out commit. */
+  sha: string;
+  /** Whether any file is changed, staged or untracked. False when Git could not tell. */
+  dirty: boolean;
+  /** Changes whenever the repo's content does; null when Git could not list the changed files. */
+  fingerprint: string | null;
+  /**
+   * Whether the fingerprint covers the bytes of every changed file. Where the platform cannot open a file without
+   * following links (Windows), it covers their sizes and timestamps: enough to notice a change, too weak to reuse an analysis.
+   */
+  coversContent: boolean;
 }
 
 /** A repo chosen for a new workspace, with an optional branch override. */
@@ -451,6 +464,22 @@ export interface ArchiveRun {
   repos: ArchiveRunRepo[];
 }
 
+/** Categories of learning that can be captured. */
+export type KnowledgeEntryType =
+  | 'decision'
+  | 'gotcha'
+  | 'progress'
+  | 'assumption'
+  | 'question';
+
+/** One entry as AGENTS.md lists it: enough to know it exists. Its text is one search away. */
+export interface KnowledgeLesson {
+  title: string;
+  type: KnowledgeEntryType;
+  /** The repo whose base knowledge holds the entry; none for the workspace's own. */
+  repo?: string;
+}
+
 /** Runtime context for an active workspace — now includes analysis data. */
 export interface WorkspaceContext {
   /** The feature definition. */
@@ -461,6 +490,9 @@ export interface WorkspaceContext {
 
   /** Analysis results for each repo (keyed by repo path). */
   analysis?: Map<string, ProjectAnalysis>;
+
+  /** The state each repo was analyzed in (keyed by repo path). Read again when generating if absent. */
+  repoStates?: Map<string, RepoState>;
 
   /** The knowledge entries listed in AGENTS.md: the workspace's own, then its repos' base knowledge. Read when generating if absent. */
   lessons?: KnowledgeLesson[];
@@ -932,7 +964,7 @@ export interface WorkspaceState {
   lifecycle?: WorkspaceLifecycle;
   /** The latest check of each milestone, keyed by its plan code, from before the plan moved to PLAN.md. */
   planEvidence?: Record<string, PlanEvidence>;
-  /** The latest check of each PLAN.md checkpoint, keyed by its key (core/plan-file). */
+  /** The latest check of each PLAN.md checkpoint, keyed by its key (core/plan/plan-file). */
   planChecks?: Record<string, PlanEvidence>;
   /** Recent explicit verification overrides, newest last (bounded). */
   verificationOverrides?: VerificationOverrideRecord[];
@@ -1217,4 +1249,10 @@ export interface ResolvedCategoryRules {
   compositeVerifyCommand?: string;
   editRepos: string[];
   referenceRepos: string[];
+}
+
+/** What GET /api/workspace/:id/domain-packs answers: what the workspace chose, and the rules that follow from it. */
+export interface WorkspaceCategoryRules extends ResolvedCategoryRules {
+  organizationId?: string;
+  assignedDomainPackIds: string[];
 }

@@ -25,7 +25,7 @@ import {
 } from './AcpCliAdapter.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import { getLocalMcpServerConfig } from './mcp-config.js';
-import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
 
 vi.mock('execa', { spy: true });
 vi.mock('node:child_process', { spy: true });
@@ -42,6 +42,12 @@ class FakeChild extends EventEmitter {
   killed = false;
   exitCode: number | null = null;
   pid: number | undefined;
+
+  /** Ends when its input closes, as a real agent does. Without this, stop() waits its full five seconds. */
+  endsWithItsInput() {
+    this.stdin.end.mockImplementation(() => { this.exitCode = 0; this.emit('exit', 0); });
+    return this;
+  }
 }
 
 function makeConnection(overrides: Partial<AcpConnection> = {}): AcpConnection {
@@ -88,7 +94,8 @@ describe('mode switch after its timeout', () => {
       } }),
       setSessionMode: () => response.promise,
     });
-    const { harness } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    const { harness, child } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    child.endsWithItsInput();
     const modes = vi.fn();
     harness.on('modes', modes);
     await harness.start('/workspace');
@@ -497,7 +504,7 @@ describe('Antigravity ACP', () => {
     writeRegistration(true);
     const connection = makeConnection();
     const { harness, error } = makeAntigravity(() => ({
-      process: new FakeChild() as unknown as ChildProcess, connection,
+      process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection,
     }));
     try {
       await harness.start(home);
@@ -542,7 +549,7 @@ describe('Antigravity ACP', () => {
     writeRegistration(false);
     const connection = makeConnection();
     const { harness, error } = makeAntigravity(() => ({
-      process: new FakeChild() as unknown as ChildProcess, connection,
+      process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection,
     }));
     try {
       await harness.start(home, undefined, 'workspace-write');
@@ -1664,6 +1671,33 @@ describe('AcpCliAdapter activity events', () => {
     ]);
   });
 
+  it('keeps a command\'s description, which can come after the call began, and ignores one on other tools', async () => {
+    let client: AcpAdapterClient;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} });
+        await send({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', title: 'npm test', rawInput: { command: 'npm test', description: ' Run all\n tests ' } });
+        await send({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', status: 'completed' });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'other', title: 'Fetch', kind: 'fetch', status: 'completed', rawInput: { description: 'Not a command' } });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'odd', title: 'ls', kind: 'execute', status: 'completed', rawInput: { description: 7 } });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Test it');
+
+    expect(activities.map(({ id, status, description }) => [id, status, description])).toEqual([
+      ['cmd', 'pending', undefined], ['cmd', 'pending', 'Run all tests'], ['cmd', 'completed', 'Run all tests'],
+      ['other', 'completed', undefined], ['odd', 'completed', undefined],
+    ]);
+  });
+
   it('ignores tool_call_update for an unknown id when it has no title, and accepts one with a title', async () => {
     let client: AcpAdapterClient;
     const connection = makeConnection({
@@ -2415,6 +2449,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   it('advertises form elicitation on initialize only when formElicitation is enabled', async () => {
     const defaultConn = makeConnection();
     const defaultFixture = makeHarness(defaultConn);
+    defaultFixture.child.endsWithItsInput();
     await defaultFixture.harness.start('C:\\workspace');
     expect(defaultConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
       clientCapabilities: {},
@@ -2431,7 +2466,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection: formConn };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection: formConn };
       },
     });
     await formHarness.start('C:\\workspace');
@@ -2493,7 +2528,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection };
       },
     });
     await harness.start('C:\\workspace');
@@ -2564,7 +2599,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection };
       },
     });
     await harness.start('C:\\workspace');
@@ -2646,7 +2681,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         clients.push(options.client);
-        return { process: new FakeChild() as unknown as ChildProcess, connection: makeConn() };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection: makeConn() };
       },
     });
     const received: string[] = [];
@@ -2699,7 +2734,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection };
       },
     });
     await harness.start('C:\\workspace');
@@ -2793,14 +2828,14 @@ describe('AcpCliAdapter stop() lifecycle', () => {
 });
 
 describe('a process that dies', () => {
-  const run = async (script: string, timeout = 5_000) => {
-    const adapter = new AcpCliAdapter({ executable: process.execPath, args: ['-e', script], label: 'Claude', contextSpaceMcp: false });
+  const run = async (script: string, startTimeoutMs?: number) => {
+    const adapter = new AcpCliAdapter({ executable: process.execPath, args: ['-e', script], label: 'Claude', contextSpaceMcp: false, startTimeoutMs });
     const errors: string[] = [];
     adapter.on('error', (error: Error) => errors.push(error.message));
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       await adapter.start(process.cwd());
-      await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout });
+      await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 5_000 });
       await new Promise((resolve) => setTimeout(resolve, 50));
       return errors;
     } finally {
@@ -2815,9 +2850,9 @@ describe('a process that dies', () => {
   });
 
   it('says what a process printed when it hangs at the start', async () => {
-    const [error] = await run("console.error('waiting for a lock'); setInterval(() => {}, 1000)", 15_000);
-    expect(error).toMatch(/^Claude failed: Claude ACP initialization timed out after 10000ms\. It printed: waiting for a lock$/);
-  }, 20_000);
+    const [error] = await run("console.error('waiting for a lock'); setInterval(() => {}, 1000)", 2_000);
+    expect(error).toMatch(/^Claude failed: Claude ACP initialization timed out after 2000ms\. It printed: waiting for a lock$/);
+  });
 
   it('gives the exit code when it printed nothing', async () => {
     expect(await run('process.exit(4)')).toEqual(['Claude failed: Claude ACP process exited with code 4']);

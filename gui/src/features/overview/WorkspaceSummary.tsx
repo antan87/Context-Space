@@ -12,8 +12,8 @@ import { useRunningTerminals } from '../chat/useRunningTerminals.js';
 import { usePlanFile, usePlanReadFailed } from '../plan/planFile.js';
 import { useRecentCommits } from '../plan/whatsNew.js';
 import { openCodeWindow } from '../workspace-shell/openRequests.js';
-import { deriveWorkspaceSummary, summarySource, summaryTime, type RepoTest, type SummaryInput, type SummarySource } from './workspaceSummaryModel.js';
-import { useRerunWorkspaceTests, useSummarySessions, useWaitingQuestions } from './useWorkspaceSummary.js';
+import { deriveWorkspaceSummary, summarySource, summaryTime, type RepoTest, type SummaryInput } from './workspaceSummaryModel.js';
+import { useActiveSkillNames, useRerunWorkspaceTests, useSummarySessions, useWaitingQuestions } from './useWorkspaceSummary.js';
 import './workspace-summary.css';
 
 const muted = 'text-xs text-muted-foreground';
@@ -78,7 +78,7 @@ function SourceIssue({ issue }: { issue: ReturnType<typeof deriveWorkspaceSummar
 
 const actionClass = 'h-auto min-h-7 max-w-full whitespace-normal text-left shadow-none';
 const flowLabel: Record<NonNullable<Feature['flowType']>, string> = {
-  feature: 'Feature (plan, build, verify)', quick: 'Quick', 'quick-fix': 'Quick fix', epic: 'Epic',
+  feature: 'Feature (plan, build, verify)', quick: 'Quick', epic: 'Epic',
 };
 
 interface WorkspaceSummaryProps {
@@ -89,14 +89,13 @@ interface WorkspaceSummaryProps {
   addRepo: ReactNode;
   settings: ReactNode;
   settingsRequest?: string;
-  skills: SummarySource<string[]>;
   onBoard: () => void;
   onChat: () => void;
   onConfigureSkills: () => void;
 }
 
 export function WorkspaceSummary({
-  workspace, changes, verification, repositories, addRepo, settings, settingsRequest, skills, onBoard, onChat, onConfigureSkills,
+  workspace, changes, verification, repositories, addRepo, settings, settingsRequest, onBoard, onChat, onConfigureSkills,
 }: WorkspaceSummaryProps) {
   const settingsPanel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -114,6 +113,7 @@ export function WorkspaceSummary({
   const questions = useWaitingQuestions(id);
   const live = useLiveSessions().assistants.get(id);
   const running = useRunningTerminals().data ?? [];
+  const skills = useActiveSkillNames(id);
   const now = useClockTick();
   const rerun = useRerunWorkspaceTests(id);
   const rerunInFlight = useRef(false);

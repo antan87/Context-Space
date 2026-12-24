@@ -11,7 +11,7 @@ import chalk from 'chalk';
 import { execa } from 'execa';
 
 import type { ServiceConfig, RunningService, RunningState, ServiceFailure, ServiceStartResult } from '../types.js';
-import { BRAND_CONFIG, getPm2ProcessPrefix, resolveWorkspaceFilePathSync } from '../core/constants.js';
+import { BRAND_CONFIG, getPm2ProcessPrefix, resolveWorkspaceFilePathSync } from '../utils/constants.js';
 import { findExecutable } from '../utils/user-paths.js';
 import { isLocalPortListening } from '../utils/ports.js';
 import { assertPm2HomeUsable, isPm2DaemonAlive, overlongPm2SocketPath, resolvePm2Home } from './pm2-home.js';

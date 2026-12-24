@@ -1,8 +1,8 @@
 import chalk from 'chalk';
 
-import { getWorkspaceProgress } from '../core/progress.js';
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { getWorkspaceProgress } from '../core/board/progress.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 function yesNo(value: boolean | undefined): string {
   if (value === undefined) return '—';

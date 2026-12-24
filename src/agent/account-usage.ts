@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import * as acp from '@agentclientprotocol/sdk/unstable';
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 import { createAcpTransport, type AcpTransportFactory } from './AcpCliAdapter.js';
 import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { killTree } from './acp/kill-tree.js';

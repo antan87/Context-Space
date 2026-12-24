@@ -56,7 +56,8 @@ What it does, in order:
    (`--match-head-commit`). Anything else stops for a person.
 4. **Waits for every required check on the tip of `main`**, then dispatches the release pinned to
    that commit. If `main` moves while it waits, it releases the newer tip, so a busy `main` does not
-   make the pinned dispatch fail.
+   make the pinned dispatch fail. GitHub sometimes has no Mac machine free and cancels the job without
+   running any of it; when that is all that is wrong, the command asks for the job again (up to 12 tries).
 5. **Follows the run to the end**, then checks that the tag and the GitHub Release assets agree.
 
 It resumes from whatever state it finds, so running it again after a timeout, a crash or a
@@ -97,6 +98,7 @@ Only the owner should set or clear it; agents never do.
 | paused | `RELEASES_PAUSED` is set | The owner clears it |
 | a breaking change calls for a major release | `!` or `BREAKING CHANGE:` since the last tag | Run it again with `--bump major` if that is intended |
 | required checks are not green | A check failed on the tip of `main` | Fix `main`, then run it again |
+| GitHub had no machine for a check | No Mac was free in 12 tries | Run it again later |
 | release PR is not a plain version bump | Someone changed the PR | Look at it; close it and run again, or fix it |
 | the branch `release/next` has no open PR | An agent died after pushing | Open a PR from it or delete the branch |
 
@@ -186,10 +188,16 @@ check-run API cannot be read completely. When a check was re-run, its latest run
 
 The required checks are listed in
 [`.github/release-required-checks.json`](./.github/release-required-checks.json):
-every job in `ci.yml` and `security.yml`. `npm test` derives the expected names from
-those workflows and fails when the list drifts, so a new CI job must be added
-there (and to branch protection) in the same PR. Required jobs must not be
-conditional, because a skipped required check would block every release.
+every job in `ci.yml`, `browser-windows.yml`, `desktop.yml` and `security.yml`. `npm test`
+derives the expected names from those workflows and fails when the list drifts, so a new
+CI job must be added there in the same PR. Required jobs must not be conditional, because
+a skipped required check would block every release.
+
+Some of them run only on `main`, so a pull request can be green and `main` not:
+`browser-windows.yml` runs every browser test on Windows after each merge (a pull request
+runs the short list `gui-e2e-windows-short`), and `desktop.yml` skips a pull request that
+changes nothing the installers contain. For a branch that changes something Windows does
+differently, start "Browser tests on Windows" by hand on the Actions page.
 
 If a required check fails, fix it on `main` and release the fixing commit; do not
 re-dispatch against a commit you believe is flaky until its check is re-run green.

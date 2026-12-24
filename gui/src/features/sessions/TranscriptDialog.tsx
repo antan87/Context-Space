@@ -16,20 +16,18 @@ import {
 } from '../../components/ui/dialog.js';
 import { Spinner } from '../../components/ui/spinner.js';
 import { StatusBadge } from '../../components/ui/status-badge.js';
-import { findWorkspaceForSession } from '../../lib/status.js';
-import { useWorkspaceLaunchTargets, useLaunchTerminal } from '../../lib/api/queries.js';
+import { useWorkspaceLaunchTargets } from '../workspace-launch/launchRequests.js';
+import { useLaunchTerminal } from '../chat/launchTerminal.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
-import type { AISession, Feature, TranscriptMessage } from '../../types.js';
+import type { AISession, Feature } from '../../types.js';
+import { openDesktopSession } from './openDesktopSession.js';
+import { useTranscript } from './useTranscript.js';
 import { floatingChatStore } from '../chat/floatingChatStore.js';
 
 interface TranscriptDialogProps {
   activeSession: AISession;
-  transcript: TranscriptMessage[];
-  transcriptLoading: boolean;
-  setActiveSession: (session: AISession | null) => void;
-  workspaces: Feature[];
-  workspace?: Feature;
-  handleOpenDesktopSession: (ws: Feature, sessionId: string, assistant: string) => Promise<boolean>;
+  ws: Feature;
+  onClose: () => void;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -70,14 +68,11 @@ const getResumeCommand = (assistant: string, sessionId: string): string => {
 
 export function TranscriptDialog({
   activeSession,
-  transcript,
-  transcriptLoading,
-  setActiveSession,
-  workspaces,
-  workspace,
-  handleOpenDesktopSession,
+  ws,
+  onClose,
   showToast,
 }: TranscriptDialogProps) {
+  const { transcript, transcriptLoading } = useTranscript(activeSession);
   const launchTargets = useWorkspaceLaunchTargets();
   const launchTerminalMutation = useLaunchTerminal();
   const navigate = useNavigate();
@@ -113,23 +108,13 @@ export function TranscriptDialog({
     }
   }, [transcriptLoading, transcript]);
 
-  const resolveTargetWorkspace = () => {
-    return workspace ?? findWorkspaceForSession(workspaces, activeSession.workspacePath);
-  };
-
   const openCodexDesktop = async () => {
     if (!codexDesktopAvailable || openingDesktopRef.current) return;
-    const ws = resolveTargetWorkspace();
-    if (!ws) {
-      showToast('Could not match this session to a workspace — it may have been removed.', 'error');
-      return;
-    }
-
     openingDesktopRef.current = true;
     setOpeningDesktop(true);
     try {
-      if (await handleOpenDesktopSession(ws, activeSession.id, activeSession.assistant)) {
-        setActiveSession(null);
+      if (await openDesktopSession(ws, activeSession.id, activeSession.assistant, showToast)) {
+        onClose();
       }
     } finally {
       openingDesktopRef.current = false;
@@ -140,12 +125,7 @@ export function TranscriptDialog({
   // The chat can load past main sessions of these agents (checked live 17 Dec); a delegated task resumes from its main row.
   const resumableInChat = ['claude', 'codex', 'antigravity'].includes(activeSession.assistant) && activeSession.threadKind !== 'subagent';
   const resumeInChat = () => {
-    const ws = resolveTargetWorkspace();
-    if (!ws) {
-      showToast('Could not match this session to a workspace.', 'error');
-      return;
-    }
-    setActiveSession(null);
+    onClose();
     // The chat must be on screen, not the workspace's terminal, for the resume to run.
     floatingChatStore.openConversation(ws.branchName);
     navigate(chatPath(ws.branchName), {
@@ -155,11 +135,6 @@ export function TranscriptDialog({
 
   const resumeInTerminal = async () => {
     if (resumingTerminalRef.current) return;
-    const ws = resolveTargetWorkspace();
-    if (!ws) {
-      showToast('Could not match this session to a workspace.', 'error');
-      return;
-    }
     resumingTerminalRef.current = true;
     setResumingTerminal(true);
     try {
@@ -170,7 +145,7 @@ export function TranscriptDialog({
         cwd: activeSession.workspacePath,
       });
       showToast(`Opened ${assistantLabel(activeSession.assistant)} inside ContextSpace.`, 'success');
-      setActiveSession(null);
+      onClose();
     } catch {
       const cmd = getResumeCommand(activeSession.assistant, activeSession.id);
       const copied = await safeCopyToClipboard(cmd);
@@ -186,7 +161,7 @@ export function TranscriptDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && setActiveSession(null)}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup className="h-[80vh] max-w-4xl">
         <DialogHeader>
           <div>

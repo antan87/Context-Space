@@ -16,7 +16,7 @@ import { TerminalAccess } from '../terminal/routes.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../mcp/server.js';
-import { MCP_ROLE_CEILING_ENV, MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
+import { MCP_ROLE_CEILING_ENV, MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import { enabledTools, type ToolContext } from '../mcp/tools.js';
 import { roomTools, queryCallerMayChange } from '../mcp/room-tools.js';
 import type { NexusFlowConfig } from '../types.js';
@@ -27,6 +27,12 @@ interface MockHandle {
   sent: { text: string; notes?: string[]; resolve: () => void }[];
   startExtraEnvs: (Record<string, string> | undefined)[];
 }
+
+/** Agents then start in the order they joined. While each reads its skills from disk first, a later one can overtake. */
+vi.mock('./conversation-commands.js', async (original) => ({
+  ...await original<typeof import('./conversation-commands.js')>(),
+  readWorkspaceSkillDescriptions: async () => new Map<string, string[]>(),
+}));
 
 function makeMockHandle(agent: ConversationAgent): MockHandle {
   const adapter = new AcpCliAdapter({ executable: '', args: [], label: agent, contextSpaceMcp: false });

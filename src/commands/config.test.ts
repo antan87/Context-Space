@@ -3,8 +3,8 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-vi.mock('../core/config.js', () => ({ loadConfig: vi.fn(), saveConfig: vi.fn() }));
-import { loadConfig, saveConfig } from '../core/config.js';
+vi.mock('../core/workspace/config.js', () => ({ loadConfig: vi.fn(), saveConfig: vi.fn() }));
+import { loadConfig, saveConfig } from '../core/workspace/config.js';
 import { configSetCommand } from './config.js';
 
 let root: string;

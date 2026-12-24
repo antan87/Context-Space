@@ -13,6 +13,7 @@ import { execa } from 'execa';
 import type { Feature, SyncStatus } from '../types.js';
 import { detectDefaultBranch } from './git.js';
 import { isInPlace, normalizeFeature, resolveFeatureRepoPath } from './feature.js';
+import { readWorktreeStatus } from './worktree-status.js';
 
 export type { SyncStatus };
 
@@ -28,14 +29,6 @@ export interface WorkspaceRepo {
   branchName: string;
   /** Default branch of the repo (e.g. 'main' or 'master'). */
   defaultBranch: string;
-}
-
-/** A single changed file with its porcelain status code. */
-export interface RepoStatusFile {
-  /** Two-character porcelain code, e.g. ' M', 'A ', '??'. */
-  code: string;
-  /** Path relative to the repo root. */
-  path: string;
 }
 
 /** Result of inspecting the working-tree status of a repo. */
@@ -149,7 +142,9 @@ function parseStatCounts(statOutput: string): [number, number] {
  * @returns Array of repo metadata objects.
  * @throws If `nexusflow.json` cannot be read or parsed.
  */
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from './constants.js';
+import type { RepoStatusFile } from '../shared/delivery.js';
+export type { RepoStatusFile } from '../shared/delivery.js';
 
 export async function getWorkspaceRepos(
   workspacePath: string,
@@ -229,6 +224,39 @@ export function parsePorcelainZ(stdout: string): RepoStatusFile[] {
   return entries;
 }
 
+/** Arguments that make one `git status` answer both which commit is checked out and which files are changed. */
+export const HEAD_AND_STATUS_ARGS = ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '-uall'] as const;
+
+/** How many space-separated fields come before the path, by the record's first letter. */
+const V2_FIELDS_BEFORE_PATH: Record<string, number> = { '1': 8, '2': 9, u: 10 };
+
+/**
+ * Parses the output of `HEAD_AND_STATUS_ARGS`.
+ *
+ * @returns The checked-out commit (null before the first commit) and the files, in the form `parsePorcelainZ` gives.
+ */
+export function parseHeadAndStatus(stdout: string): { sha: string | null; files: RepoStatusFile[] } {
+  let sha: string | null = null;
+  const files: RepoStatusFile[] = [];
+  const parts = stdout.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    const kind = part[0];
+    if (kind === '#') {
+      const oid = /^# branch\.oid ([0-9a-f]+)$/.exec(part)?.[1];
+      if (oid) sha = oid;
+    } else if (kind === '?') {
+      files.push({ code: '??', path: part.slice(2) });
+    } else if (kind && V2_FIELDS_BEFORE_PATH[kind]) {
+      const fields = part.split(' ');
+      files.push({ code: fields[1]!.replaceAll('.', ' '), path: fields.slice(V2_FIELDS_BEFORE_PATH[kind]).join(' ') });
+      // A renamed or copied file is followed by the path it came from.
+      if (kind === '2') i++;
+    }
+  }
+  return { sha, files };
+}
+
 const SENSITIVE_FILE_PATTERNS = [
   /^\.env/i,
   /.*\.pem$/i,
@@ -280,12 +308,7 @@ export async function getRepoStatus(repoPath: string, options: { readOnly?: bool
   try {
     // readOnly: background checks must not rewrite the index or take
     // index.lock while the user runs git.
-    const args = [...(options.readOnly ? ['--no-optional-locks'] : []), 'status', '--porcelain', '-z', '-uall'];
-    const { stdout } = await execa('git', args, {
-      cwd: repoPath,
-    });
-
-    const files = parsePorcelainZ(stdout);
+    const files = parsePorcelainZ(await readWorktreeStatus(repoPath, options));
     const changedFiles = files.map((f) => f.path);
 
     return {

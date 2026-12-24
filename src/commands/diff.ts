@@ -6,10 +6,10 @@
 
 import chalk from 'chalk';
 
-import { loadFeatureConfig } from '../core/workspace.js';
-import { getWorkspaceDiffReport } from '../core/diff.js';
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { getWorkspaceDiffReport } from '../core/commits/diff.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 interface DiffOptions {
   /** Restrict the diff to these repos (by directory name). */
