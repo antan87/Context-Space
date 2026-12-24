@@ -214,7 +214,7 @@ export class AgentMessages {
         rollback();
         throw error;
       }
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return result;
     }
 
@@ -266,7 +266,7 @@ export class AgentMessages {
         rollback();
         throw error;
       }
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return result;
     }
 
@@ -299,7 +299,7 @@ export class AgentMessages {
       rollback();
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     setImmediate(() => this.deliver(cwd, room));
     return result;
   }
@@ -360,7 +360,7 @@ export class AgentMessages {
 
     room.pendingA2aQueue = remaining;
     if (deliveredHopUpdated) this.chat.trySave(cwd, room);
-    if (dispatched) this.chat.changed(cwd);
+    if (dispatched) this.chat.changed(cwd, room);
   }
 
   /** The person allows or refuses one message. */
@@ -376,21 +376,21 @@ export class AgentMessages {
       hop.status = 'cancelled';
       prunePendingHops(room);
       this.chat.save(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       throw new ConversationError('The sending agent is no longer active in this room.', 409);
     }
     if (!recipient || recipient.removing || recipient.status === 'ended') {
       hop.status = 'cancelled';
       prunePendingHops(room);
       this.chat.save(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       throw new ConversationError('The target agent is no longer active in this room.', 409);
     }
     if (decision === 'deny') {
       hop.status = 'denied';
       prunePendingHops(room);
       this.chat.save(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return;
     }
     const exchange = room.activeExchange;
@@ -402,7 +402,7 @@ export class AgentMessages {
       } catch {
         // Keep paused state in memory so Continue (+3) can unblock Ask mode cleanly.
       }
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       throw new ConversationError('Hop limit reached. Continue (+3) before allowing another agent-to-agent message.', 409);
     }
     const prevStatus = hop.status;
@@ -433,7 +433,7 @@ export class AgentMessages {
       room.pendingHops = prevPendingHops;
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     setImmediate(() => this.deliver(cwd, room));
   }
 
@@ -501,7 +501,7 @@ export class AgentMessages {
       room.pendingA2aQueue = prevQueue;
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     if (promoted) setImmediate(() => this.deliver(cwd, room));
   }
 
@@ -561,6 +561,6 @@ export class AgentMessages {
       room.activeExchange = prevActiveExchange;
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
   }
 }

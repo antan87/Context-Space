@@ -1,10 +1,10 @@
 /**
  * @module agent/conversation-record
- * A chat on disk: `<hash>.json` names the current chat of a workspace, and the room file beside it holds its agents,
- * messages and queue. A file that is damaged or from another version counts as no chat.
+ * Chats on disk: `<hash>.json` names the chat a workspace shows, and `rooms/<hash>.json` holds its agents, messages and
+ * queue. The workspace's other chats are in `rooms/<hash>/<id>.json`; showing one swaps the two files. A file that is damaged or from another version counts as no chat.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isConversationFileList } from './conversation-files.js';
 import type {
@@ -171,14 +171,23 @@ export class ConversationRecords {
     return { activeExchange, pendingHops };
   }
 
-  getRoomSnapshotFromRecord(cwd: string): ConversationSnapshot | null {
-    const roomRecord = this.roomRecordPath(cwd);
-    if (roomRecord) {
+  /** The chat the workspace shows, or the one with this id. */
+  getRoomSnapshotFromRecord(cwd: string, id?: string): ConversationSnapshot | null {
+    const shown = this.roomRecordPath(cwd);
+    if (!shown) return null;
+    const pointed = this.readLegacyRecordId(cwd);
+    const wanted = id ?? pointed;
+    // The app may have been closed between moving a file and naming it, so either place counts.
+    const other = wanted ? this.otherRoomPath(cwd, wanted) : undefined;
+    const saved = (wanted === null ? null : this.snapshotIn(shown, wanted)) ?? (other ? this.snapshotIn(other, wanted!) : null);
+    return saved ?? (id === undefined || id === pointed ? this.namedOnly(cwd) : null);
+  }
+
+  /** The chat in one file; null when it is damaged, from another version, or not the one asked for. */
+  snapshotIn(file: string, id?: string): ConversationSnapshot | null {
       try {
-        const parsed = JSON.parse(readFileSync(roomRecord, 'utf8')) as Partial<PersistedRoomRecord>;
-        const legacyId = this.readLegacyRecordId(cwd);
-        const matchesLegacy = legacyId === undefined || legacyId === parsed?.id;
-        if (matchesLegacy && parsed?.version === ROOM_RECORD_VERSION && typeof parsed.id === 'string' && Array.isArray(parsed.participants)) {
+        const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedRoomRecord>;
+        if ((id === undefined || id === parsed?.id) && parsed?.version === ROOM_RECORD_VERSION && typeof parsed.id === 'string' && Array.isArray(parsed.participants)) {
           const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
           const participants: RoomParticipantSnapshot[] = parsed.participants
             .filter((item): item is PersistedParticipantRecord => Boolean(item && typeof item.id === 'string' && isConversationAgent(item.agent)))
@@ -252,8 +261,11 @@ export class ConversationRecords {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
       }
-    }
+    return null;
+  }
 
+  /** A chat of which only the name was saved. */
+  private namedOnly(cwd: string): ConversationSnapshot | null {
     const record = this.recordPath(cwd);
     if (!record) return null;
     try {
@@ -293,13 +305,112 @@ export class ConversationRecords {
     return this.recordsDir && join(this.recordsDir(), 'rooms', createHash('sha256').update(cwd).digest('hex') + '.json');
   }
 
-  hydrateRoomFromRecord(cwd: string, roomId: string): ConversationRoom | null {
-    const roomRecord = this.roomRecordPath(cwd);
-    if (!roomRecord) return null;
+  /** Where a chat is that the workspace does not show. An id comes from the page, so only one that is a plain name counts. */
+  private otherRoomPath(cwd: string, id: string): string | undefined {
+    if (!this.recordsDir || !/^[\w-]{1,64}$/.test(id)) return undefined;
+    return join(this.otherRoomsDir(cwd), `${id}.json`);
+  }
+
+  private otherRoomsDir(cwd: string): string {
+    return join(this.recordsDir!(), 'rooms', createHash('sha256').update(cwd).digest('hex'));
+  }
+
+  /** The files of every saved chat of a workspace, the shown one first. */
+  savedRoomFiles(cwd: string): string[] {
+    const shown = this.roomRecordPath(cwd);
+    if (!shown) return [];
+    const dir = this.otherRoomsDir(cwd);
+    let others: string[] = [];
     try {
-      const parsed = JSON.parse(readFileSync(roomRecord, 'utf8')) as Partial<PersistedRoomRecord>;
-      const legacyId = this.readLegacyRecordId(cwd);
-      if (legacyId !== undefined && legacyId !== parsed?.id) return null;
+      others = readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => join(dir, name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    return [shown, ...others];
+  }
+
+  /** Moves the shown chat to a file of its own, and gives back how to undo that. */
+  private putAside(cwd: string): () => void {
+    const shown = this.roomRecordPath(cwd)!;
+    let id: unknown;
+    try {
+      id = (JSON.parse(readFileSync(shown, 'utf8')) as { id?: unknown })?.id;
+    } catch (error) {
+      // None there, or a damaged one: nothing to keep.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+    const aside = typeof id === 'string' ? this.otherRoomPath(cwd, id) : undefined;
+    if (!aside) return () => undefined;
+    mkdirSync(dirname(aside), { recursive: true, mode: 0o700 });
+    renameSync(shown, aside);
+    return () => renameSync(aside, shown);
+  }
+
+  /** Names a new chat as the shown one and saves it. When that fails, everything is as it was. */
+  startRoom(cwd: string, room: ConversationRoom, agent: ConversationAgent, sessionId: string | undefined, replace: boolean): void {
+    const record = this.recordPath(cwd);
+    if (!record) return;
+    const named = existsSync(record) ? readFileSync(record) : null;
+    const undo = replace ? () => undefined : this.putAside(cwd);
+    try {
+      this.writeRecord(cwd, room.id, agent, sessionId);
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      try {
+        if (named) replaceFileSynced(`${record}.restore.${randomUUID()}`, record, named.toString('utf8'));
+        else rmSync(record, { force: true });
+        undo();
+      } catch {
+        // Best effort: a chat is also found by its id in either place.
+      }
+      throw error;
+    }
+  }
+
+  /** Makes a saved chat the shown one. */
+  showRoom(cwd: string, id: string, agent: ConversationAgent, sessionId?: string): void {
+    const shown = this.roomRecordPath(cwd);
+    const other = this.otherRoomPath(cwd, id);
+    if (!shown || !other) return;
+    const undo = this.putAside(cwd);
+    let moved = false;
+    try {
+      if (existsSync(other)) {
+        renameSync(other, shown);
+        moved = true;
+      }
+      this.writeRecord(cwd, id, agent, sessionId);
+    } catch (error) {
+      try {
+        if (moved) renameSync(shown, other);
+        undo();
+      } catch {
+        // As above.
+      }
+      throw error;
+    }
+  }
+
+  /** Removes every chat of a workspace. */
+  forget(cwd: string): void {
+    const record = this.recordPath(cwd);
+    if (!record) return;
+    rmSync(record, { force: true });
+    rmSync(this.roomRecordPath(cwd)!, { force: true });
+    rmSync(this.otherRoomsDir(cwd), { recursive: true, force: true });
+  }
+
+  hydrateRoomFromRecord(cwd: string, roomId: string): ConversationRoom | null {
+    for (const file of [this.roomRecordPath(cwd), this.otherRoomPath(cwd, roomId)]) {
+      const room = file ? this.roomIn(file, roomId) : null;
+      if (room) return room;
+    }
+    return null;
+  }
+
+  private roomIn(file: string, roomId: string): ConversationRoom | null {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedRoomRecord>;
       if (parsed?.version !== ROOM_RECORD_VERSION || parsed.id !== roomId || !Array.isArray(parsed.participants)) {
         return null;
       }
@@ -399,8 +510,8 @@ export class ConversationRecords {
     replaceFileSynced(temporary, record, JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) }));
   }
 
-  writeRoomRecord(cwd: string, room: ConversationRoom): void {
-    const record = this.roomRecordPath(cwd);
+  writeRoomRecord(cwd: string, room: ConversationRoom, shown = true): void {
+    const record = shown ? this.roomRecordPath(cwd) : this.otherRoomPath(cwd, room.id);
     if (!record) return;
     mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
     const safeEntries = room.entries.map((entry) => {

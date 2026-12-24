@@ -989,12 +989,13 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     conversations.send(cwd, roomId, 'Keep the draft');
     finishTurn(handles[0]!, 'Done');
-    await vi.waitFor(() => expect(conversations.summary(cwd)).toEqual({ title: 'Keep the draft', agent: 'Claude', status: 'ready' }));
+    await vi.waitFor(() => expect(conversations.summary(cwd)).toEqual({ id: roomId, title: 'Keep the draft', agent: 'Claude', status: 'ready', startedAt: expect.any(Number) }));
 
     // Another run of the app has no live room for this workspace, only the record.
     await conversations.dispose();
     const saved = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
-    const ended = { title: 'Keep the draft', agent: 'Claude', status: 'ended' };
+    const named = { id: roomId, agent: 'Claude', status: 'ended' };
+    const ended = { ...named, title: 'Keep the draft', startedAt: expect.any(Number) };
     const [roomFile] = readdirSync(join(records, 'rooms')).filter((name) => name.endsWith('.json'));
     const record = join(records, 'rooms', roomFile!);
     const written = new Date(2026, 0, 1);
@@ -1006,7 +1007,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     utimesSync(record, written, new Date(2026, 0, 2));
     expect(saved.summary(cwd)).toEqual({ ...ended, title: 'Lose the draft' });
     rmSync(record);
-    expect(saved.summary(cwd)).toEqual({ ...ended, title: 'Claude' });
+    expect(saved.summary(cwd)).toEqual({ ...named, title: 'Claude' });
     await saved.dispose();
   });
 
@@ -1970,8 +1971,9 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
       releaseOldStop();
       await switchPromise;
 
+      // The old conversation goes on beside the new one, and the new one's record stays its own.
       expect(conversations.get(cwd)?.id).toBe(room2);
-      expect(oldCodex.sent).toHaveLength(0);
+      expect(oldCodex.sent).toHaveLength(1);
       const roomDir = join(records, 'rooms');
       const [roomFile] = readdirSync(roomDir).filter((name) => name.endsWith('.json'));
       const persisted = JSON.parse(readFileSync(join(roomDir, roomFile!), 'utf8')) as { id: string };
@@ -2615,7 +2617,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     }
 
     // 3. start() restores the previous legacy pointer if writeRoomRecord fails.
-    const writeSpyStart = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+    const writeSpyStart = vi.spyOn((conversations as unknown as { records: { writeRoomRecord: () => void } }).records, 'writeRoomRecord')
       .mockImplementationOnce(() => { throw new Error('room disk full'); });
     try {
       expect(() => conversations.start(cwd, 'antigravity', roomId)).toThrow('room disk full');

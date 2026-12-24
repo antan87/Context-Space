@@ -139,7 +139,7 @@ export class ConversationTurns {
       this.start(cwd, room, first!, text, userMeta.entryId, sequenceId, undefined, files);
     }
     this.chat.trySave(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
   }
 
   /** Gives one agent something to answer. `sequenceId` says it is one of several that answer in turn. */
@@ -304,7 +304,7 @@ export class ConversationTurns {
             { authorLabel: 'ContextSpace' },
           );
         }
-        this.chat.changed(cwd);
+        this.chat.changed(cwd, room);
         this.parts.settings.takeNextMode(cwd, room, participant);
 
         if (sequenceId) {
@@ -368,7 +368,7 @@ export class ConversationTurns {
       }
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     if (room.pendingSequence?.followDefaultOrder && room.pendingSequence.activeParticipantId === null) {
       this.advance(cwd, room);
     }
@@ -399,7 +399,7 @@ export class ConversationTurns {
     }
     sequence.remainingParticipantIds.splice(waitingIndex, 1);
     sequence.remainingParticipantIds.unshift(participantId);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
 
     if (sequence.activeParticipantId !== null && sequence.activeParticipantId !== participantId) {
       const active = room.participants.get(sequence.activeParticipantId);
@@ -445,7 +445,7 @@ export class ConversationTurns {
       }
       if (nextParticipant.status !== 'ready' || !nextParticipant.adapter) {
         // Temporarily busy (e.g. changing mode/model or starting): publish cleared speaker and keep reserved until ready.
-        this.chat.changed(cwd);
+        this.chat.changed(cwd, room);
         return;
       }
       sequence.remainingParticipantIds.shift();
@@ -463,10 +463,10 @@ export class ConversationTurns {
         sequence.exchangeId,
         sequence.files,
       );
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return;
     }
     room.pendingSequence = null;
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
   }
 }

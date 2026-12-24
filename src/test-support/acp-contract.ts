@@ -252,7 +252,6 @@ export const testAcpContract = (agent: ConversationAgent) => describe(`${agent} 
       conversations.enqueue(cwd, id, 'q3', 'After the failure');
       await ready();
       expect(view()).toMatchObject({ queuePaused: true, queue: [{ id: 'q3', text: 'After the failure' }] });
-      expect(() => conversations.start(cwd, agent, id)).toThrow(/waiting messages/);
     });
 
     it('holds the queue while a message is edited, and Send now stops the turn and sends it first', async () => {
@@ -325,9 +324,12 @@ export const testAcpContract = (agent: ConversationAgent) => describe(`${agent} 
       live.emit('connection_error', new Error('Gone.'));
       await vi.waitFor(() => expect(view().status).toBe('ended'));
       expect(view().queue).toEqual([{ id: 'q1', text: 'Not sent yet' }]);
-      expect(() => conversations.start(cwd, agent, id)).toThrow(/waiting messages/);
-      conversations.removeQueued(cwd, id, 'q1');
+      // A new conversation leaves it where it is, with what waits in it.
       expect(conversations.start(cwd, agent, id)).not.toBe(id);
+      conversations.show(cwd, id);
+      expect(view()).toMatchObject({ id, queue: [{ id: 'q1', text: 'Not sent yet' }] });
+      conversations.removeQueued(cwd, id, 'q1');
+      expect(view().queue).toEqual([]);
     });
 
     it.runIf(agent === 'antigravity')('pauses what waits when the agent reports its quota is reached', async () => {

@@ -6,7 +6,7 @@ import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 
-const EMPTY_DRAFTS = { drafts: {}, saved: true } as ReturnType<typeof conversationDraftState>;
+export const EMPTY_DRAFTS = { drafts: {}, saved: true } as ReturnType<typeof conversationDraftState>;
 const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question' };
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
@@ -22,11 +22,17 @@ export const conversationSummaryQuery = (branchName: string) => ({
   retry: false,
 });
 
+/** The one thing to say about a conversation: what it waits for, that it runs, or that a message was not sent. */
+export function conversationStatus(chat: Pick<ConversationSummary, 'status' | 'waitingFor' | 'otherRunning'> | null | undefined, unsent: boolean) {
+  const status = chat?.waitingFor ? WAITING[chat.waitingFor]
+    : chat?.otherRunning || chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
+      : unsent ? 'Unsent' : undefined;
+  return { status, waiting: Boolean(chat?.waitingFor) };
+}
+
 export function useConversationMenuState(workspace: Feature | undefined, chat: ConversationSummary | null | undefined) {
   const draftKey = workspace ? workspaceDraftKeys(workspace).current : '';
   const { drafts } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(draftKey), () => EMPTY_DRAFTS);
-  const status = chat?.waitingFor ? WAITING[chat.waitingFor]
-    : chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
-      : Object.values(drafts).some(draft => draft.text.trim() || draft.files?.length) ? 'Unsent' : undefined;
-  return { agent: chat?.agent, status, waiting: Boolean(chat?.waitingFor), title: chat?.title };
+  const unsent = Object.values(drafts).some(draft => draft.text.trim() || draft.files?.length);
+  return { ...conversationStatus(chat, unsent), title: chat?.title };
 }

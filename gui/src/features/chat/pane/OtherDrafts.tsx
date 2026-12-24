@@ -5,7 +5,7 @@ import type { MessageDraft } from './useMessageDraft.js';
 
 const attached = (files: readonly ConversationFile[]) => `Attached: ${files.map((file) => file.name).join(', ')}`;
 
-/** Unsent messages of other chats. An ended chat shows its own among them, opened. */
+/** Unsent messages of chats that are gone. An ended chat shows its own among them, opened. */
 export function OtherDrafts({ draft, ended, canUse }: { draft: MessageDraft; ended: boolean; canUse: boolean }) {
   return draft.others(ended).map((other) => (
     <details key={JSON.stringify([other.source, other.id])} className="rounded-card border border-border px-3 py-2 text-sm" open={ended}>

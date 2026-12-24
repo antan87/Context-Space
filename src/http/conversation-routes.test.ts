@@ -197,12 +197,12 @@ describe('workspace conversation API', () => {
     expect(await read()).toBe('null');
 
     const id = await start('claude');
-    expect(JSON.parse(await read())).toEqual({ title: 'Claude', agent: 'Claude', status: 'ready' });
+    expect(JSON.parse(await read())).toEqual({ id, title: 'Claude', agent: 'Claude', status: 'ready' });
     const later = 'and this part belongs to the chat only '.repeat(500);
     expect((await post({ action: 'send', id, text: `Rename the first step\n${later}` })).status).toBe(202);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
     expect(JSON.stringify(conversations.get(cwd))).toContain(later);
-    expect(JSON.parse(await read())).toEqual({ title: 'Rename the first step', agent: 'Claude', status: 'ready' });
+    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number) });
   });
 
   it('guards catalogue reads with both the local dashboard origin and a session', async () => {
@@ -302,7 +302,6 @@ describe('workspace conversation API', () => {
     ));
     expect(conversations.get(cwd)?.memoryTokens).toBe(1432);
     expect((await post({ action: 'send', id, text: 'Overlapping message' })).status).toBe(409);
-    expect((await post({ action: 'start', id, agent })).status).toBe(409);
     expect((await post({ action: 'stop', id, turnId: conversations.get(cwd)?.turnId })).ok).toBe(true);
     expect(conversations.get(cwd)).toMatchObject({ id, status: 'ready' });
     expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'activity', status: 'stopped' }));

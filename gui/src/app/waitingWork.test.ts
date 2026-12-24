@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { waitingWork } from './waitingWork.js';
+import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import type { Feature } from '../types.js';
 
 const alpha = { branchName: 'alpha', id: 'one' } as Feature;
@@ -30,6 +31,14 @@ describe('Waiting for you', () => {
   it('drops archived workspaces and supersedes a stale poll with the current stream', () => {
     expect(waitingWork([{ ...alpha, archivedAt: at }, beta], [summary], [], [prompt],
       { branch: 'beta', snapshot: null })).toEqual([]);
+  });
+  it('lists what the other conversations of the open workspace wait for beside the live one', () => {
+    const shown = { id: 'shown', agent: 'claude', agentName: 'Claude', status: 'ready', entries: [], commands: null, model: null, effort: null,
+      modeName: null, mode: null, memoryTokens: null } as ConversationSnapshot;
+    const ids = (id: string) => waitingWork([beta], [], [], [prompt], { branch: 'beta', snapshot: { ...shown, id } }).map(item => item.key);
+    expect(ids('shown')).toHaveLength(1);
+    // The poll still has a question that the live conversation says is answered.
+    expect(ids('room')).toEqual([]);
   });
   it('does not reuse a pending answer for a revised decision', () => {
     const before = waitingWork([alpha], [summary], [], []);

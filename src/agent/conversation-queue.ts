@@ -35,7 +35,7 @@ export class ConversationQueue {
           { authorLabel: 'ContextSpace' },
         );
         this.chat.trySave(cwd, room);
-        this.chat.changed(cwd);
+        this.chat.changed(cwd, room);
         return;
       }
       if (removed.length > 0) {
@@ -45,7 +45,7 @@ export class ConversationQueue {
           room.settledQueueIds.add(next.id);
           appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
           this.chat.trySave(cwd, room);
-          this.chat.changed(cwd);
+          this.chat.changed(cwd, room);
           this.advance(cwd, room);
           return;
         }
@@ -53,7 +53,7 @@ export class ConversationQueue {
         room.queueAfterStopTurnIds.clear();
         appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
         this.chat.trySave(cwd, room);
-        this.chat.changed(cwd);
+        this.chat.changed(cwd, room);
         return;
       }
       resolvedTargets = present.map(({ participant }) => participant!);
@@ -64,7 +64,7 @@ export class ConversationQueue {
         room.queuePaused = true;
         room.queueAfterStopTurnIds.clear();
         this.chat.trySave(cwd, room);
-        this.chat.changed(cwd);
+        this.chat.changed(cwd, room);
         return;
       }
     }
@@ -87,7 +87,7 @@ export class ConversationQueue {
       }
     }
     this.chat.trySave(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
   }
 
   add(cwd: string, room: ConversationRoom, queuedId: string, text: string, options?: SendMessageOptions): void {
@@ -129,7 +129,7 @@ export class ConversationQueue {
       if (insertedTarget) room.queueTargets.delete(queuedId);
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     this.advance(cwd, room);
   }
 
@@ -170,7 +170,7 @@ export class ConversationQueue {
       else room.queueTargets.delete(queuedId);
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     this.advance(cwd, room);
   }
 
@@ -181,7 +181,7 @@ export class ConversationQueue {
     if (room.queueHold === queuedId) room.queueHold = null;
     if (!room.queue.length) room.queuePaused = false;
     this.chat.save(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     this.advance(cwd, room);
   }
 
@@ -189,7 +189,7 @@ export class ConversationQueue {
     if (queuedId !== null) queuedItem(room, queuedId);
     room.queueHold = queuedId;
     this.chat.save(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     this.advance(cwd, room);
   }
 
@@ -197,7 +197,7 @@ export class ConversationQueue {
     clearLimitResume(room);
     room.queuePaused = false;
     this.chat.save(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     this.advance(cwd, room);
   }
 
@@ -224,7 +224,7 @@ export class ConversationQueue {
       room.pendingSequence = prevPendingSequence;
       throw error;
     }
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     const workingStops = [...room.participants.values()]
       .filter((participant) => participant.status === 'working' && participant.turnId)
       .map((participant) => ({ participantId: participant.id, turnId: participant.turnId! }));

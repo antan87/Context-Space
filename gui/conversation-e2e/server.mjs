@@ -26,7 +26,7 @@ await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({
   version: '1.0.0', devDir: root, workspacesDir: dirname(workspace), storageProvider: 'local',
 }));
-const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume', 'files', 'wire', 'wire-ask', 'left', 'right', 'pair'].map((id) => [id, join(dirname(workspace), id)]));
+const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume', 'files', 'wire', 'wire-ask', 'left', 'right', 'pair', 'several'].map((id) => [id, join(dirname(workspace), id)]));
 for (const [id, cwd] of workspaces) {
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({
@@ -42,7 +42,7 @@ for (const harness of ['.claude', '.agents']) {
 }
 
 const fake = fileURLToPath(new URL('../../src/agent/fixtures/fake-acp-agent.mjs', import.meta.url));
-const fakeArgs = (agent) => [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')];
+const fakeArgs = (agent) => [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json'), '--own-session'];
 const lookup = {
   env: { CODEX_CONFIG: '{}' },
   resolveInstalled: () => ({

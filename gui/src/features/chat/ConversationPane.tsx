@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from 'react';
-import { isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
+import { isUnusedConversation, isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Button } from '../../design/index.js';
@@ -17,6 +17,7 @@ import { EmptyRoomLauncher, HARNESS_DRAG_TYPE } from './AddAgent.js';
 import { AgentPills } from './AgentPills.js';
 import { droppedFiles, madeFiles } from './chatFiles.js';
 import { groupWork } from './chatWork.js';
+import { useIsListed } from './conversationList.js';
 import { conversationAvailability } from './conversationViewState.js';
 import type { JoinOptions } from './HarnessPopout.js';
 import { AgentPicker } from './pane/AgentPicker.js';
@@ -82,6 +83,12 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const { snapshot, connection } = view;
   const connected = connection === 'open';
   const { canSend: chatIsReady } = conversationAvailability(view);
+  // An error belongs to the chat it happened in.
+  const [shownId, setShownId] = useState(snapshot?.id);
+  if (shownId !== snapshot?.id) {
+    setShownId(snapshot?.id);
+    if (shownId) setError('');
+  }
   const { room, all, setAll, choose, unchoose } = useRoom(snapshot);
   const agents = useConversationAgents(path, active);
   const picker = useAgentPicker({ workspaceId: id, active, known, open: connected, snapshot });
@@ -94,10 +101,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   // Only the work's own archivedAt: restored work keeps its old archive record.
   const archived = isArchivedWorkspace(workspace);
   const ownDraft = !selecting && snapshot && !room.ended ? snapshot : null;
+  const isListed = useIsListed(id, active, snapshot?.id ?? null);
+  // An ended chat shows its own draft itself, and gives it to the chat the person starts from there.
+  const offersOwnDraft = room.ended && (!picker.choosing || picker.bringDraft);
   const canAttach = known && !archived && connected && (selecting || (snapshot !== null && !room.ended));
   const draft = useMessageDraft({
     workspaceId: id, workspaceKey, legacyKey, draftKey: ownDraft?.id ?? 'unassigned',
     agent: { agentId: ownDraft?.agent, recipient: ownDraft ? room.name : undefined },
+    isElsewhere: (draftId) => isListed(draftId) && !(offersOwnDraft && draftId === snapshot?.id),
     canAttach, moving: selecting && pending, error, setError, focusMessageBox,
   });
   const incoming = incomingDraft?.workspaceKey === workspaceKey ? incomingDraft : undefined;
@@ -143,8 +154,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   });
   useIncomingDraft({ incoming, ready: known, append: draft.append, onSeen: onDraftSeen, pane, composer });
   useResumeRequest({
-    workspaceId: id, active, known, open: connected, pending, snapshot,
-    onBusy: () => setError('Finish or stop the current turn, then resume that session again.'),
+    workspaceId: id, active, known, open: connected, pending,
     onResume: (agent, sessionId) => {
       picker.close();
       void act({ action: 'start', agent, id: snapshot?.id ?? null, resume: { sessionId } });
@@ -160,7 +170,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   }
 
   function newConversation() {
-    picker.ask();
+    picker.ask(room.ended);
     setError('');
   }
 
@@ -256,7 +266,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
       className={`flex h-full min-h-0 min-w-0 flex-col bg-card ${dropHover ? 'ring-2 ring-inset ring-primary' : ''}`}>
       <ConversationHeader workspace={workspace} active={active} title={selecting ? undefined : room.title} strip={strip} onTerminal={onTerminal}
         newConversation={snapshot && !selecting && !room.ended
-          ? { disabled: pending || (room.shared ? room.live.length === 0 || room.running : !chatIsReady), onStart: newConversation }
+          ? { disabled, onStart: newConversation }
           : undefined}>
         {snapshot && !selecting && room.participants.length > 0 && (
           <AgentPills
@@ -290,7 +300,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
           startsLater={disabled || draft.uploads.length > 0}
           onStart={(agent) => void act({ action: 'start', agent: agent.id, id: picker.previousId }, (result) => {
             if (typeof result?.id === 'string') {
-              draft.moveTo(result.id, { agentId: agent.id, recipient: agent.name }, { ended: !snapshot || room.ended, previousId: snapshot?.id });
+              // Any other chat stays in the menu, and keeps its own unsent text.
+              draft.moveTo(result.id, { agentId: agent.id, recipient: agent.name },
+                snapshot && (picker.bringDraft || isUnusedConversation(snapshot)) ? snapshot.id : undefined);
             }
             picker.close();
             follow();

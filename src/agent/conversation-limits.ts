@@ -34,7 +34,7 @@ export class LimitResumes {
     // What is queued waits for the reset too, instead of being spent on a limit that refuses it.
     if (action === 'continue' && room.queue.length) room.queuePaused = true;
     this.chat.trySave(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     this.step(cwd, room, room.limitResume);
   }
 
@@ -74,7 +74,7 @@ export class LimitResumes {
     if (step.do === 'wait') return again(step.ms);
     if (plan.action === 'notify' || step.do === 'missed') {
       plan.state = plan.action === 'notify' ? 'reset' : 'missed';
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return;
     }
     // Another agent is at work, or the workspace is closing: look again shortly, until it counts as missed.
@@ -93,7 +93,7 @@ export class LimitResumes {
       const name = attention.window ? attention.window.label.toLowerCase() : 'usage limit';
       appendEntry(room, { kind: 'notice', text: `Did not continue: ${participant.alias}'s ${name} is still reached.` }, { authorLabel: 'ContextSpace' });
       this.chat.trySave(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return;
     }
     // Something else began while the limit was read: wait for it like before.
@@ -113,6 +113,6 @@ export class LimitResumes {
       }
     }
     this.chat.trySave(cwd, room);
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
   }
 }

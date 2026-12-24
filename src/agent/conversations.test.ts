@@ -527,9 +527,10 @@ describe('resuming a past session', () => {
     expect(live.get(cwd)!.entries).toEqual([{ kind: 'notice', text: 'Fake cannot open past conversations here.' }]);
   });
 
-  it('does not replace a busy conversation', () => {
+  it('starts only beside the conversation the person was looking at', () => {
     live = conversations;
-    expect(() => conversations.start(cwd, 'claude', id, { sessionId: past, cwd })).toThrow(ConversationError);
+    expect(() => conversations.start(cwd, 'claude', 'an older one', { sessionId: past, cwd })).toThrow(ConversationError);
+    expect(conversations.get(cwd)?.id).toBe(id);
   });
 });
 

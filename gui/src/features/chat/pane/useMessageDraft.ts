@@ -21,13 +21,15 @@ export interface OtherDraft extends ConversationDraft {
  * The message being written: its words and files, saved at every change so a restart loses nothing. A draft belongs to one
  * chat, or to `unassigned` while no agent has been started for it.
  */
-export function useMessageDraft({ workspaceId, workspaceKey, legacyKey, draftKey, agent, canAttach, moving, error, setError, focusMessageBox }: {
+export function useMessageDraft({ workspaceId, workspaceKey, legacyKey, draftKey, agent, isElsewhere, canAttach, moving, error, setError, focusMessageBox }: {
   workspaceId: string;
   workspaceKey: string;
   /** Where an earlier version of the app kept this workspace's drafts. */
   legacyKey: string;
   draftKey: string;
   agent: { agentId?: string; recipient?: string };
+  /** The draft belongs to a chat that is in the menu, and waits there. */
+  isElsewhere: (id: string) => boolean;
   canAttach: boolean;
   /** The draft is on its way to the chat that is starting. */
   moving: boolean;
@@ -109,11 +111,9 @@ export function useMessageDraft({ workspaceId, workspaceKey, legacyKey, draftKey
     clear() {
       updateConversationDrafts(workspaceKey, (current) => withoutDraft(current, draftKey, draft));
     },
-    /** Gives the draft to the chat that was just started with this agent. */
-    moveTo(conversationId: string, starter: { agentId: string; recipient: string }, after: { ended: boolean; previousId?: string }) {
-      updateConversationDrafts(workspaceKey, (current) => after.ended
-        ? restartConversationDraft(current, conversationId, starter, after.previousId)
-        : moveConversationDraft(current, 'unassigned', conversationId, starter));
+    /** Gives the draft to the chat that was just started with this agent; without one, the draft of the chat it started from, if named. */
+    moveTo(conversationId: string, starter: { agentId: string; recipient: string }, from?: string) {
+      updateConversationDrafts(workspaceKey, (current) => restartConversationDraft(current, conversationId, starter, from));
     },
     /**
      * A message the ended conversation never sent goes back to the message box, after what is there.
@@ -135,10 +135,10 @@ export function useMessageDraft({ workspaceId, workspaceKey, legacyKey, draftKey
       return edit(next, joined) ? 'saved' : 'unsaved';
     },
 
-    /** Unsent messages of other chats, which can be used in this one. In an ended chat its own is one of them. */
+    /** Unsent messages of chats that are gone, which can be used in this one. In an ended chat its own is one of them. */
     others(ended: boolean): OtherDraft[] {
       return [
-        ...Object.entries(drafts).filter(([id]) => !isDraftRecovery(id) && (id !== draftKey || ended))
+        ...Object.entries(drafts).filter(([id]) => !isDraftRecovery(id) && (id !== draftKey || ended) && !isElsewhere(id))
           .map(([id, value]) => ({ source: workspaceKey, id, ...value })),
         ...Object.entries(legacy.drafts).map(([id, value]) => ({ source: legacyKey, id, ...value })),
       ];

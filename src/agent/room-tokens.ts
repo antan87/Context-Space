@@ -10,8 +10,8 @@ export class RoomTokens {
   private readonly known = new Map<string, { cwd: string; roomId: string; participantId: string; sessionGeneration: number }>();
 
   constructor(
-    /** The chat that is open in a workspace, unless that workspace is closing. */
-    private readonly openRoom: (cwd: string) => ConversationRoom | undefined,
+    /** A chat that is open in a workspace, unless that workspace is closing. */
+    private readonly openRoom: (cwd: string, id: string) => ConversationRoom | undefined,
     private readonly recordsDir?: () => string,
   ) {}
 
@@ -50,8 +50,8 @@ export class RoomTokens {
   authenticate(token: string): { cwd: string; room: ConversationRoom; participant: ParticipantSession } {
     const binding = this.known.get(token);
     if (!binding) throw new ConversationError('Invalid or expired room token.', 401);
-    const room = this.openRoom(binding.cwd);
-    if (!room || room.id !== binding.roomId) {
+    const room = this.openRoom(binding.cwd, binding.roomId);
+    if (!room) {
       throw new ConversationError('Invalid or expired room token.', 401);
     }
     const participant = room.participants.get(binding.participantId);

@@ -15,7 +15,7 @@ export function ConversationHeader({ workspace, active, title, newConversation, 
   active: boolean;
   /** Nothing while an agent is chosen for a new chat. */
   title: string | undefined;
-  /** Left out when there is no running chat to replace. */
+  /** Left out when there is no running chat: the end of the chat then offers it. */
   newConversation?: { disabled: boolean; onStart: () => void };
   onTerminal: () => void;
   strip: ReturnType<typeof useWhereAreWe>;

@@ -62,7 +62,8 @@ the rest to these files. They reach back only through `chat-host.ts`, so none of
 | File in `src/agent` | What it does |
 |---|---|
 | `conversation-room.ts` | One chat in memory: its messages, its agents, and what can be answered from them alone |
-| `conversation-record.ts` | Reads and writes the saved chat |
+| `open-rooms.ts` | The chats that are open in each workspace, and which one of them is shown |
+| `conversation-record.ts` | Reads and writes the saved chats: the shown one, and the others beside it |
 | `conversation-turns.ts` | Sends a message to one agent, to several at once, or to several in turn |
 | `conversation-queue.ts` | Messages that wait until an agent is free |
 | `conversation-limits.ts` | Going on after a usage limit |

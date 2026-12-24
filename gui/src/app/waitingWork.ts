@@ -64,9 +64,11 @@ export function waitingWork(
       items.push({ key: JSON.stringify([branch, 'cli', chat.timestamp, chat.message]), kind: 'cli', branch,
         text: chat.message, by: chat.harness, at: Date.parse(chat.timestamp) || 0 });
     }
+    const polled = live.filter(item => item.workspaceId === branch || item.workspaceId === id);
+    // The shown conversation is live here; the others of this workspace come from the poll like any other.
     const prompts = current?.branch === branch
-      ? current.snapshot ? waitingPrompts(current.snapshot) : []
-      : live.filter(item => item.workspaceId === branch || item.workspaceId === id);
+      ? current.snapshot ? [...waitingPrompts(current.snapshot), ...polled.filter(item => item.conversationId !== current.snapshot?.id)] : []
+      : polled;
     for (const prompt of prompts) {
       items.push({ key: JSON.stringify([branch, 'conversation', prompt.conversationId, prompt.requestId]),
         kind: 'conversation', branch, prompt, text: prompt.text, by: prompt.by, at: prompt.at });
