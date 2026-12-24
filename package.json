@@ -26,7 +26,7 @@
   "scripts": {
     "build": "npm run build:backend && npm run build --prefix gui",
     "build:backend": "tsc && node scripts/bundle-cli.mjs && node scripts/copy-resources.mjs",
-    "setup": "npm install --prefix gui && npm install --prefix desktop && npm run setup --prefix desktop && npm install --prefix extension",
+    "setup": "npm install --prefix gui && npm install --prefix desktop && npm run setup --prefix desktop",
     "version": "node scripts/sync-version.mjs && git add -A",
     "dev": "tsc --watch",
     "start": "node dist/index.js",
@@ -46,9 +46,7 @@
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:ci-health": "node scripts/check-ci-health.mjs",
     "clean": "rimraf dist",
-    "prepublishOnly": "npm run build",
-    "extension:install": "npm install --prefix extension",
-    "extension:compile": "npm run compile --prefix extension"
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "ai",

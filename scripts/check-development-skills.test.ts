@@ -58,7 +58,7 @@ describe('onboarding documents', { timeout: FULL_CHECK_TIMEOUT_MS }, () => {
   beforeEach(async () => {
     // The CLI help check runs the built CLI; CI builds before tests.
     await symlink(path.join(repositoryRoot, 'dist'), path.join(root, 'dist'), 'junction');
-    for (const manifest of ['package.json', 'gui/package.json', 'desktop/package.json', 'extension/package.json']) {
+    for (const manifest of ['package.json', 'gui/package.json', 'desktop/package.json']) {
       await cp(path.join(repositoryRoot, manifest), path.join(root, manifest));
     }
   });
