@@ -88,17 +88,23 @@ function seenIn(reviewed: string): { headSha: string; contentTree: string } {
 }
 
 /**
- * Pushes a branch. A push that failed may still have arrived, when only its answer was lost, so the remote is asked. When it
- * did, pushing again sends nothing and lets this side know.
+ * Pushes a branch. A push that failed may still have arrived, when only its answer was lost, so every address it goes to is
+ * asked. When all have it, pushing again sends nothing and lets this side know.
  */
 async function pushAndCheck(repo: RepoStatusReport, commit?: string): Promise<Pick<RepoFinishReport, 'pushed' | 'error' | 'pushUnknown'>> {
   const result = await pushRepo(repo.path, repo.expectedBranch, commit);
   if (result.success) return { pushed: true };
-  try {
-    const there = await remoteBranchHead(repo.path, repo.expectedBranch);
-    if (!there || there !== (commit ?? await headCommit(repo.path))) return { pushed: false, error: result.message };
-  } catch {
-    return { pushed: false, pushUnknown: true, error: `the push may have arrived, but the remote gives no answer: ${result.message}` };
+  const wanted = commit ?? await headCommit(repo.path);
+  const addresses = await pushDestinations(repo.path) ?? ['origin'];
+  const there = await Promise.all(addresses.map(async (address) => {
+    const head = await remoteBranchHead(repo.path, repo.expectedBranch, address).catch(() => undefined);
+    return head === undefined ? 'unknown' : head && head === wanted ? 'arrived' : 'missing';
+  }));
+  const arrived = there.filter((state) => state === 'arrived').length;
+  const partly = arrived > 0 ? `${arrived} of ${there.length} addresses have it: ` : '';
+  if (there.includes('missing')) return { pushed: false, error: `${partly}${result.message}` };
+  if (there.includes('unknown')) {
+    return { pushed: false, pushUnknown: true, error: `${partly}the push may have arrived, but the remote gives no answer: ${result.message}` };
   }
   await pushRepo(repo.path, repo.expectedBranch, commit);
   return { pushed: true };
@@ -159,6 +165,16 @@ export async function finishWorkspace(
     ? previous.status
     : undefined;
 
+  /**
+   * With several push addresses, git counts a branch as sent once one of them has it. A repository the last run could not
+   * send everywhere is therefore pushed again. Where it already is, that sends nothing.
+   */
+  const stillToSend = async (repo: RepoStatusReport) => {
+    const last = resumedFrom && previous?.repos.find((candidate) => candidate.name === repo.name);
+    if (!last || last.pushed || !(last.error || resumedFrom === 'running')) return false;
+    return ((await pushDestinations(repo.path))?.length ?? 0) > 1;
+  };
+
   const reports = new Map<string, RepoFinishReport>();
   for (const repo of preflight.repos) {
     reports.set(repo.name, {
@@ -211,7 +227,7 @@ export async function finishWorkspace(
       const rep = reports.get(repo.name)!;
       rep.wouldCommit = repo.dirty && Boolean(options.message?.trim());
       if (repo.dirty && !options.message?.trim()) rep.error = 'uncommitted changes and no commit message provided';
-      rep.wouldPush = !options.skipPush && Boolean(repo.remoteUrl) && needsPush(repo, Boolean(rep.wouldCommit));
+      rep.wouldPush = !options.skipPush && Boolean(repo.remoteUrl) && (needsPush(repo, Boolean(rep.wouldCommit)) || await stillToSend(repo));
       if (!repo.remoteUrl) rep.skipped = 'no remote configured';
       const remote = repo.remoteUrl ? parseRemoteUrl(repo.remoteUrl) : null;
       if (remote && repo.expectedBranch !== repo.defaultBranch) {
@@ -221,6 +237,7 @@ export async function finishWorkspace(
         const { headSha, base: target, baseRead, destinations, reviewed } = await lookAt(repo);
         Object.assign(rep, { headSha, reviewed, baseBranch: repo.defaultBranch, changedFiles: repo.changedFiles.length });
         if (destinations) rep.remoteUrl = destinations[0]!;
+        if (destinations && destinations.length > 1) rep.pushUrls = destinations;
         if (!baseRead) rep.baseUnread = true;
         if (target?.behind) rep.baseMoved = { commits: target.behind, files: target.files };
         if (canOpenPrs && takesPr(repo) && !rep.error && (rep.wouldPush || isOnRemote(repo)) && (rep.wouldCommit || target?.ahead !== 0)) {
@@ -243,13 +260,16 @@ export async function finishWorkspace(
   }
 
   // ── Still what was looked at? Asked for every repo before anything is done in one ──
+  const shownAddresses = new Map<string, string[] | null>();
   if (options.reviewed) {
     const { reviewed } = options;
     // A repository that was looked at and can no longer be finished, as on another branch, has changed too.
     const names = new Set([...actionable.map((repo) => repo.name), ...Object.keys(reviewed)]);
     const same = await Promise.all([...names].map(async (name) => {
       const repo = actionable.find((candidate) => candidate.name === name);
-      return repo !== undefined && (await lookAt(repo).catch(() => null))?.reviewed === reviewed[name];
+      const now = repo && await lookAt(repo).catch(() => null);
+      if (now) shownAddresses.set(name, now.destinations);
+      return Boolean(now) && now?.reviewed === reviewed[name];
     }));
     const changedSince = [...names].filter((_, i) => !same[i]);
     if (changedSince.length > 0) {
@@ -314,12 +334,14 @@ export async function finishWorkspace(
     if (options.skipPush) continue;
 
     // Push when we committed, when the branch is ahead, or when it was never pushed.
-    if (needsPush(repo, rep.committed)) {
-      // Someone (an agent, too) can edit or commit while the repositories before this one are sent.
+    if (needsPush(repo, rep.committed) || await stillToSend(repo)) {
+      // Someone (an agent, too) can edit, commit or change the push address while the repositories before this one are sent.
       const lookedAt = options.reviewed?.[repo.name];
       const commit = lookedAt ? await reviewedCommit(repo.path, seenIn(lookedAt), rep.committed) : undefined;
       if (commit === null) rep.error = 'its content is no longer what you looked at, so nothing was pushed. Preview again to see it';
-      else Object.assign(rep, await pushAndCheck(repo, commit));
+      else if (lookedAt && JSON.stringify(await pushDestinations(repo.path)) !== JSON.stringify(shownAddresses.get(repo.name))) {
+        rep.error = 'it is no longer pushed to where you looked at, so nothing was pushed. Preview again to see it';
+      } else Object.assign(rep, await pushAndCheck(repo, commit));
       await persist('running');
     }
   }
@@ -347,7 +369,8 @@ export async function finishWorkspace(
 
   // ── Recheck to decide whether cleanup is safe ───────────────────────────
   const after = await getWorkspaceStatusReport(workspacePath);
-  const safeToCleanup = safeToCleanupNow(after);
+  // An error counts too: with several push addresses, git shows a branch as sent when only one has it.
+  const safeToCleanup = safeToCleanupNow(after) && ![...reports.values()].some((r) => r.error);
   const failed = [...reports.values()].some((r) => r.error || r.prError);
   await persist(failed ? 'partial' : 'completed', safeToCleanup);
 

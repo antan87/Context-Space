@@ -247,7 +247,7 @@ function printDryRun(preview: FinishReport): void {
     }
     const effects: string[] = [];
     if (r.wouldCommit) effects.push(`commit on ${r.branch}`);
-    if (r.wouldPush) effects.push(`push ${r.branch} → ${r.remoteUrl ?? 'no remote'}`);
+    if (r.wouldPush) effects.push(`push ${r.branch} → ${r.pushUrls?.join(' and ') ?? r.remoteUrl ?? 'no remote'}`);
     if (r.compareUrl) effects.push(`PR link ${r.compareUrl}`);
     if (r.error) effects.push(chalk.red(r.error));
     console.log(`  ${chalk.bold(r.name)}: ${effects.join('; ') || 'nothing to do'}`);

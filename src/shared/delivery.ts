@@ -216,6 +216,8 @@ export interface RepoFinishReport {
   /** Branch the repo is expected to finish on. */
   branch: string;
   remoteUrl: string | null;
+  /** Dry run: every address a push goes to, when there is more than one. */
+  pushUrls?: string[];
   /** PR URL created via `gh`, when available. */
   prUrl?: string;
   /** Compare/create-PR URL to open in a browser (fallback and default path). */

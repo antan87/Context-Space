@@ -178,7 +178,7 @@ test('a path collision is shown and cannot be confirmed', async ({ page }) => {
 
 /** What a preview says about two repositories, with what Finish has to give back. */
 const planned = [
-  { name: 'api', committed: false, pushed: false, branch: 'feat/deliver', baseBranch: 'main', remoteUrl: 'git@github.com:o/api.git', headSha: 'abc1234def', reviewed: 'seen-api', changedFiles: 2, wouldCommit: true, wouldPush: true, wouldOpenPr: true },
+  { name: 'api', committed: false, pushed: false, branch: 'feat/deliver', baseBranch: 'main', remoteUrl: 'git@github.com:o/api.git', pushUrls: ['git@github.com:o/api.git', 'https://git.example.com/copy/api.git'], headSha: 'abc1234def', reviewed: 'seen-api', changedFiles: 2, wouldCommit: true, wouldPush: true, wouldOpenPr: true },
   { name: 'web', committed: false, pushed: false, branch: 'feat/deliver', baseBranch: 'main', remoteUrl: 'git@github.com:o/web.git', headSha: 'def5678abc', reviewed: 'seen-web', changedFiles: 1, wouldCommit: true, wouldPush: true, prUrl: 'https://github.com/o/web/pull/2', baseMoved: { commits: 3, files: ['page.tsx'] } },
 ];
 
@@ -213,7 +213,7 @@ test.describe('finish', () => {
     await expect(panel.getByRole('button', { name: 'Finish', exact: true })).toBeDisabled();
     await panel.getByRole('button', { name: 'Preview' }).click();
     const preview = panel.getByTestId('finish-preview');
-    await expect(preview).toContainText('api at abc1234: commit 2 files on feat/deliver; push feat/deliver → github.com/o/api; open a pull request into main');
+    await expect(preview).toContainText('api at abc1234: commit 2 files on feat/deliver; push feat/deliver → github.com/o/api and git.example.com/copy/api; open a pull request into main');
     await expect(preview).toContainText('main has 3 commits that this branch does not have, and changed page.tsx too');
     await panel.getByRole('button', { name: 'Finish', exact: true }).click();
 

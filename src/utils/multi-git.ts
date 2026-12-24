@@ -469,9 +469,9 @@ export async function pushRepo(
   }
 }
 
-/** The commit a branch is on at origin, asked there and not read from the last fetch. Null when it has no such branch; throws when origin gives no answer. */
-export async function remoteBranchHead(repoPath: string, branchName: string): Promise<string | null> {
-  const { stdout } = await execa('git', ['ls-remote', 'origin', `refs/heads/${branchName}`], {
+/** The commit a branch is on at a remote or address, asked there and not read from the last fetch. Null when it has no such branch; throws when it gives no answer. */
+export async function remoteBranchHead(repoPath: string, branchName: string, remote = 'origin'): Promise<string | null> {
+  const { stdout } = await execa('git', ['ls-remote', '--', remote, `refs/heads/${branchName}`], {
     cwd: repoPath, timeout: 20_000, env: { GIT_TERMINAL_PROMPT: '0' },
   });
   return stdout.split(/\s/)[0] || null;

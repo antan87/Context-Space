@@ -33,7 +33,7 @@ function plannedWork(repo: RepoFinishReport): string {
   const base = repo.baseBranch ? ` into ${repo.baseBranch}` : '';
   return [
     repo.wouldCommit ? `commit${repo.changedFiles ? ` ${count(repo.changedFiles, 'file')}` : ''} on ${repo.branch}` : null,
-    repo.wouldPush ? `push ${repo.branch} → ${remoteLabel(repo.remoteUrl)}` : null,
+    repo.wouldPush ? `push ${repo.branch} → ${(repo.pushUrls ?? [repo.remoteUrl]).map(remoteLabel).join(' and ')}` : null,
     repo.prError ? `cannot tell whether there is a pull request — ${repo.prError}` : null,
     repo.wouldOpenPr ? `open a pull request${base}` : repo.prUrl || repo.prError ? null : repo.compareUrl ? 'PR link' : null,
     repo.error ?? null,

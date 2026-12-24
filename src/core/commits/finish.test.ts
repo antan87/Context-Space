@@ -65,6 +65,8 @@ describe('finishWorkspace', () => {
     vi.mocked(pr.buildCompareUrl).mockReturnValue('https://github.com/o/api/compare/main...feat?expand=1');
     vi.mocked(pr.detectGh).mockResolvedValue({ installed: false, authenticated: false });
     vi.mocked(multiGit.pushRepo).mockResolvedValue({ success: true, message: 'pushed' });
+    vi.mocked(multiGit.pushDestinations).mockResolvedValue(['https://github.com/o/api.git']);
+    vi.mocked(multiGit.remoteBranchHead).mockResolvedValue(null);
     vi.mocked(policy.evaluateProgression).mockResolvedValue(READY);
     state = { workspacePath: '/ws', repos: {}, updatedAt: '' };
     vi.mocked(workspaceState.loadWorkspaceState).mockImplementation(async () => structuredClone(state));

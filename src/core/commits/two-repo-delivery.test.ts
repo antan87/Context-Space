@@ -259,3 +259,47 @@ it.skipIf(!posix)('still knows the base commit when a shallow clone cannot tell 
   expect(compared?.behind).toBeGreaterThan(0);
   expect(compared?.files).toBeUndefined();
 });
+
+/** `api` is pushed to two addresses. The second refuses until its hook is taken away. */
+async function secondAddress() {
+  const second = path.join(root, 'second.git');
+  await git(root, 'clone', '--bare', remote('api'), second);
+  await fs.mkdir(path.join(second, 'hooks'), { recursive: true });
+  await fs.writeFile(path.join(second, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await git(work('api'), 'remote', 'set-url', '--push', 'origin', remote('api'));
+  await git(work('api'), 'remote', 'set-url', '--add', '--push', 'origin', second);
+  return second;
+}
+
+it.skipIf(!posix)('shows every push address, and is done only when all have the work', { timeout: 60_000 }, async () => {
+  const second = await secondAddress();
+  const first = await look();
+  expect(first.preview.repos[0]).toMatchObject({ wouldPush: true, pushUrls: [remote('api'), second] });
+  expect(first.preview.repos[1]!.pushUrls).toBeUndefined();
+
+  const partly = await finishWorkspace(ws, { ...choice, reviewed: first.reviewed });
+  expect(partly.repos[0]).toMatchObject({ committed: true, pushed: false, error: expect.stringContaining('1 of 2 addresses have it') });
+  expect(partly.repos[0]!.pushUnknown).toBeUndefined();
+  expect(partly.safeToCleanup).toBe(false);
+
+  await fs.rm(path.join(second, 'hooks', 'pre-receive'));
+  const again = await look();
+  expect(again.preview.repos[0]).toMatchObject({ wouldCommit: false, wouldPush: true });
+  const done = await finishWorkspace(ws, { ...choice, reviewed: again.reviewed });
+  expect(done).toMatchObject({ safeToCleanup: true });
+  expect(done.repos[0]).toMatchObject({ pushed: true, prUrl: expect.any(String) });
+  const head = await git(work('api'), 'rev-parse', 'HEAD');
+  expect([await remoteHead('api'), await git(second, 'rev-parse', 'feat/two')]).toEqual([head, head]);
+  expect((await look()).preview.repos[0]).toMatchObject({ wouldPush: false });
+});
+
+it.skipIf(!posix)('does not push to an address that was put in place while the repository before it was sent', { timeout: 60_000 }, async () => {
+  const elsewhere = path.join(root, 'elsewhere.git');
+  await git(root, 'clone', '--bare', remote('web'), elsewhere);
+  await fs.writeFile(path.join(remote('api'), 'hooks', 'post-receive'),
+    `#!/bin/sh\nunset GIT_DIR\ngit -C "${work('web')}" remote set-url --push origin "${elsewhere}"\n`, { mode: 0o755 });
+  const report = await finishWorkspace(ws, { ...choice, reviewed: (await look()).reviewed });
+  expect(report.repos[0]).toMatchObject({ pushed: true });
+  expect(report.repos[1]).toMatchObject({ pushed: false, error: expect.stringContaining('no longer pushed to where you looked') });
+  for (const place of [elsewhere, remote('web')]) expect(await git(place, 'branch', '--list', 'feat/two')).toBe('');
+});
