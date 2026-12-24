@@ -53,7 +53,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/features/work-guidance/BriefDraftNotices.tsx',
   'src/features/workrooms/HandoffStream.tsx',
   'src/features/workrooms/WorkspaceWorkroomTab.tsx',
-  'src/features/workspace-home/WorkspaceTabs.tsx',
   'src/features/workspace-launch/SkillPicker.tsx',
   'src/features/workspace-launch/WorkspaceLauncher.tsx',
   'src/features/workspace-shell/ArchivedWorkspaceView.tsx',
