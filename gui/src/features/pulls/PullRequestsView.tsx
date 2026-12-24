@@ -19,6 +19,7 @@ import {
 } from './pullRequests.js';
 import { pullRequestRequests, usePullRequestRequest, type OpenRequest, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { resolvePullRequestTarget } from './pullRequestLinks.js';
+import { pullRequestNewsSeen } from './commentNews.js';
 import type { PullRequestTab } from '../../../../src/shared/screen.js';
 /** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
 type Spot = { line: number; side: 'LEFT' | 'RIGHT' } | null;
@@ -141,7 +142,7 @@ export function PullRequestsView({
       {list.data.notes.filter(n => n.note.includes('Azure DevOps')).map(n => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
       {view.isPending ? <Loading text={`Reading #${current.number} from ${hostLabel(current.host)}`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} merge={merge} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAt={view.dataUpdatedAt} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
+          : <PullRequest workspaceId={workspaceId} active={active} merge={merge} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAt={view.dataUpdatedAt} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
   );
 }
@@ -163,8 +164,9 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, merge, pr, readAt, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
+function PullRequest({ workspaceId, active, merge, pr, readAt, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
   workspaceId: string;
+  active: boolean;
   merge: ReturnType<typeof useMergePullRequest>;
   pr: PullRequestView;
   /** When the shown `pr` was read. */
@@ -259,6 +261,11 @@ function PullRequest({ workspaceId, merge, pr, readAt, refreshing, onRefresh, re
   useEffect(() => {
     onShownPrChange?.({ repo: pr.repo, number: pr.number, files: prFilePaths, currentFile: currentFilePath });
   }, [onShownPrChange, pr.repo, pr.number, prFilePaths, currentFilePath]);
+
+  // Every comment is on the screen in Comments, so none of them is news in the chat after that.
+  useEffect(() => {
+    if (active && tab === 'comments') pullRequestNewsSeen.markSeen(pr);
+  }, [active, tab, pr]);
 
   // The person's own choice of tab or file wins over a chat request still waiting on a fresh read.
   const dropWaitingReveal = () => {

@@ -76,6 +76,10 @@ export interface PullRequestComment {
   body: string;
   at: string;
   url: string;
+  /** Written with the account this app reads with: the person, or an agent of theirs. Left out when not known. */
+  mine?: boolean;
+  /** The address of the review it was sent with, where the host has reviews. */
+  review?: string;
 }
 
 export interface PullRequestThread {
@@ -104,6 +108,8 @@ export interface PullRequestReview {
   body: string;
   at: string;
   url: string;
+  /** As on a comment. */
+  mine?: boolean;
 }
 
 export interface PullRequestView {

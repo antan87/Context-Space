@@ -10,6 +10,7 @@ import { documentFileUrl } from '../board/boardActions.js';
 import { WhereAreWeNotices } from '../progress/WhereAreWeStrip.js';
 import { useWhereAreWe } from '../progress/useWhereAreWe.js';
 import { PullRequestCardsActive } from '../pulls/pullRequestCardsActive.js';
+import { PullRequestNews } from '../pulls/PullRequestNews.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
@@ -349,12 +350,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               describedBy={connected && snapshot.status === 'working' ? statusId : undefined}
               onSubmit={submit} onAll={setAll} onFocusAgent={focusAgent} onCompact={compact}
               onCommand={(text) => sendTo(room.participants.length > 1 ? room.focusedId : null, text)}
-              suggestions={!archived && !entries.some(isWaitingForPerson) && !room.empty && pullRequests.openOne && (
-                <PullRequestSuggestions workspaceId={id} pr={pullRequests.openOne} active={active}
-                  disabled={!(availability.canSend || availability.canQueue) || pending}
-                  askedIds={asked.ids} askedTexts={asked.texts}
-                  onAsk={(suggestion, text) => ask(text, () => asked.mark(suggestion))} />
-              )} />
+              suggestions={!archived && <>
+                <PullRequestNews workspaceId={id} prs={pullRequests.all} active={active} onShow={pullRequests.show} />
+                {!entries.some(isWaitingForPerson) && !room.empty && pullRequests.openOne && (
+                  <PullRequestSuggestions workspaceId={id} pr={pullRequests.openOne} active={active}
+                    disabled={!(availability.canSend || availability.canQueue) || pending}
+                    askedIds={asked.ids} askedTexts={asked.texts}
+                    onAsk={(suggestion, text) => ask(text, () => asked.mark(suggestion))} />
+                )}
+              </>} />
           )}
         </>
       )}

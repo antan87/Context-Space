@@ -70,6 +70,40 @@ describe('Azure DevOps', () => {
     expect(detail.checks.map(c=>c.state)).toEqual(['failure','pending']);
     expect(new Set(detail.threads.flatMap(t=>t.comments).map(c=>c.url)).size).toBe(4);
   });
+  it('marks the signed-in person’s own comments, asks who that is once, and does without when Azure does not say', async () => {
+    const thread = { id: 1, status: 'active', comments: [
+      { id: 1, author: { id: 'someone', displayName: 'Same Name' }, content: 'Check this' },
+      { id: 2, author: { id: 'ME-1', displayName: 'Same Name' }, content: 'Done' },
+    ] };
+    const answers = (viewer: () => Response) => vi.fn<typeof fetch>().mockImplementation(async url => {
+      const path = String(url).split('?')[0];
+      if (path === 'https://dev.azure.com/org/_apis/connectionData') return viewer();
+      if (path.endsWith('/threads')) return Response.json({ value: [thread] });
+      const name = path.endsWith('/evaluations') ? 'policies' : path.endsWith('/statuses') ? 'statuses' : path.endsWith('/iterations') ? 'iterations' : path.endsWith('/changes') ? 'changes' : 'pr';
+      return Response.json(fixture(name));
+    });
+    const mine = async (client: AzureClient) => (await client.detail(remote, 'repo', cwd, 42, now, 'origin')).threads[0].comments.map(c => c.mine);
+
+    const known = answers(() => Response.json({ authenticatedUser: { id: 'me-1' } }));
+    const client = new AzureClient(known, vi.fn().mockResolvedValue(null), { AZURE_DEVOPS_EXT_PAT: 'pat' });
+    expect(await mine(client)).toEqual([undefined, true]);
+    expect(await mine(client)).toEqual([undefined, true]);
+    expect(known.mock.calls.filter(([url]) => String(url).includes('connectionData'))).toHaveLength(1);
+
+    // Without an answer it is asked again, but only after a while; reads at the same moment ask once.
+    let clock = 0;
+    let signedIn = false;
+    const later = answers(() => (signedIn ? Response.json({ authenticatedUser: { id: 'me-1' } }) : new Response('', { status: 401 })));
+    const asked = () => later.mock.calls.filter(([url]) => String(url).includes('connectionData')).length;
+    const silent = new AzureClient(later, vi.fn().mockResolvedValue(null), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { now: () => clock });
+    expect(await Promise.all([mine(silent), mine(silent)])).toEqual([[undefined, undefined], [undefined, undefined]]);
+    signedIn = true;
+    expect(await mine(silent)).toEqual([undefined, undefined]);
+    expect(asked()).toBe(1);
+    clock = 11 * 60_000;
+    expect(await mine(silent)).toEqual([undefined, true]);
+    expect(asked()).toBe(2);
+  });
   it('uses the exact local three-dot diff without fetching when commits exist', async () => {
     const runner = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('')
       .mockResolvedValueOnce('diff --git a/service.ts b/service.ts\n--- a/service.ts\n+++ b/service.ts\n@@ -1 +1 @@\n-old\n+new\n')
@@ -400,6 +434,7 @@ describe('Azure DevOps', () => {
         if (path.endsWith('/statuses')) return Response.json(fixture('statuses'));
         if (path.endsWith('/iterations')) return Response.json(fixture('iterations'));
         if (path.endsWith('/changes')) return Response.json(fixture('changes'));
+        if (path.endsWith('/connectionData')) return Response.json({});
         mergeGets++;
         return Response.json(mergeGets > 2 ? { ...fixture('pr-updated'), completionOptions: { mergeStrategy: 'squash' } } : activePrNoDefault);
       });

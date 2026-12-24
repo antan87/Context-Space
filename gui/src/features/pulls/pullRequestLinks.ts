@@ -237,7 +237,7 @@ const KNOWN_REVIEWER_BOTS: Readonly<Record<string, string>> = {
   codex: 'Codex',
 };
 
-function reviewerBotDisplayName(author: string): string | null {
+export function reviewerBotDisplayName(author: string): string | null {
   const trimmed = author.trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();

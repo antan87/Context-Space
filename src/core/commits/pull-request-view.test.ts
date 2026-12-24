@@ -185,6 +185,30 @@ describe('toPullRequestView', () => {
   });
 });
 
+describe('whose comment it is', () => {
+  it('marks what this account wrote, in conversations, general comments and reviews', () => {
+    let count = 0;
+    const said = (viewerDidAuthor: boolean) => ({ author: { login: 'a' }, body: 'Text', url: `u#${(count += 1)}`, viewerDidAuthor });
+    const first = said(false);
+    const view = toPullRequestView('r', 'o/r', {
+      number: 1, title: 't', url: 'u', state: 'OPEN', isDraft: false, headRefName: 'h', baseRefName: 'main', headRefOid: 'a', additions: 0, deletions: 0,
+      reviewThreads: { nodes: [
+        { path: 'a.ts', comments: { nodes: [said(false), said(true)] } },
+        // Longer than one read: its newest comments come apart, and may overlap the first ones.
+        { path: 'long.ts', comments: { nodes: [first] }, latest: { nodes: [first, said(true), said(false)] } },
+      ] },
+      // More conversations than one read has: the newest come apart too.
+      newestThreads: { nodes: [{ path: 'newest.ts', comments: { nodes: [{ ...said(false), pullRequestReview: { url: 'u#review' } }] } }] },
+      comments: { nodes: [said(true), said(false)] },
+      reviews: { nodes: [said(true), said(false)] },
+    }, [], new Date());
+    expect(view.threads.map((t) => t.comments.map((c) => c.mine))).toEqual([[undefined, true], [undefined, true, undefined], [undefined]]);
+    expect(view.threads[2]!.comments[0]!.review).toBe('u#review');
+    expect(view.issueComments!.map((c) => c.mine)).toEqual([true, undefined]);
+    expect(view.reviews.map((r) => r.mine)).toEqual([true, undefined]);
+  });
+});
+
 describe('chooseMergeMethod', () => {
   it('takes the repository default when it is allowed, else the first allowed way', () => {
     expect(chooseMergeMethod({ viewerDefaultMergeMethod: 'SQUASH', mergeCommitAllowed: true, squashMergeAllowed: true })).toBe('squash');

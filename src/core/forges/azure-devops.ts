@@ -81,7 +81,7 @@ interface AzurePr {
   repository: { id?: string; defaultBranch?: string; project: { id: string } };
   reviewers?: { vote: number; isRequired?: boolean }[];
 }
-interface AzureComment { id: number; author?: { displayName?: string }; content?: string; publishedDate?: string; commentType?: string; isDeleted?: boolean }
+interface AzureComment { id: number; author?: { id?: string; displayName?: string }; content?: string; publishedDate?: string; commentType?: string; isDeleted?: boolean }
 interface AzureThread {
   id: number; status: string; isDeleted?: boolean; comments: AzureComment[];
   properties?: { CodeReviewThreadType?: unknown };
@@ -123,8 +123,14 @@ function needsDefaultBranch(configs: readonly AzurePolicyConfiguration[], reposi
   });
 }
 
+/** Knowing whose comments are whose is an extra: the pull request does not wait long for it. */
+const VIEWER_TIMEOUT_MS = 5000;
+const VIEWER_RETRY_MS = 10 * 60_000;
+
 export class AzureClient {
   private token?: { header: string; until: number };
+  /** Who is signed in, per organization, for as long as the sign-in is the same. Reads at once share one answer. */
+  private readonly viewers = new Map<string, { header: string; until: number; id: Promise<string | undefined> }>();
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly pollDelayMs: number;
@@ -248,6 +254,19 @@ export class AzureClient {
     return this.get<{ defaultBranch?: string }>(repoApiUrl, header).then((r) => r.defaultBranch ?? null, () => null);
   }
 
+  /** The signed-in person's id, to know their own comments; undefined when Azure does not say (never an error). */
+  private viewer(organization: string, header: string): Promise<string | undefined> {
+    const known = this.viewers.get(organization);
+    if (known?.header === header && known.until > this.now()) return known.id;
+    const id = this.get<{ authenticatedUser?: { id?: unknown } }>(organization + '/_apis/connectionData', header, '7.1-preview.1', VIEWER_TIMEOUT_MS)
+      .then((answer) => (typeof answer?.authenticatedUser?.id === 'string' && answer.authenticatedUser.id) || undefined, () => undefined);
+    const asked = { header, until: Infinity, id };
+    this.viewers.set(organization, asked);
+    // No answer is asked for again, but not at every read.
+    void id.then((found) => { if (!found) asked.until = this.now() + VIEWER_RETRY_MS; });
+    return id;
+  }
+
   async list(remote: ParsedRemote, repo: string, cwd: string, branch: string) {
     const urls = azureUrls(remote);
     const header = await this.authorization(urls.organization, cwd, urls.web);
@@ -267,11 +286,12 @@ export class AzureClient {
     // Comment lines are placed only when Azure tracked them for the very commit the diff is of.
     const placed = matching.length > 0;
     const threadQuery = Number.isFinite(last) ? '?' + new URLSearchParams({ '$iteration': String(last), '$baseIteration': '0' }) : '';
-    const [threads, policies, statuses, rule] = await Promise.all([
+    const [threads, policies, statuses, rule, viewer] = await Promise.all([
       this.get<{ value: AzureThread[] }>(endpoint + '/threads' + threadQuery, header),
       this.get<{ value: Policy[] }>(urls.root + '/_apis/policy/evaluations?' + new URLSearchParams({ artifactId: 'vstfs:///CodeReview/CodeReviewId/' + pr.repository.project.id + '/' + number }), header, '7.1-preview.1'),
       this.get<{ value: Status[] }>(endpoint + '/statuses', header),
       this.mergeRule(urls, header, pr),
+      this.viewer(urls.organization, header),
     ]);
     const files = await this.localFiles(cwd, pr, remoteName, mayFetch);
     let fallback: Change[] = [];
@@ -289,7 +309,7 @@ export class AzureClient {
     const head = pr.lastMergeSourceCommit?.commitId;
     const counted = files !== null && base && head ? await this.runner('git', ['rev-list', '--count', base + '..' + head], cwd) : null;
     const commits = Number(counted?.trim()) || 0;
-    const view = mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits, azureStrategyToMethod(rule.strategy ?? 'noFastForward'), editable, placed);
+    const view = mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits, azureStrategyToMethod(rule.strategy ?? 'noFastForward'), editable, placed, viewer);
     // The exact way Azure will merge, carried to the confirmation so a change between rebase kinds is seen too.
     return rule.verified && rule.strategy ? { ...view, azureStrategy: rule.strategy } : view;
   }
@@ -552,7 +572,7 @@ export function azureMergeOutcome(number: number, shown: MergeTarget, pr: AzureP
   return { kind: 'pending' };
 }
 
-export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawThreads: AzureThread[], policies: Policy[], statuses: Status[], files: PullRequestFile[], at: Date, commits = 0, mergeMethod: MergeMethod = 'merge', editable = false, placed = true): PullRequestView {
+export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawThreads: AzureThread[], policies: Policy[], statuses: Status[], files: PullRequestFile[], at: Date, commits = 0, mergeMethod: MergeMethod = 'merge', editable = false, placed = true, viewer?: string): PullRequestView {
   const list = mapList(repo, azureUrls(remote).web, pr);
   const threads: PullRequestView['threads'] = [];
   const resolutions: Record<string, string> = { fixed: 'Fixed', wontFix: "Won't fix", closed: 'Closed', byDesign: 'By design' };
@@ -561,6 +581,7 @@ export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawTh
     const comments = thread.comments.filter(c => !c.isDeleted && c.commentType !== 'system').map(c => ({
       author: c.author?.displayName ?? 'Unknown', body: plainCommentBody(c.content ?? ''), at: c.publishedDate ?? '',
       url: list.url + '?discussionId=' + thread.id + '#comment-' + c.id,
+      ...(viewer && c.author?.id?.toLowerCase() === viewer.toLowerCase() ? { mine: true } : {}),
     }));
     if (!comments.length) continue;
     const context = thread.threadContext;
