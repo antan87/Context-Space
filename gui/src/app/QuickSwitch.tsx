@@ -20,6 +20,9 @@ import { AI_ARTIFACTS, artifactDescription } from '../features/documents/artifac
 import { jumpFileResults } from './jumpToFiles.js';
 import { QUICK_SWITCH_OPEN_EVENT } from './quickSwitchEvents.js';
 
+/** So many workspaces are drawn at once. Typing finds the others. */
+const MOST_WORKSPACES = 100;
+
 type JumpAction = { id: string; title: string; detail: string } & (
   | { route: string; back?: string }
   | { target: ReferenceTarget; fullPath: string; exactPath: boolean; combined?: boolean; skill?: boolean; authorLabel?: string }
@@ -103,7 +106,8 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     }) }));
   const searchingRepos = Boolean(fileTerm && (!repoTerm || repository.isPending));
 
-  const targets = jumpTargets(workspaces, pathname, places, customTitles);
+  // Closed, it holds no list: it is on every page, and every word that arrives in a chat comes by here.
+  const targets = opened ? jumpTargets(workspaces, pathname, places, customTitles) : [];
   const recent = query.trim() ? [] : recentWorkspaces(targets, places, 6);
   const recentRoutes = new Set(recent.map((target) => target.route));
   const recentActions = recent.map(({ title, workspace, route }) => ({
@@ -113,7 +117,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     back: workspaceBackLabel(workspace, pathname, places),
     route,
   }));
-  const otherActions = [
+  const found = !opened ? [] : [
     { title: 'New workspace', detail: 'Start a task, with or without repos', route: '/new' },
     { title: HOME_LABEL, detail: 'Pick up where you left off', route: '/overview' },
     ...(workspace && !workspace.archivedAt ? [{
@@ -127,6 +131,9 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
   ].filter((action) => !recentRoutes.has(action.route) && matchesJumpQuery(
     `${action.title} ${action.detail} ${'workspace' in action ? `${action.description ?? ''} ${action.workspace.name ?? ''} ${action.branchName}` : ''}`, query,
   )).map((action) => ({ ...action, id: action.route }));
+  let workspacesFound = 0;
+  const otherActions = found.filter((action) => !('workspace' in action) || (workspacesFound += 1) <= MOST_WORKSPACES);
+  const notDrawn = found.length - otherActions.length;
   const actions: JumpAction[] = [...recentActions, ...otherActions, ...fileGroups.flatMap(group => group.actions)];
   const actionIndexes = new Map(actions.map((action, index) => [action.id, index]));
   const highlightedIndex = highlight ? actionIndexes.get(highlight.id) : undefined;
@@ -240,6 +247,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
           </div>
         )}
         {otherActions.map(renderAction)}
+        {notDrawn > 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{notDrawn} more workspaces. Type a name to find one.</p>}
         {fileGroupTitle && fileGroups.length > 0 && (
           <div role="group" aria-labelledby="quick-files-title">
             <div id="quick-files-title" title={fileGroupTitle} className="truncate px-3 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
