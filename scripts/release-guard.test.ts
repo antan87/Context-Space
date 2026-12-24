@@ -387,9 +387,9 @@ describe('Node runtime baseline', () => {
     }
   });
 
-  it('requires Node 24.0.0 or later in package.json', () => {
+  it('requires Node 24.15.0 or later in package.json', () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    expect(pkg.engines.node).toBe('>=24.0.0');
+    expect(pkg.engines.node).toBe('>=24.15.0');
   });
 });
 
