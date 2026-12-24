@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { HARNESSES, HARNESS_IDS } from '../../../../src/harnesses/registry.js';
+import { MCP_HARNESS_IDS } from '../../../../src/shared/harness-ids.js';
 import type { AgentMcpResult, AgentMcpStatus, McpAgentId } from '../../types.js';
 import {
-  MCP_AGENT_IDS,
   applyConnectResults,
   describeShownMcpStatus,
   formatAgentList,
@@ -21,7 +21,7 @@ const agent = (id: McpAgentId, status: AgentMcpStatus['status']): AgentMcpStatus
 describe('toMcpAgentId', () => {
   it('maps every mcp: true harness in the registry to itself, and mcp: false / shell / unknown to null', () => {
     const expectedMcp = HARNESS_IDS.filter((id) => HARNESSES[id].mcp);
-    expect([...MCP_AGENT_IDS].sort()).toEqual([...expectedMcp].sort());
+    expect([...MCP_HARNESS_IDS].sort()).toEqual([...expectedMcp].sort());
 
     for (const id of HARNESS_IDS) {
       expect(toMcpAgentId(id)).toBe(HARNESSES[id].mcp ? id : null);

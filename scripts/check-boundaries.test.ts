@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { compare, findLoops, importsOf, inspect, partOf, readParts } from './check-boundaries.mjs';
+import { agentNamesIn, compare, compareNames, findAgentNames, findLoops, importsOf, inspect, partOf, readAgentIds, readParts } from './check-boundaries.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const row = (name: string, where: string, mayUse: string) => `| ${name} | ${where} | What it does | ${mayUse} |`;
@@ -88,5 +88,42 @@ describe('the known list', () => {
     for (const loop of [['a', 'b', 'n'], ['n', 'o'], ['a', 'b', 'c', 'x', 'y']]) {
       expect(compare({ uses: [], loops: [loop] }, known).newLoops).toEqual([loop]);
     }
+  });
+});
+
+describe('agent names', () => {
+  const ids = ['claude', 'codex'];
+
+  it('reads the ids from the real list', () => {
+    expect(readAgentIds(readFileSync(path.join(ROOT, 'src/shared/harness-ids.ts'), 'utf8'))).toEqual(expect.arrayContaining(['claude', 'codex', 'pi']));
+    expect(() => readAgentIds('')).toThrow('lists no agents');
+  });
+
+  it('counts an id written as a text or a type, not in a comment, an import, a longer text or a property name', () => {
+    expect(agentNamesIn('a.ts', `
+      import './claude';
+      // 'claude'
+      type Agent = 'claude' | 'codex';
+      const look = { claude: 1 };
+      const text = 'claude code';
+      if (agent === 'claude' || agent === \`codex\`) run();
+    `, ids)).toBe(4);
+  });
+
+  it('leaves out the places where an agent has its own entry', () => {
+    const files = new Map([
+      ['src/harnesses/registry.ts', "'claude'"],
+      ['src/core/sessions/readers/claude.ts', "'claude'"],
+      ['gui/src/harnesses/catalogue.ts', "'claude'"],
+      ['src/harnessesother.ts', "'claude'"],
+      ['src/http/routes.ts', "run('codex', 'codex')"],
+      ['src/http/plain.ts', "'user'"],
+    ]);
+    expect(findAgentNames(files, ids)).toEqual({ 'src/harnessesother.ts': 1, 'src/http/routes.ts': 2 });
+  });
+
+  it('allows what the list has, and asks to shorten the list when a name is gone', () => {
+    expect(compareNames({ 'a.ts': 2, 'b.ts': 1, 'c.ts': 1 }, { 'a.ts': 1, 'b.ts': 1, 'd.ts': 3 })).toEqual({ moreNames: ['a.ts', 'c.ts'], fewerNames: ['d.ts'] });
+    expect(compareNames({ 'a.ts': 1 }, { 'a.ts': 2 })).toEqual({ moreNames: [], fewerNames: ['a.ts'] });
   });
 });

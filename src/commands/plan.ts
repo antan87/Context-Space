@@ -12,6 +12,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import * as path from 'node:path';
 import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 import { runsInsideAiTool } from '../utils/ai-tool.js';
+import { callingHarness } from '../harnesses/registry.js';
 import { PlanError, type PlanActor } from '../core/plan/plan.js';
 import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisionWarnings, openDecisions, planItems, setDone, type PlanFile } from '../core/plan/plan-file.js';
 import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow } from '../core/plan/plan-file-store.js';
@@ -59,7 +60,7 @@ export function resolvePlanActor(options: { as?: string; harness?: string }, env
   if (options.as !== undefined && options.as !== 'user' && options.as !== 'agent') {
     throw new PlanError(`--as takes "user" or "agent", not "${options.as}".`, 'invalid');
   }
-  const harness = (options.harness ?? env.CTXSPACE_HARNESS ?? (env.CLAUDECODE ? 'claude' : undefined))?.trim().toLowerCase() || undefined;
+  const harness = (options.harness ?? env.CTXSPACE_HARNESS ?? callingHarness(env))?.trim().toLowerCase() || undefined;
   const agent: PlanActor = harness ? { by: 'agent', harness } : { by: 'agent' };
   if (options.as === 'agent') return agent;
   if (options.as === 'user' && interactive && !runsInsideAiTool(env)) return { by: 'user' };
@@ -74,7 +75,7 @@ export function resolvePlanActor(options: { as?: string; harness?: string }, env
 export function planChangeBy(options: { as?: string; harness?: string }, env: NodeJS.ProcessEnv, interactive: boolean): string {
   const person = interactive && !runsInsideAiTool(env);
   if (options.as === 'user' && person) return 'user';
-  const harness = (options.harness ?? env.CTXSPACE_HARNESS ?? (env.CLAUDECODE ? 'claude' : undefined))?.trim().toLowerCase();
+  const harness = (options.harness ?? env.CTXSPACE_HARNESS ?? callingHarness(env))?.trim().toLowerCase();
   return harness || (person ? 'user' : 'ai');
 }
 

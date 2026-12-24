@@ -6,6 +6,7 @@
 import type { Hono } from 'hono';
 import { execa } from 'execa';
 
+import { harnessDefinition, isHarnessId } from '../harnesses/registry.js';
 import { ENGINE_ID, LEGACY_ENGINE_ID } from '../utils/constants.js';
 import { checkForUpdates, getToolsStatus } from '../core/app/update-check.js';
 import { getCurrentVersion } from '../utils/version.js';
@@ -48,17 +49,12 @@ export function registerUpdateRoutes(app: Hono): void {
         const installed = await installDesktop();
         return c.json({ success: true, output: `Installed ${installed.assetName}${installed.installedPath ? ` at ${installed.installedPath}` : ''}` });
       }
-      const tools = [
-        { id: 'antigravity', cmd: 'agy', args: ['update'] },
-        { id: 'claude', cmd: 'npm', args: ['install', '-g', '@anthropic-ai/claude-code'] },
-      ];
-
-      const target = tools.find(t => t.id === toolId);
+      const target = isHarnessId(toolId) ? harnessDefinition(toolId).update : undefined;
       if (!target) {
         return c.json({ error: 'Tool not found' }, 404);
       }
 
-      const result = await execa(target.cmd, target.args, {
+      const result = await execa(target.command, target.args, {
         reject: false,
         shell: process.platform === 'win32',
       });

@@ -232,12 +232,30 @@ export function printUpdateBanner(status: UpdateStatus): void {
 
 import { execa } from 'execa';
 import { PROBE_TIMEOUT_MS } from '../../utils/probe.js';
-import { resolveInstalledAgent, withCleanPathEnv } from '../../harnesses/cliAvailability.js';
+import { HARNESS_IDS, harnessDefinition, type HarnessId } from '../../harnesses/registry.js';
+import { isInstalledAgent, resolveInstalledAgent, withCleanPathEnv } from '../../harnesses/cliAvailability.js';
 import type { ToolUpdateStatus } from '../../shared/setup.js';
 export type { ToolUpdateStatus } from '../../shared/setup.js';
 
 let cachedToolsStatus: { timestamp: number; data: ToolUpdateStatus[] } | null = null;
 const TOOLS_CACHE_TTL = 60_000; // 1 minute
+
+/** What the tool answers to `--version`, or '' when it is not installed or does not answer. */
+async function installedVersion(id: HarnessId): Promise<string> {
+  const options = { reject: false, timeout: PROBE_TIMEOUT_MS } as const;
+  try {
+    if (isInstalledAgent(id)) {
+      const { launch, path } = resolveInstalledAgent(id);
+      if (!launch || launch.shell) return '';
+      const found = await execa(launch.command, [...launch.args, '--version'], { ...options, env: withCleanPathEnv(process.env, path), extendEnv: false });
+      return found.exitCode === 0 ? found.stdout.trim() : '';
+    }
+    const found = await execa(harnessDefinition(id).binary, ['--version'], { ...options, shell: process.platform === 'win32' });
+    return found.exitCode === 0 ? found.stdout.trim() : '';
+  } catch {
+    return '';
+  }
+}
 
 export async function getToolsStatus(force = false): Promise<ToolUpdateStatus[]> {
   if (!force && cachedToolsStatus && Date.now() - cachedToolsStatus.timestamp < TOOLS_CACHE_TTL) {
@@ -245,7 +263,11 @@ export async function getToolsStatus(force = false): Promise<ToolUpdateStatus[]>
   }
 
   const currentVersion = getCurrentVersion();
-  const tools = [
+  const tools: Array<Pick<ToolUpdateStatus, 'id' | 'name' | 'command' | 'updateCmd'> & {
+    npmPackage: string;
+    getCurrent: () => Promise<string>;
+    getLatest?: () => Promise<string>;
+  }> = [
     {
       id: ENGINE_ID,
       name: ENGINE_NAME,
@@ -256,45 +278,17 @@ export async function getToolsStatus(force = false): Promise<ToolUpdateStatus[]>
       // The release is the only source of a current version; the npm package stopped at 2.39.
       getLatest: async () => (await checkForUpdates())?.latestVersion ?? '',
     },
-    {
-      id: 'antigravity',
-      name: 'Antigravity CLI',
-      command: 'agy',
-      npmPackage: '',
-      updateCmd: 'agy update',
-      getCurrent: async () => {
-        try {
-          const res = await execa('agy', ['--version'], {
-            reject: false,
-            shell: process.platform === 'win32',
-            timeout: PROBE_TIMEOUT_MS,
-          });
-          if (res.exitCode === 0) return res.stdout.trim();
-        } catch {}
-        return '';
-      }
-    },
-    {
-      id: 'claude',
-      name: 'Claude Code CLI',
-      command: 'claude',
-      npmPackage: '@anthropic-ai/claude-code',
-      updateCmd: 'npm install -g @anthropic-ai/claude-code',
-      getCurrent: async () => {
-        const { launch, path } = resolveInstalledAgent('claude');
-        if (!launch || launch.shell) return '';
-        try {
-          const res = await execa(launch.command, [...launch.args, '--version'], {
-            reject: false,
-            env: withCleanPathEnv(process.env, path),
-            extendEnv: false,
-            timeout: PROBE_TIMEOUT_MS,
-          });
-          if (res.exitCode === 0) return res.stdout.trim();
-        } catch {}
-        return '';
-      }
-    }
+    ...HARNESS_IDS.flatMap((id) => {
+      const { binary, update } = harnessDefinition(id);
+      return update ? [{
+        id,
+        name: update.name,
+        command: binary,
+        npmPackage: update.npmPackage ?? '',
+        updateCmd: [update.command, ...update.args].join(' '),
+        getCurrent: () => installedVersion(id),
+      }] : [];
+    }),
   ];
 
   const results = await Promise.all(

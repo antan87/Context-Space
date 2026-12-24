@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { HARNESSES, HARNESS_IDS } from '../../harnesses/registry.js';
 
 export const PERF_COUNTERS_ENV = 'CONTEXTSPACE_PERF_COUNTERS';
 
@@ -58,10 +59,8 @@ export function resetPerfCounters(): void {
 export function readBucket(filePath: string, home = os.homedir()): string {
   const resolved = path.resolve(filePath);
   const within = (dir: string) => resolved === dir || resolved.startsWith(dir + path.sep);
-  if (within(path.join(home, '.claude'))) return 'claude';
-  if (within(path.join(home, '.codex'))) return 'codex';
-  if (within(path.join(home, '.gemini')) || within(path.join(home, '.antigravity'))) return 'antigravity';
-  if (within(path.join(home, '.copilot'))) return 'copilot';
+  const owner = HARNESS_IDS.find((id) => HARNESSES[id].homeFolders.some((folder) => within(path.join(home, folder))));
+  if (owner) return owner;
   if (within(path.join(home, '.contextspace'))) return 'config';
   return 'other';
 }

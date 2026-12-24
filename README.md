@@ -782,11 +782,8 @@ npm run test:watch
 
 ### Adding a New AI Assistant
 
-1. Add the assistant identifier to the `AIAssistant` type in [types.ts](src/types.ts)
-2. Add detection logic in [detect-ai.ts](src/harnesses/detect-ai.ts)
-3. Create a new generator in `src/generators/` (follow the pattern in [claude.ts](src/generators/claude.ts))
-4. Register it in the [generator index](src/generators/index.ts)
-5. Add session discovery logic in [session-finder.ts](src/core/sessions/session-finder.ts)
+Follow [docs/adding-a-harness.md](docs/adding-a-harness.md): one entry in the registry, one for how it looks, and a reader when its
+saved sessions can be listed.
 
 ### Adding a New Analyzer
 

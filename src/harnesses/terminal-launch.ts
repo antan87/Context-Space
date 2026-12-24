@@ -7,7 +7,7 @@ import { execa, execaSync } from 'execa';
 import * as path from 'node:path';
 
 import { isValidSessionId } from './session.js';
-import { findExecutable, getInstalledCliPath, resolveInstalledAgent, withCleanPathEnv } from './cliAvailability.js';
+import { chosenExecutable, findExecutable, getInstalledCliPath, isInstalledAgent, resolveInstalledAgent, withCleanPathEnv } from './cliAvailability.js';
 import { TERMINAL_TITLE_PREFIX, TERMINAL_DEFAULT_TITLE } from '../utils/constants.js';
 import { CLI_HARNESSES, isCliHarnessId } from './cli-harnesses.js';
 
@@ -94,13 +94,12 @@ export function buildHarnessContinueCommand(assistant: string, platform = proces
 function formatHarnessLaunch(assistant: keyof typeof CLI_HARNESSES, args: readonly string[], platform: NodeJS.Platform): string {
   const binary = CLI_HARNESSES[assistant].binary;
   const plainCommand = [binary, ...args].join(' ');
-  if (assistant !== 'claude' && assistant !== 'codex') {
+  if (!isInstalledAgent(assistant)) {
     return plainCommand;
   }
 
   const env = process.env;
-  const override = assistant === 'claude' ? env.CLAUDE_CODE_EXECUTABLE : env.CODEX_PATH;
-  if (!override?.trim()) {
+  if (!chosenExecutable(assistant, env)) {
     // Check the existing PATH without the app's own shims or additional install directories.
     const shellPath = getInstalledCliPath(env, undefined, platform, false);
     if (findExecutable(binary, withCleanPathEnv(env, shellPath, platform), platform)) return plainCommand;

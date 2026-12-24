@@ -7,6 +7,7 @@ import type { Hono } from 'hono';
 import { execa } from 'execa';
 
 import { detectAIAssistants } from '../harnesses/detect-ai.js';
+import { DEFAULT_HARNESS, harnessDefinition } from '../harnesses/registry.js';
 import { withCleanPathEnv } from '../harnesses/cliAvailability.js';
 import { getWorkflowTemplates, saveWorkflowTemplate, deleteWorkflowTemplate } from '../utils/workflows.js';
 import { errorResponse } from './request.js';
@@ -64,9 +65,7 @@ export function registerWorkflowTemplateRoutes(app: Hono): void {
         return c.json({ error: 'Content is required.' }, 400);
       }
 
-      const selectedAssistant = assistant || 'antigravity';
-      let args: string[] = [];
-      let commandInput = '';
+      const selectedAssistant = assistant || DEFAULT_HARNESS;
 
       let prompt = `You are an expert AI system engineering reviewer. Analyze the following Agent Teamwork Strategy guidelines.
 Evaluate its instructions, identify any ambiguities or contradictions, rate its expected effectiveness for orchestrating subagents, and provide specific recommendations or improvements. Format your analysis in clean Markdown with clear headings (e.g. Overview, Strengths, Weaknesses, Recommendations).
@@ -92,19 +91,10 @@ and suffix it with:
         }, 400);
       }
 
-      if (target.name === 'claude') {
-        args = ['-p', prompt];
-      } else if (target.name === 'codex') {
-        // Captured stdio cannot host the interactive TUI. `codex exec` is the
-        // supported non-interactive surface and reuses the user's CLI login.
-        args = ['exec', '--color', 'never', '-'];
-        commandInput = prompt;
-      } else {
-        args = [prompt];
-      }
+      const { args, input = '' } = harnessDefinition(target.name).answerOnce?.(prompt) ?? { args: [prompt] };
 
       const result = await execa(target.command, [...(target.launch?.args ?? []), ...args], {
-        input: commandInput,
+        input,
         shell: false,
         reject: false,
         ...(target.launch && { env: withCleanPathEnv(process.env, target.launch.path), extendEnv: false }),

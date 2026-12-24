@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { findExecutable, getAugmentedPath } from '../utils/user-paths.js';
-import { resolveInstalledAgent } from '../harnesses/cliAvailability.js';
+import { isInstalledAgent, resolveInstalledAgent } from '../harnesses/cliAvailability.js';
 import { CLI_HARNESSES, harnessPromptArgs, isCliHarnessId, type CliHarnessId } from '../harnesses/cli-harnesses.js';
 
 export type TerminalTarget = 'shell' | CliHarnessId;
@@ -66,7 +66,7 @@ export function resolveLaunch(target: string, sessionId?: string, baseEnv = term
   let missingMessage: string | undefined;
   let launchArgs: string[] = [];
   let batchFile = false;
-  if (target === 'claude' || target === 'codex') {
+  if (isInstalledAgent(target)) {
     const resolved = resolveInstalledAgent(target, { env, platform, augmentPath: false });
     file = resolved.launch?.command;
     launchArgs = resolved.launch?.args ?? [];

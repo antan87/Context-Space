@@ -24,7 +24,19 @@ import { findExecutable, getAugmentedPath, type FindExecutableFs } from '../util
 import { HARNESSES } from './registry.js';
 export { findExecutable, getAugmentedPath };
 
-export type InstalledAgent = 'claude' | 'codex';
+/** Tools whose program is looked for in more places than PATH, and the variable that names another one. */
+const EXECUTABLE_VARIABLES = { claude: 'CLAUDE_CODE_EXECUTABLE', codex: 'CODEX_PATH' } as const;
+
+export type InstalledAgent = keyof typeof EXECUTABLE_VARIABLES;
+
+export function isInstalledAgent(id: string): id is InstalledAgent {
+  return Object.hasOwn(EXECUTABLE_VARIABLES, id);
+}
+
+/** The program the user named for this tool instead of the one that is found. */
+export function chosenExecutable(agent: InstalledAgent, env: NodeJS.ProcessEnv): string | undefined {
+  return env[EXECUTABLE_VARIABLES[agent]]?.trim() || undefined;
+}
 
 interface CliLookupFs extends FindExecutableFs {
   readFileSync(filePath: string, encoding: 'utf8'): string;
@@ -404,9 +416,8 @@ function findAgentExecutableAndLaunch(
   fsOps: CliLookupFs,
 ): { executable: string; launch: AgentLaunch } | null {
   const p = platform === 'win32' ? win32 : posix;
-  const envExplicit = agent === 'claude' ? cliEnv.CLAUDE_CODE_EXECUTABLE : cliEnv.CODEX_PATH;
   const explicitCandidate =
-    (typeof explicitExecutable === 'string' && explicitExecutable.trim()) || envExplicit?.trim();
+    (typeof explicitExecutable === 'string' && explicitExecutable.trim()) || chosenExecutable(agent, cliEnv);
 
   let found: string | null;
   if (explicitCandidate) {
@@ -485,7 +496,7 @@ export function resolveInstalledAgent(
       located.launch = { command: located.executable, args: [], shell: false };
     }
     const { command, args, shell } = located.launch;
-    const name = agent === 'claude' ? 'Claude Code' : 'Codex';
+    const { name } = HARNESSES[agent];
     let problem: string | undefined;
     if (shell) {
       problem = `${name} uses a Windows batch file that the SDK cannot launch. Reinstall ${name} or point to its executable, then try again.`;

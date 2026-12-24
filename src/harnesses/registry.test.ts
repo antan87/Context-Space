@@ -4,10 +4,12 @@ import { describe, expect, it } from 'vitest';
 import type { AIAssistant, SessionAssistant } from '../types.js';
 import { HARNESS_SKILL_SOURCES } from './harness-skill-sources.js';
 import {
+  DEFAULT_HARNESS,
   HARNESSES,
   HARNESS_IDS,
   SESSION_SOURCES,
   SKILL_FOLDER_ADAPTERS,
+  callingHarness,
   defaultWorkspaceHarnesses,
   harnessPromptArgs,
   harnessSkillSources,
@@ -47,6 +49,22 @@ describe('every registry entry', () => {
     expect(path.isAbsolute(harness.instructions.outputFile)).toBe(false);
     // AGENTS.md is the canonical file every tool can read; a tool's own file is something else.
     expect(harness.instructions.outputFile).not.toBe('AGENTS.md');
+  });
+
+  it('has aliases in lower case that name one tool only', () => {
+    const names = entries.flatMap(([id, harness]) => [id, ...harness.aliases]);
+    expect(names).toEqual(names.map((name) => name.toLowerCase().trim()));
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('starts with a default tool that new workspaces have', () => {
+    expect(HARNESSES[DEFAULT_HARNESS].defaultForNewWorkspaces).toBe(true);
+  });
+
+  it('knows who runs a command by the variable the tool sets', () => {
+    expect(callingHarness({ CLAUDECODE: '1' })).toBe('claude');
+    expect(callingHarness({ CLAUDECODE: '' })).toBeUndefined();
+    expect(callingHarness({})).toBeUndefined();
   });
 
   it('has unique names, so the app never shows two tools alike', () => {

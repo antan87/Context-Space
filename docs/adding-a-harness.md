@@ -28,6 +28,14 @@ The object must satisfy `HarnessDefinition`, so a missing field is a compile err
 | `instructions` | `{ outputFile }` if the tool needs its own instruction file (step 4), `null` if it reads `AGENTS.md`. |
 | `mcp` | `true` if `core/app/agent-mcp.ts` registers the ContextSpace MCP server with the tool (step 3). |
 | `defaultForNewWorkspaces` | `true` to include the tool in workspaces the MCP create tool makes without an explicit choice. |
+| `aliases` | Other names people and tools write for it, in lower case. Who wrote a document is read with these. `[]` if none. |
+| `homeFolders` | Folders in the home directory the tool keeps its files in, for the app's own measurements. `[]` if none. |
+| `workspaceMcp` | Optional. JSON files inside a workspace the tool reads MCP servers from, and the key they are under. |
+| `callerVariable` | Optional. The variable the tool sets for commands it runs, so `ctxspace plan`, `ask` and `note` know who called. |
+| `answerOnce(prompt)` | Optional. Arguments that answer one prompt and end. Without it the prompt is the only argument. |
+| `mcpListArgs` | Optional. Arguments that list the tool's MCP servers, named in a hint after connecting on Windows. |
+| `update` | Optional. The command that updates the tool. Settings shows its version and offers the update. |
+| `desktopApp` | Optional. The tool's own desktop app, and whether it can open a saved session by itself. |
 
 The order of `HARNESS_IDS` (keep the registry entries in the same order) is the order tools are listed, and the order that decides which "Built into" copy is shown
 when two tools ship a skill with the same id.
@@ -87,13 +95,17 @@ cd gui && npx tsc -b
 something the existing checks do not cover, and a reader test (workspace matching, malformed history, launch args)
 if it has history.
 
-## Not derived from the registry
+## Names in shared code
 
-These still name harnesses directly. Check them when the new tool should appear there:
+`npm run check:boundaries` fails when code outside the places above writes an agent's id. Give the agent a field and ask
+for that instead: "does it have a desktop app", not "is it Codex". What is left is in `agentNames` in
+`scripts/boundaries-known.json`, a list that may only get shorter. Check these when the new tool should appear there:
 
-- `src/core/app/workspace-tools.ts`: the workspace-level MCP config files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`).
-- `src/resources/materializer.ts`: Codex custom agents (`.codex/agents`) are Codex-only.
-- `src/core/sessions/readers/workspace-log.ts`: how the tool of a session in the workspace's own `.sessions` log is told.
+- `src/core/app/workspace-tools.ts`: Codex's `.codex/config.toml` and Claude Code's permission rules.
+- `src/resources/materializer.ts` and `gui/src/pages/AgentsPage.tsx`: custom agents (`.codex/agents`) are Codex-only.
 - `src/analyzers/detect-existing.ts`: existing instruction files found in a repo.
-- `src/harnesses/workspace-launch.ts`, `src/http/update-routes.ts` (update commands), `src/http/session-routes.ts` (desktop transfer checks), `src/core/app/update-check.ts`, `src/core/app/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
-- GUI: `WorkspaceLauncher.tsx` and `ExternalDiffLauncher.ts` name desktop apps and editors, some of which share a harness's name.
+- `src/core/documents/artifact-authors.ts`: who wrote a file, read from Claude Code's and Codex's session records.
+- `src/http/session-routes.ts`: when Claude's own move to its desktop app works.
+- `src/harnesses/workspace-launch.ts`: how each desktop app is opened.
+
+The others on the list are editors that share a harness's name, sample data, or the word "cursor" in another sense.

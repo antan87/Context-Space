@@ -8,6 +8,9 @@ export const CHAT_HARNESSES = { claude, codex, antigravity } satisfies Partial<R
 
 export type ConversationAgent = keyof typeof CHAT_HARNESSES;
 
+/** The agent of a saved chat that does not say which one it had. */
+export const DEFAULT_CONVERSATION_AGENT: ConversationAgent = 'claude';
+
 export function isConversationAgent(value: unknown): value is ConversationAgent {
   return typeof value === 'string' && Object.hasOwn(CHAT_HARNESSES, value);
 }

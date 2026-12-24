@@ -6,6 +6,7 @@
 import chalk from 'chalk';
 
 import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
+import { callingHarness } from '../harnesses/registry.js';
 import { addCommitNote, listCommitNotes, type CommitNote } from '../core/board/commit-notes.js';
 
 export interface NoteAddOptions {
@@ -28,7 +29,7 @@ export interface NoteListOptions {
 function resolveHarnessActor(explicit?: string, env: NodeJS.ProcessEnv = process.env): string {
   const candidate = explicit?.trim()
     || env.CTXSPACE_HARNESS?.trim()
-    || (env.CLAUDECODE ? 'claude' : undefined);
+    || callingHarness(env);
   return candidate || 'ai';
 }
 

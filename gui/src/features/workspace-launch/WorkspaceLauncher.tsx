@@ -143,18 +143,19 @@ function TargetButton({
 
 function RecentSessionButton({
   session,
+  app,
   busy,
   launching,
   onResume,
 }: {
   session: AISession;
+  /** The desktop app the session can go on in. */
+  app: WorkspaceLaunchTarget;
   busy: boolean;
   launching: boolean;
   onResume: (session: AISession) => void;
 }) {
-  const handoff = session.desktopHandoff!;
-  const direct = handoff.method === 'direct';
-  const appName = direct ? 'Codex Desktop' : 'Claude Desktop';
+  const direct = session.desktopHandoff?.method === 'direct';
 
   return (
     <button
@@ -162,15 +163,15 @@ function RecentSessionButton({
       disabled={busy}
       onClick={() => onResume(session)}
       aria-label={direct
-        ? `Resume ${session.title} in Codex Desktop`
-        : `Move ${session.title} to Claude Desktop`}
+        ? `Resume ${session.title} in ${app.name}`
+        : `Move ${session.title} to ${app.name}`}
       className={cn(
         'flex min-h-20 w-full cursor-pointer items-center gap-3 rounded-xl border border-primary/25 bg-primary/5 p-3 text-left outline-none transition-colors',
         'hover:border-primary/45 hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring',
         'disabled:cursor-not-allowed disabled:opacity-65',
       )}
     >
-      <LauncherIcon icon={direct ? 'codex' : 'claude'} />
+      <LauncherIcon icon={app.icon} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
           <span className="truncate font-medium text-foreground" title={session.title}>{session.title}</span>
@@ -182,7 +183,7 @@ function RecentSessionButton({
         </span>
         <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
           {direct
-            ? `Open this existing task in ${appName}`
+            ? `Open this existing task in ${app.name}`
             : 'Resume in Claude Code, then type /desktop'}
           {' · '}{new Date(session.updatedAt).toLocaleString()}
         </span>
@@ -229,9 +230,10 @@ export function WorkspaceLauncher({
     : undefined;
   const editors = availableTargets.filter((target) => target.kind === 'editor')
     .toSorted((left, right) => Number(right.id === preferredEditorId) - Number(left.id === preferredEditorId));
-  const availableTargetIds = new Set(availableTargets.map((target) => target.id));
-  const resumableSessions = (recentSessions.data ?? []).filter((session) =>
-    session.desktopHandoff && availableTargetIds.has(session.desktopHandoff.targetId));
+  const resumableSessions = (recentSessions.data ?? []).flatMap((session) => {
+    const app = availableTargets.find((target) => target.id === session.desktopHandoff?.targetId);
+    return app ? [{ session, app }] : [];
+  });
   const hasLaunchOptions = isVsCode || availableTargets.length > 0;
 
   const launch = async (target: WorkspaceLaunchTarget) => {
@@ -336,10 +338,11 @@ export function WorkspaceLauncher({
                   Continue recent work
                 </h3>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {resumableSessions.map((session) => (
+                  {resumableSessions.map(({ session, app }) => (
                     <RecentSessionButton
                       key={`${session.assistant}:${session.id}`}
                       session={session}
+                      app={app}
                       busy={launchingId !== null}
                       launching={launchingId === `session:${session.id}`}
                       onResume={resumeSession}

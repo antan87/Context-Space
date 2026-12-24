@@ -12,7 +12,7 @@ import type {
   RoomAgentRole, RoomAgentTalkMode, RoomContextScope, RoomEntryMeta, RoomExchangeState, RoomLeftParticipant,
   RoomParticipantSnapshot, RoomTurnMode,
 } from './conversation-types.js';
-import { CHAT_HARNESSES, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
+import { CHAT_HARNESSES, DEFAULT_CONVERSATION_AGENT, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { normalizedTurnOrder, syncSnapshot, type ParticipantSession, type ConversationRoom } from './conversation-room.js';
 
 const ROOM_RECORD_VERSION = 1;
@@ -191,7 +191,7 @@ export class ConversationRecords {
       try {
         const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedRoomRecord>;
         if ((id === undefined || id === parsed?.id) && parsed?.version === ROOM_RECORD_VERSION && typeof parsed.id === 'string' && Array.isArray(parsed.participants)) {
-          const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
+          const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : DEFAULT_CONVERSATION_AGENT;
           const participants: RoomParticipantSnapshot[] = parsed.participants
             .filter((item): item is PersistedParticipantRecord => Boolean(item && typeof item.id === 'string' && isConversationAgent(item.agent)))
             .map((item) => ({
@@ -455,7 +455,7 @@ export class ConversationRecords {
       if (parsed?.version !== ROOM_RECORD_VERSION || parsed.id !== roomId || !Array.isArray(parsed.participants)) {
         return null;
       }
-      const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
+      const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : DEFAULT_CONVERSATION_AGENT;
       const participants = new Map<string, ParticipantSession>();
       for (const item of parsed.participants) {
         if (!item || typeof item.id !== 'string' || !isConversationAgent(item.agent)) continue;

@@ -4,6 +4,7 @@
  * `request_user_input` does (the app shows an alert that the AI is waiting), for the AI tools that cannot use MCP.
  */
 
+import { callingHarness } from '../harnesses/registry.js';
 import { askUser } from '../core/questions/ask-user.js';
 import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 
@@ -20,7 +21,7 @@ export interface AskOptions {
  * The order `ctxspace plan` names its changes by; a blank name counts as none, so it cannot hide the next one.
  */
 export function askHarness(options: { harness?: string }, env: NodeJS.ProcessEnv): string {
-  const names = [options.harness, env.CTXSPACE_HARNESS, env.CLAUDECODE ? 'claude' : undefined];
+  const names = [options.harness, env.CTXSPACE_HARNESS, callingHarness(env)];
   return names.map((name) => name?.trim().toLowerCase()).find(Boolean) || 'agent';
 }
 
