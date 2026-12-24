@@ -14,7 +14,7 @@ export const LESSONS_HEADING = '## Lessons from earlier sessions';
 /** The heading the lessons are placed before when AGENTS.md has none yet. */
 const NEXT_HEADING = '## Where to look';
 /** Most titles listed. The older ones are one search away. */
-export const LESSONS_MAX = 25;
+export const LESSONS_MAX = 12;
 /** Longest a title is listed; a longer one written by hand is cut. */
 const TITLE_MAX = 60;
 /** Longest a repo's name is listed. */

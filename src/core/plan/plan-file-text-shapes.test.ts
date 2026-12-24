@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getBlock } from '../workspace-db/index.js';
 import { applyBatch as realApplyBatch, type BatchInput } from '../workspace-db/batch.js';
 import { applyBatch, apply, cleanTemp, dbIdOf, idOf, rev, seeded } from '../workspace-db/testing.js';
-import { renderPlanFileInstructions } from './plan-file-text.js';
+import { PLAN_OP_SHAPES } from './plan-file-text.js';
 
 afterEach(cleanTemp);
 
-/** Every op shape AGENTS.md shows (in backticks, starting with {"op":), as the AI would copy it. */
-const shapes = () => [...renderPlanFileInstructions(true).matchAll(/`(\{"op":[^`]+\})`/g)].map((m) => m[1]!);
+/** Every op shape `ctxspace plan apply --help` shows, as the AI would copy it. */
+const shapes = (): readonly string[] => PLAN_OP_SHAPES;
 const opName = (shape: string) => /^\{"op":"([^"]+)"(?:,"kind":"([^"]+)")?/.exec(shape)!.slice(1).filter(Boolean).join(':');
 const json = (text: string) => JSON.stringify(text).slice(1, -1);
 
@@ -37,7 +37,7 @@ function fill(db: Db, shape: string, ids: Ids): string {
   }
 }
 
-describe('every op shape in AGENTS.md (database text) is accepted by the real batch path', () => {
+describe('every op shape in the help of plan apply is accepted by the real batch path', () => {
   it('shows the ops the packet names, each shape once', () => {
     expect(shapes().map(opName).sort()).toEqual(['add:decision', 'add:step', 'answer', 'card.add', 'detail', 'edit', 'now', 'tick']);
   });
