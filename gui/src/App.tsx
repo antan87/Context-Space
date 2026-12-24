@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'r
 import { ALL_WORK_PATH, isAllWorkPath } from './app/allWorkPath.js';
 import { AppSidebar } from './app/AppSidebar.js';
 import { StartupScreen } from './app/StartupScreen.js';
+import { StartArtifactsNotice } from './features/workspace-launch/StartArtifactsNotice.js';
 import { ToastStack } from './app/ToastStack.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { useAppConfig } from './app/useAppConfig.js';
@@ -256,6 +257,10 @@ function AppInner() {
             </button>
           </div>
         )}
+        <StartArtifactsNotice workspace={currentWorkspace} titleOf={(id) => {
+          const created = workspaces.find((workspace) => workspace.id === id || workspace.branchName === id);
+          return created ? workspaceTitle(created, customTitles[created.branchName]?.title) : id;
+        }} />
         <Suspense fallback={pageSpinner}>
           <Routes>
             <Route path="/" element={<ChatHome workspaces={activeWorkspaces} loading={workspacesLoading} ready={Boolean(config)} fallback={dashboardPage} />} />
