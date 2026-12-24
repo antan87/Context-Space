@@ -155,9 +155,9 @@ describe('workspace menu', () => {
     const html = renderSidebar({}, undefined, [{ id: 't', target: 'claude', workspace: 'feat/beta', state: 'running', attached: true, startedAt: now, lastOutputAt: now } as unknown as RunningTerminal]);
     expect(html).toContain('aria-label="Working: 1"');
     expect(html).not.toContain('aria-label="Stopped');
-    expect(html).toMatch(/title="Running"[^>]*>.*?menu-ring-turn.*?data-state-icon="Running".*?<span class="sr-only">Running<\/span>/);
+    expect(html).toMatch(/title="Running"[^>]*>.*?running-ring-turn.*?data-state-icon="Running".*?<span class="sr-only">Running<\/span>/);
     // The counter is a legend: it stands still.
-    expect(html.match(/menu-ring-turn/g)).toHaveLength(1);
+    expect(html.match(/running-ring-turn/g)).toHaveLength(1);
     expect(html).toContain('aria-description="Running"');
   });
 

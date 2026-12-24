@@ -304,7 +304,7 @@ test('the menu and All work say what other chats are about without loading their
     if (chat) loaded.push(chat[1]!);
   });
   await page.goto('/#/workspaces/alpha/overview');
-  await expect((await openWorkspaceMenu(page)).getByRole('link', { name: beta.name }).getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await expect((await openWorkspaceMenu(page)).getByRole('link', { name: beta.name })).toContainText('Running');
   await page.goto('/#/all-work');
   await expect(allWork(page).getByRole('listitem').filter({ hasText: beta.name }).getByText('Rename the first step', { exact: true })).toBeVisible();
   expect(new Set(loaded)).toEqual(new Set(['alpha']));

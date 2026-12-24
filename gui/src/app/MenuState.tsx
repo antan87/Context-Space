@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { PencilLine } from 'lucide-react';
+import { RunningRing } from '../components/icons/RunningRing.js';
 import { cn } from '../lib/utils.js';
 import type { WorkState } from './workState.js';
 import './menu-state.css';
 
 type State = WorkState['icon'];
-const TURN_MS = 1600;
 
 /** Waits for the person: a filled disc, the heaviest of the icons, so the eye finds it first. */
 const Disc = ({ children }: { children: ReactNode }) => <>
@@ -14,19 +14,12 @@ const Disc = ({ children }: { children: ReactNode }) => <>
 </>;
 
 /** All on the ring of the Context Ring, in lucide's 24 units: full disc, open ring, thin ring. */
-const SHAPES: Record<Exclude<State, 'Unsent'>, [colour: string, shape: ReactNode]> = {
+const SHAPES: Record<Exclude<State, 'Unsent' | 'Running'>, [colour: string, shape: ReactNode]> = {
   Question: ['text-[var(--state-needs)]', <Disc><path d="M9 9.2a3 3 0 0 1 5.9 1c0 2-2.9 2.6-2.9 4" /><path d="M12 17.4h.01" /></Disc>],
   'Command request': ['text-[var(--state-needs)]', <Disc><path d="m7.5 8.5 3.5 3.5-3.5 3.5" /><path d="M13 15.5h3.5" /></Disc>],
   'Sign-in': ['text-[var(--state-needs)]', <Disc><circle cx="9" cy="14.6" r="2.6" /><path d="m11 12.7 5.3-5.3" /><path d="m14 9.7 2.2 2.2" /></Disc>],
-  Running: ['text-primary', <><circle cx="12" cy="12" r="9" strokeWidth="3" opacity="0.2" /><path d="M12 3a9 9 0 0 1 9 9" strokeWidth="3" /></>],
   Stopped: ['text-muted-foreground', <><circle cx="12" cy="12" r="9.5" strokeWidth="1.75" opacity="0.65" /><rect x="9" y="9" width="6" height="6" rx="1.25" fill="currentColor" stroke="none" /></>],
 };
-
-/** The rings turn together: one that starts later begins where the others are. */
-function Turning({ children }: { children: ReactNode }) {
-  const [delay] = useState(() => `-${Math.round(performance.now() % TURN_MS)}ms`);
-  return <span className="menu-ring-turn inline-flex" style={{ animationDelay: delay }}>{children}</span>;
-}
 
 /**
  * What goes on in a row of the menu, as an icon. Each state has its own shape, so colour is never the only signal. The
@@ -36,14 +29,14 @@ export function MenuState({ state, words = state, still, className }: { state: S
   // Only a state that changes on screen moves in, not every icon of a list that is drawn for the first time.
   const [last, setLast] = useState({ state, changed: false });
   if (last.state !== state) setLast({ state, changed: true });
-  const [colour, shape] = state === 'Unsent' ? ['text-muted-foreground', null] : SHAPES[state];
-  const icon = shape ? <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
-    aria-hidden="true" data-state-icon={state}>{shape}</svg> : <PencilLine size={14} className="m-px" aria-hidden="true" data-state-icon={state} />;
+  const [colour, shape] = state === 'Unsent' || state === 'Running' ? ['text-muted-foreground', null] : SHAPES[state];
+  const icon = state === 'Running' ? <RunningRing still={still} />
+    : state === 'Unsent' ? <PencilLine size={14} className="m-px" aria-hidden="true" data-state-icon={state} />
+      : <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+        aria-hidden="true" data-state-icon={state}>{shape}</svg>;
   const waits = state !== 'Unsent' && state !== 'Running' && state !== 'Stopped';
   return <span title={words} className={cn('relative inline-flex size-4 shrink-0', colour, last.changed && waits && 'menu-state-call', className)}>
-    <span key={state} className={cn('inline-flex', last.changed && 'menu-state-change')}>
-      {state === 'Running' && !still ? <Turning>{icon}</Turning> : icon}
-    </span>
+    <span key={state} className={cn('inline-flex', last.changed && 'menu-state-change')}>{icon}</span>
     <span className="sr-only">{words}</span>
   </span>;
 }
