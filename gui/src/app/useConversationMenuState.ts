@@ -6,7 +6,6 @@ import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 
-const EMPTY_DRAFTS = { drafts: {}, saved: true } as ReturnType<typeof conversationDraftState>;
 const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question' };
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
@@ -24,9 +23,11 @@ export const conversationSummaryQuery = (branchName: string) => ({
 
 export function useConversationMenuState(workspace: Feature | undefined, chat: ConversationSummary | null | undefined) {
   const draftKey = workspace ? workspaceDraftKeys(workspace).current : '';
-  const { drafts } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(draftKey), () => EMPTY_DRAFTS);
+  // Only whether there is one: the menu lists every workspace, and must not be drawn again for each letter that is typed.
+  const unsent = useSyncExternalStore(subscribeToDrafts,
+    () => Object.values(conversationDraftState(draftKey).drafts).some(draft => draft.text.trim() || draft.files?.length), () => false);
   const status = chat?.waitingFor ? WAITING[chat.waitingFor]
     : chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
-      : Object.values(drafts).some(draft => draft.text.trim() || draft.files?.length) ? 'Unsent' : undefined;
+      : unsent ? 'Unsent' : undefined;
   return { agent: chat?.agent, status, waiting: Boolean(chat?.waitingFor), title: chat?.title };
 }
