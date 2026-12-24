@@ -8,7 +8,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { IconButton } from '../../design/index.js';
 import { pullRequestQuery, type PullRequestListItem } from './pullRequests.js';
 import type { PullRequestOpenTarget } from './pullRequestLinks.js';
-import { pullRequestNews, pullRequestNewsSeen } from './pullRequestNews.js';
+import { pullRequestNews, pullRequestNewsSeen } from './commentNews.js';
 
 /** Each read asks the host for the whole pull request, so only the first few open ones, every other minute. */
 const MAX_WATCHED = 4;

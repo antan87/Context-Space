@@ -19,7 +19,7 @@ import {
 } from './pullRequests.js';
 import { pullRequestRequests, usePullRequestRequest, type OpenRequest, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { resolvePullRequestTarget } from './pullRequestLinks.js';
-import { pullRequestNewsSeen } from './pullRequestNews.js';
+import { pullRequestNewsSeen } from './commentNews.js';
 import type { PullRequestTab } from '../../../../src/shared/screen.js';
 /** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
 type Spot = { line: number; side: 'LEFT' | 'RIGHT' } | null;

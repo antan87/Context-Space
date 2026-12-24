@@ -17,7 +17,7 @@ type NewsView = Pick<PullRequestView, 'url' | 'repo' | 'number' | 'state' | 'thr
 export type SeenComments = Readonly<Record<string, readonly string[]>>;
 
 export interface PullRequestNewsItem {
-  /** "CodeRabbit commented on #646 · draft.ts line 40" */
+  /** "CodeRabbit commented on #12 · draft.ts line 40" */
   text: string;
   /** Where Show goes. */
   target: PullRequestOpenTarget;

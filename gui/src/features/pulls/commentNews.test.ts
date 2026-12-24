@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPullRequestNewsStore, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './pullRequestNews.js';
+import { createPullRequestNewsStore, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './commentNews.js';
 import type { PullRequestComment, PullRequestThread, PullRequestView } from './pullRequests.js';
 
 const URL = 'https://github.com/o/r/pull/7';
