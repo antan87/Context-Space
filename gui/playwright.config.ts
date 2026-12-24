@@ -67,9 +67,11 @@ export default defineConfig({
    * the React checks. Tests tagged @dev-server import app source in the page and need the dev server; tests tagged
    * @alone slow the CPU on purpose and run by themselves. scripts/e2e-full.mjs runs both groups in their own passes. */
   webServer: {
+    /* --bypass-lock: Vite allows one server per folder, so an open dev app would stop the tests. The port check below
+     * already keeps two servers apart. */
     command: process.env.E2E_DIST
-      ? `npx vite preview --outDir ${JSON.stringify(process.env.E2E_DIST)} --port ${port} --host 127.0.0.1 --strictPort`
-      : `npm run dev -- --port ${port} --host 127.0.0.1`,
+      ? `npx vite preview --outDir ${JSON.stringify(process.env.E2E_DIST)} --port ${port} --host 127.0.0.1 --strictPort --bypass-lock`
+      : `npm run dev -- --port ${port} --host 127.0.0.1 --bypass-lock`,
     url: baseURL,
     /* Never reuse a server that is already listening on this port.
      *
