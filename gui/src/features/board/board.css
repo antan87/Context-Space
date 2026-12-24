@@ -242,3 +242,10 @@ body:has([data-board-reader-fullscreen]) [data-slot="menu-positioner"] {
 /* The story of an Area (AreaStoryPanel): the small headings over what a step holds */
 .story-h3 { margin: 0 0 8px; display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted-foreground); }
 .story-h3 > span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+/* The roads (roads/RoadLane): a bend is drawn up from the road, so flattening it is the road going straight again. */
+.road-bend { transition: transform 400ms cubic-bezier(.3, .7, .2, 1); }
+.road-bend[data-flat] { transform: scaleY(0); }
+.road-mark { transition: opacity 160ms ease-out; }
+.road-bend[data-flat] .road-mark { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .road-bend, .road-mark { transition: none; } }

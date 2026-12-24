@@ -33,6 +33,7 @@ export class Refusal {
 const quietWorkspace: Record<string, Answer> = {
   '/api/workspace/*/plan': planFile(),
   '/api/workspace/*/board': boardFile(),
+  '/api/workspace/*/roads': { roads: null },
   '/api/workspace/*/news': whatsNew(),
   '/api/workspace/*/files': { files: [], truncated: false, errors: [] },
   '/api/workspace/*/changes': { changes: [] },

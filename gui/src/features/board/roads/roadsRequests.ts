@@ -1,0 +1,51 @@
+/** Reading the Board's roads and answering a surprise. */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { RoadsView } from '../../../../../src/shared/roads.js';
+import { apiFetch } from '../../../lib/api/client.js';
+import { planFileKey } from '../../plan/planFile.js';
+import { moveMs } from '../canvasView.js';
+import { roadsKey } from './roadsKey.js';
+
+const address = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/roads`;
+/** How long a bend takes to become the straight road again. */
+export const STRAIGHTEN_MS = 420;
+
+/** Null for a plan without a history (a plan in a file): the Board shows its cards then. */
+export function useRoads(workspace: string, { active, connected }: { active: boolean; connected: boolean }) {
+  return useQuery({
+    queryKey: roadsKey(workspace),
+    queryFn: async ({ signal }) => {
+      const answer = await apiFetch<{ roads: RoadsView | null }>(address(workspace), { signal });
+      return Array.isArray(answer?.roads?.goals) ? answer.roads : null;
+    },
+    enabled: active,
+    staleTime: 5000,
+    // The live feed says when the plan changed; without it the roads ask.
+    refetchInterval: (query) => (!connected && query.state.data ? 30_000 : false),
+    retry: 1,
+  });
+}
+
+export type RoadsAnswer = { say: 'known'; dbId: string; ids: string[] } | { say: 'back'; dbId: string; ids: [string] };
+
+export function useAnswerRoads(workspace: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (answer: RoadsAnswer) => {
+      const body = answer.say === 'known' ? { dbId: answer.dbId, ids: answer.ids } : { dbId: answer.dbId, id: answer.ids[0] };
+      // The road straightens while the answer is saved, so the new roads are shown when it has.
+      const [saved] = await Promise.all([
+        apiFetch<{ roads: RoadsView }>(`${address(workspace)}/${answer.say}`, { method: 'POST', body: JSON.stringify(body) }),
+        new Promise((resolve) => { setTimeout(resolve, moveMs(STRAIGHTEN_MS)); }),
+      ]);
+      return saved.roads;
+    },
+    onSuccess: (roads, answer) => {
+      queryClient.setQueryData(roadsKey(workspace), roads);
+      if (answer.say === 'back') void queryClient.invalidateQueries({ queryKey: planFileKey(workspace) });
+    },
+    // Refused because the plan moved on: the roads show where it is now.
+    onError: () => { void queryClient.invalidateQueries({ queryKey: roadsKey(workspace) }); },
+  });
+}

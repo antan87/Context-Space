@@ -28,7 +28,7 @@ export function questionWhy(detail: string | undefined): string {
 export function whoName(by: string | undefined): string {
   const name = (by ?? 'agent').trim();
   if (/^user$/i.test(name)) return 'You';
-  if (/^agent$/i.test(name)) return 'The AI';
+  if (/^(agent|ai)$/i.test(name)) return 'The AI';
   if (/^contextspace$/i.test(name)) return 'ContextSpace';
   if (/^antigravity$/i.test(name)) return 'Antigravity';
   return sentenceCase(name);

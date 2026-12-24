@@ -1,0 +1,217 @@
+/**
+ * One goal's road. It gets only what is its own (its goal, its surprises, the shared time scale), so when one goal changes, one lane is
+ * drawn again and the others are left alone.
+ */
+
+import { memo, useMemo } from 'react';
+import type { RoadGoal, RoadNext, RoadSurprise } from '../../../../../src/shared/roads.js';
+import { cn } from '../../../lib/utils.js';
+import { AgentSign } from '../../chat/AgentSign.js';
+import { whoName } from '../../plan/planView.js';
+import type { RoadScale } from './roadScale.js';
+import { BEND, bendPath, labelPlaces, roadShape, type Bend, type RoadDot } from './roadShape.js';
+import { bendLabel, bendNote, fullTitle, goalStatus, goalWho, plural, shortTitle } from './roadWords.js';
+
+/** The measures every lane shares. `wide` has the names on the left and what comes next on the right; otherwise both go above and below. */
+export interface RoadRoom { width: number; wide: boolean; names: number }
+export type OpenStep = (goal: string, step: string, from: HTMLElement) => void;
+
+export interface RoadLaneProps {
+  goal: RoadGoal;
+  big: readonly RoadSurprise[];
+  small: readonly RoadSurprise[];
+  scale: RoadScale;
+  room: RoadRoom;
+  merged: ReadonlySet<string>;
+  /** What the panel shows, when it is about this goal. */
+  selected: string | null;
+  /** Being answered: these bends straighten. */
+  leaving: ReadonlySet<string> | null;
+  onSelect: (what: string) => void;
+  onOpenGoal: (goal: string, from: HTMLElement) => void;
+  onOpenStep: OpenStep;
+}
+
+const NONE: readonly RoadSurprise[] = [];
+const GLYPH: Record<RoadSurprise['kind'], string> = {
+  dropped: 'M-4 0H4',
+  added: 'M-4 0H4M0-4V4',
+  moved: 'M-5 0H5M1.5-3.5L5 0L1.5 3.5',
+  rewritten: 'M-4.5-2.5H4.5M-4.5 2.5H1',
+  chose: 'M0 5V1M0 1L-4-4M0 1L4-4',
+};
+
+function BendMark({ bend, selected }: { bend: Bend; selected: boolean }) {
+  const n = bend.surprises.length;
+  return (
+    <g transform={`translate(${bend.x} ${-BEND.height})`} className="road-mark">
+      <circle r="11" strokeWidth="2.5" className={cn('stroke-state-ai', selected ? 'fill-state-ai' : 'fill-background')} />
+      {n > 1
+        ? <text y="4.5" textAnchor="middle" className={cn('text-xs font-semibold', selected ? 'fill-background' : 'fill-state-ai')}>{n}</text>
+        : <path d={GLYPH[bend.surprises[0]!.kind]} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={cn('fill-none', selected ? 'stroke-background' : 'stroke-state-ai')} />}
+    </g>
+  );
+}
+
+function Dot({ dot }: { dot: RoadDot }) {
+  // More steps in one place make a bigger mark, up to a size that still reads as one place on the road.
+  const r = Math.min(3.5 + (dot.n - 1) * 0.6, 6.5);
+  return dot.kind === 'asked'
+    ? <><path d={`M${dot.x} 0v-11`} strokeWidth="2" className="stroke-foreground" /><circle cx={dot.x} cy={-11 - r / 2} r={r} className="fill-foreground" /></>
+    : <circle cx={dot.x} r={r} strokeWidth="2" className="fill-background stroke-foreground" />;
+}
+
+/** Loose steps have no order, so they are not on the line. */
+const LOOSE = [[0, -8], [13, 2], [26, -11], [7, 10], [21, 12], [34, 1]] as const;
+
+export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE, scale, room, merged, selected, leaving, onSelect, onOpenGoal, onOpenStep }: RoadLaneProps) {
+  const surprises = useMemo(() => [...big, ...small], [big, small]);
+  const shape = useMemo(() => roadShape({ goal, surprises, scale, merged }), [goal, surprises, scale, merged]);
+  const places = useMemo(() => labelPlaces(shape.bends, scale.left, scale.right), [shape.bends, scale]);
+  const { wide, width, names } = room;
+  const now = scale.right;
+  const bent = shape.bends.length > 0;
+  const head = wide ? 0 : 28;
+  const base = head + (bent ? 76 : wide ? 50 : 22);
+  const next = wide ? goal.next : [];
+  const later = !wide ? goal.next[0] : undefined;
+  const height = base + (later ? (bent ? 58 : 44) : wide ? 34 : bent ? 38 : 24);
+  const ahead = width - now;
+  const slot = (i: number) => Math.round(now + ahead * (i ? 0.52 : 0.1));
+  const agents = [...new Set(goal.next.flatMap((n) => n.agents ?? []))];
+  const gone = (bend: Bend) => leaving !== null && bend.ids.every((id) => leaving.has(id));
+  const who = goalWho(goal);
+  const status = goalStatus(goal, big.length);
+  const planEnd = !wide || shape.ended ? shape.ended ? shape.end : now : next.length ? (goal.loose ? now + ahead * 0.88 : slot(next.length - 1) + 40) : now;
+
+  return (
+    <li data-board-node="" data-id={`checkpoint:${goal.id}`} data-testid="road-lane" className="relative border-t border-border/60 first:border-t-0" style={{ height }}>
+      <div className={cn('absolute flex min-w-0', wide ? 'left-0 flex-col items-start' : 'inset-x-0 top-1 items-baseline gap-2')} style={wide ? { top: base - 38, width: names - 16 } : undefined}>
+        {goal.gone
+          ? <span className={cn('text-sm font-semibold text-muted-foreground line-through', wide ? 'line-clamp-2' : 'truncate')}>{shortTitle(goal.title) || 'A goal'}</span>
+          : <button
+              type="button"
+              data-card-main=""
+              title={goal.title}
+              onClick={(event) => onOpenGoal(goal.id, event.currentTarget)}
+              className={cn('min-h-6 rounded-sm text-left text-sm leading-5 font-semibold text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring', wide ? 'line-clamp-2' : 'min-w-0 truncate')}
+            >{shortTitle(goal.title)}</button>}
+        <span className={cn('flex shrink-0 items-center gap-x-3 text-xs text-muted-foreground', !wide && 'ml-auto')}>
+          {status && <span className={cn(big.length > 0 && 'font-medium text-state-ai')}>{status}</span>}
+          {goal.finished.length > 0 && (
+            <button
+              type="button"
+              aria-pressed={selected === `done:${goal.id}`}
+              onClick={() => onSelect(`done:${goal.id}`)}
+              className="-mx-1 min-h-6 rounded-sm px-1 underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground"
+            >{goal.finished.length} finished</button>
+          )}
+          {who && <span className="sr-only">{who}</span>}
+        </span>
+      </div>
+
+      <svg width={width} height={height} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-visible">
+        <path d={wide ? `M${now} 0V${height}` : `M${now} ${head + 2}V${base + 14}`} strokeWidth="1.5" className="stroke-state-ai" />
+        <g transform={`translate(0 ${base})`}>
+          <path d={`M${scale.left} 0H${planEnd}`} strokeWidth="2" strokeDasharray="6 5" className="stroke-border-hover" />
+          <g className="road-past">
+            {shape.ground.map((g) => (g.kind === 'merged'
+              ? <rect key={`${g.x}m`} x={g.x} y="7" width={g.width} height="6" rx="1" className="fill-border-hover" />
+              : <rect key={`${g.x}u`} x={g.x + 0.75} y="7" width={Math.max(1, g.width - 1.5)} height="7" rx="1" strokeWidth="1.5" strokeDasharray="4 3" className="fill-background stroke-state-needs" />))}
+            {shape.bends.flatMap((bend) => (gone(bend) ? [] : bend.surprises.filter((s) => s.kind === 'dropped').slice(0, 1).flatMap((s) => {
+              const n = Math.min(s.items.length, 3);
+              return Array.from({ length: n }, (_, i) => bend.x + (i - (n - 1) / 2) * 15).map((x) => (
+                <g key={`${s.id}${x}`}><circle cx={x} r="4.5" strokeWidth="1.5" className="fill-background stroke-muted-foreground" /><path d={`m${x - 5} -5 10 10m0-10-10 10`} strokeWidth="1.5" className="stroke-muted-foreground" /></g>
+              ));
+            })))}
+            <path d={shape.straights.map(([from, to]) => `M${from} 0H${to}`).join('')} strokeWidth="4" className="stroke-foreground" />
+            {[...shape.bends, ...shape.bumps].map((bend) => {
+              const bump = !shape.bends.includes(bend);
+              return (
+                <g key={bend.ids[0]} className="road-bend" data-flat={gone(bend) || undefined}>
+                  <path d={bendPath(bend.x, bump)} vectorEffect="non-scaling-stroke" strokeWidth={bump ? 3 : 4} className="fill-none stroke-state-ai" />
+                  {!bump && <BendMark bend={bend} selected={selected !== null && bend.ids.includes(selected)} />}
+                </g>
+              );
+            })}
+            {shape.dots.map((dot) => <Dot key={`${dot.kind}${dot.x}`} dot={dot} />)}
+            {shape.ended && shape.start !== null && <path d={`M${shape.end} -7V7`} strokeWidth="4" className="stroke-foreground" />}
+          </g>
+          {next.map((n, i) => (n.agents ? null : n.yours
+            ? <rect key={n.id} x={slot(i)} y="-7" width="14" height="14" rx="3" strokeWidth="2.5" className="fill-background stroke-state-needs" />
+            : <circle key={n.id} cx={slot(i) + 7} r="6.5" strokeWidth="2" className="fill-background stroke-muted-foreground" />))}
+          {wide && goal.loose > 0 && LOOSE.slice(0, goal.loose).map(([x, y]) => <circle key={x} cx={now + ahead * 0.9 + x} cy={y} r="3.5" strokeWidth="1.5" className="fill-background stroke-border-hover" />)}
+        </g>
+      </svg>
+
+      {shape.bends.map((bend, i) => {
+        const place = places[i]!;
+        const label = bendLabel(bend.surprises);
+        const on = selected !== null && bend.ids.includes(selected);
+        const note = bendNote(bend.surprises);
+        const step = bend.surprises.length === 1 && bend.surprises[0]!.kind === 'chose' ? goal.finished.find((f) => f.id === bend.surprises[0]!.items[0]?.id) : undefined;
+        return (
+          <div key={bend.ids[0]} className={cn('transition-opacity duration-200 motion-reduce:transition-none', gone(bend) && 'opacity-0')}>
+            <button
+              type="button"
+              data-surprise={bend.ids[0]}
+              aria-pressed={on}
+              title={label}
+              onClick={() => onSelect(on && bend.ids.length > 1 ? bend.ids[(bend.ids.indexOf(selected!) + 1) % bend.ids.length]! : bend.ids[0]!)}
+              className={cn('group absolute flex scroll-mt-8 scroll-mb-6 items-start rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', place.right && 'justify-end text-right')}
+              style={{ left: place.left, width: place.width, top: base - 70, height: 70 }}
+            >
+              <span className={cn('line-clamp-2 text-xs leading-4 font-semibold decoration-2 underline-offset-2 group-hover:underline', on && 'underline')}>{label}</span>
+            </button>
+            {(note || step?.notTried) && (
+              <span className={cn('pointer-events-none absolute truncate text-xs leading-4 text-muted-foreground', place.right && 'text-right')} style={{ left: place.left, width: place.width, top: base + 16 }}>
+                {note}{step?.notTried && <span className="text-state-needs">{note ? ', ' : ''}not tried for real</span>}
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {shape.bumps.map((bump) => (
+        <button
+          key={bump.ids[0]}
+          type="button"
+          data-surprise={bump.ids[0]}
+          aria-pressed={selected === 'small'}
+          aria-label={`${bendLabel(bump.surprises)}, small`}
+          title={bump.surprises.flatMap((s) => s.items.map((item) => shortTitle(item.title))).slice(0, 6).join('\n')}
+          onClick={() => onSelect('small')}
+          className={cn('absolute size-6 rounded-sm outline-none hover:bg-state-ai/10 focus-visible:ring-2 focus-visible:ring-ring', leaving !== null && bump.ids.every((id) => leaving.has(id)) && 'opacity-0')}
+          style={{ left: bump.x - 12, top: base - 17 }}
+        />
+      ))}
+
+      {wide && next.map((n, i) => <NextStep key={n.id} next={n} goal={goal.id} left={n.agents ? now + 12 : slot(i)} width={Math.max(96, ahead * (i ? 0.36 : 0.4))} base={base} onOpenStep={onOpenStep} />)}
+      {agents.length > 0 && (
+        <span className="absolute flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-card px-1 text-xs font-medium" style={wide ? { left: now, top: base } : { right: 0, top: base }}>
+          {agents.map((agent) => <AgentSign key={agent} agent={agent} />)}
+          {agents.length === 1 ? whoName(agents[0]) : plural(agents.length, 'agent', 'agents')}
+        </span>
+      )}
+      {wide && goal.loose > 0 && <span className="absolute right-0 text-xs whitespace-nowrap text-muted-foreground" style={{ top: base + 16 }}>{goal.loose} more</span>}
+      {later && (
+        <button type="button" title={fullTitle(later.title)} onClick={(event) => onOpenStep(goal.id, later.id, event.currentTarget)} className={cn('absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', later.yours ? 'text-state-needs' : 'text-muted-foreground')} style={{ top: base + (bent ? 32 : 16) }}>
+          {later.yours ? 'Your turn: ' : later.agents ? 'Now: ' : 'Next: '}{shortTitle(later.title)}
+        </button>
+      )}
+    </li>
+  );
+});
+
+function NextStep({ next, goal, left, width, base, onOpenStep }: { next: RoadNext; goal: string; left: number; width: number; base: number; onOpenStep: OpenStep }) {
+  return (
+    <button
+      type="button"
+      title={fullTitle(next.title)}
+      onClick={(event) => onOpenStep(goal, next.id, event.currentTarget)}
+      className={cn('absolute flex items-end rounded-sm text-left text-xs leading-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', next.yours ? 'font-medium text-state-needs' : 'text-muted-foreground')}
+      style={{ left, width, top: base - 46, height: 34 }}
+    >
+      <span className="line-clamp-2">{next.yours && 'Your turn: '}{shortTitle(next.title)}</span>
+    </button>
+  );
+}

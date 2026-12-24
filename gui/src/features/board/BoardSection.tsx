@@ -43,6 +43,7 @@ import { useAddStep } from './useAddStep.js';
 import { AddStepPanel } from './AddStepPanel.js';
 import { AddStepButton, NoteButton, ReviewButton } from './BoardButtons.js';
 import { AreaCanvas, OverviewCanvas } from './BoardCanvases.js';
+import { RoadsView } from './roads/RoadsView.js';
 import { BoardNotices, EmptyBoard } from './BoardNotices.js';
 import { BOARD_NODE, isViewGesture, moveMs, nodeById, revealOverviewNode, showFocused } from './canvasView.js';
 import { useLayoutElementSize } from './useLayoutElementSize.js';
@@ -93,7 +94,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const handledPlace = useRef<string | null>(null);
   const {
     plan, planView, clock, guidance, newsView, boardNewsView, knowledgeEntries, knowledgeNews, board, commitNotes, workspaceFiles,
-    changes, codeOpen, areas, showArchived, setShowArchived,
+    roads, merged, changes, codeOpen, areas, showArchived, setShowArchived,
     parts, loading, problems, areasLoading, filesPending, questionsPending, draftsConnected,
   } = useBoardSources({ workspaceId, workspaceName, active, readOnly });
   const root = useRef<HTMLDivElement>(null);
@@ -303,9 +304,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   // Restore keyboard focus to Area button when stepping out
   const tryFocusArea = useCallback((id: string): boolean => {
     if (steppedRef.current?.phase === 'open' || boardBackFocusRef.current !== null) return false;
-    const nodeEl = Array.from(stageContainer?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [])
-      .find((el) => el.dataset.id === id);
-    const btn = nodeEl?.querySelector<HTMLElement>('button.board-area');
+    const nodeEl = stageContainer?.querySelector<HTMLElement>(nodeById(id));
+    const btn = nodeEl?.querySelector<HTMLElement>('button.board-area, [data-card-main]');
     if (btn) {
       focusingRef.current = true;
       btn.focus({ preventScroll: true });
@@ -701,6 +701,15 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     askInCLI,
   }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
 
+  // The roads: the first view of a plan with a history. While they are read nothing is drawn, so the cards never flash by before them.
+  const planGoals = useMemo(() => (planView?.checkpoints ?? []).map((cp) => ({ id: cp.key, title: cp.title, done: cp.done })), [planView?.checkpoints]);
+  const showsRoads = roads !== undefined && roads !== null && planGoals.length > 0 && areas.length > 0;
+  const roadsPending = roads === undefined && planView?.store === 'database' && planGoals.length > 0;
+  const openGoal = useCallback((goal: string, from: HTMLElement) => stepInto(`checkpoint:${goal}`, from), [stepInto]);
+  const { openStep } = overviewActions;
+  const openGoalStep = useCallback((goal: string, step: string, from: HTMLElement) => openStep?.(`checkpoint:${goal}`, step, from), [openStep]);
+  const askInChat = useCallback((line: string) => askInCLI?.({ line }), [askInCLI]);
+
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.
   const openCode = useCallback<NonNullable<BoardActions['openCode']>>((target, from) => {
     const area = activeAreaTitleRef.current;
@@ -738,8 +747,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   );
   const paneCorner = (
     <div className="absolute right-2 top-1.5 z-10 flex items-center gap-1.5">
-      {!readOnly && <ReviewButton files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />}
-      {noteButton}
+      {!readOnly && <ReviewButton inArea={showsRoads} files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />}
+      {showsRoads && !readOnly ? <NoteButton inArea onPress={() => openCreateNoteDialog()} /> : noteButton}
       {paneIcons}
     </div>
   );
@@ -826,7 +835,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
               <div className="relative min-h-0 flex-1">
               <div
                 ref={setStageContainer}
-                className="absolute inset-0"
+                className={cn('absolute inset-0', showsRoads && '@container')}
                 onPointerDownCapture={(event) => {
                   overviewTakenBefore.current = overviewTakenRef.current;
                   if (isViewGesture(stageContainer, event.target)) {
@@ -852,7 +861,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                 }}
               >
                 {stepped?.phase !== 'open' && paneCorner}
-                {areas.length > 0 && totalArchived > 0 && (
+                {areas.length > 0 && !showsRoads && totalArchived > 0 && (
                   <div className="absolute left-3 top-2 z-10">
                     <Button
                       size="xs"
@@ -866,7 +875,17 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                     </Button>
                   </div>
                 )}
-                {areas.length > 0 ? <BoardActionsContext value={overviewActions}>
+                {showsRoads ? <RoadsView
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  roads={roads}
+                  merged={merged}
+                  goals={planGoals}
+                  readOnly={readOnly}
+                  onOpenGoal={openGoal}
+                  onOpenStep={openGoalStep}
+                  onAsk={askInCLI && !readOnly ? askInChat : undefined}
+                /> : roadsPending ? null : areas.length > 0 ? <BoardActionsContext value={overviewActions}>
                     <OverviewCanvas
                       nodes={overviewNodes}
                       edges={overviewLines}

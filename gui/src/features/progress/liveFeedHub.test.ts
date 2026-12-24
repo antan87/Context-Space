@@ -5,6 +5,7 @@ import { progressFactsKey } from './progressRequests.js';
 import type { LiveEvent, ScreenEvent } from '../../types.js';
 import { boardKey, workspaceFilesKey } from '../board/boardData.js';
 import { boardHistoryKey } from '../board/boardHistory.js';
+import { roadsKey } from '../board/roads/roadsKey.js';
 import { planDraftsKey } from '../plan/planDrafts.js';
 import { planFileKey } from '../plan/planFile.js';
 import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';
@@ -138,7 +139,7 @@ describe('liveFeedHub', () => {
     queryClient.setQueryData(planFileKey('demo'), { store: 'database' });
     listen();
     fake.status(true);
-    const refreshed = [boardKey('demo'), planFileKey('demo'), planDraftsKey('demo'), boardHistoryKey('demo')];
+    const refreshed = [boardKey('demo'), planFileKey('demo'), roadsKey('demo'), planDraftsKey('demo'), boardHistoryKey('demo')];
     expect(invalidated).toEqual(refreshed);
     fake.status(false);
     expect(invalidated).toHaveLength(refreshed.length);
@@ -150,13 +151,14 @@ describe('liveFeedHub', () => {
     queryClient.setQueryData(boardKey('demo'), { revision: 1, dbId: '0123456789abcdef', cards: [], links: [], positions: {} });
     listen();
     fake.status(true);
-    expect(invalidated).toEqual([boardKey('demo'), planFileKey('demo'), planDraftsKey('demo'), boardHistoryKey('demo')]);
+    expect(invalidated).toEqual([boardKey('demo'), planFileKey('demo'), roadsKey('demo'), planDraftsKey('demo'), boardHistoryKey('demo')]);
   });
 
   it('reads the plan and what hangs on it when the plan changes, and the facts after any event', () => {
     listen();
     fake.live({ type: 'plan', timestamp: '2026-10-23T10:00:00.000Z' });
     expect(invalidated).toContainEqual(planFileKey('demo'));
+    expect(invalidated).toContainEqual(roadsKey('demo'));
     expect(invalidated).toContainEqual(boardHistoryKey('demo'));
     expect(invalidated).toContainEqual(['needs-you']);
     expect(invalidated).not.toContainEqual(progressFactsKey('demo'));
