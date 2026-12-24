@@ -69,9 +69,11 @@ export async function workspaceNeeds(workspaceId: string, workspacePath: string,
     ...(read && read.source !== 'none' ? fromPlan(read.plan, checks, changes, now) : { questions: [], proposals: [], failedChecks: [], closedByAi: [] }),
   };
   if (fromDb) {
+    const { dbId } = fromDb.read;
+    needs.proposals = fromDb.held.map((held) => ({ ...held, dbId }));
     for (const question of needs.questions) {
       question.rev = fromDb.read.revs.get(question.id);
-      question.dbId = fromDb.read.dbId;
+      question.dbId = dbId;
     }
   }
   // The AI puts its chat question in the plan too; then it is listed once, as the plan's decision it waits on.

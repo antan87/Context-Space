@@ -33,6 +33,8 @@ export interface RoadSurprise {
   items: SurpriseItem[];
   /** The reason the agent gave. */
   why?: string;
+  /** What the person said when the agent asked them first. It is not asked about again; it is told when the roads are played. */
+  agreed?: string;
   /** For `rewritten`: the words before and after. For `chose`: the choice. For `dropped`: what came instead, when something did. */
   before?: string;
   after?: string;
@@ -75,6 +77,20 @@ export interface RoadGoal {
   gone?: true;
 }
 
+/** A change that waits for the person's yes. */
+export interface RoadHeld {
+  id: string;
+  by: string;
+  at: string;
+  /** The goal it is about; null for a step outside the goals. */
+  goal: string | null;
+  /** `after`: what a step would say, or the goal it would go to. */
+  asks: Array<{ kind: AskFirstKind; id: string; title: string; after?: string }>;
+  why?: string;
+  /** Other changes the agent sent that belong to it and are made with it. */
+  also?: number;
+}
+
 export interface RoadsView {
   dbId: string;
   revision: number;
@@ -87,6 +103,13 @@ export interface RoadsView {
   quiet: { open: number; done: number };
   /** Not answered yet, oldest first. */
   surprises: RoadSurprise[];
-  /** The ones the person said are fine and that are still in the time shown, so a replay can tell the story. */
+  /** The ones the person said are fine, or had agreed to, and that are still in the time shown, so a replay can tell the story. */
   known: RoadSurprise[];
+  /** What an agent may only do once the person says yes, oldest first. The app does it then. */
+  held: RoadHeld[];
+  /** What the app holds until an agent has asked the person, and how often each would have been asked about in the last seven days. */
+  askFirst: { on: AskFirstKind[]; week: Record<AskFirstKind, number> };
 }
+
+/** The kinds of change the app can hold. A choice made in the work itself is only known once the agent says so. */
+export type AskFirstKind = Exclude<SurpriseKind, 'chose'>;

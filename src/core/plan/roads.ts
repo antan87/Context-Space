@@ -9,25 +9,20 @@
  * The log keeps what happened; whether it is a surprise depends on when the person last knew the plan, so that is decided in the view.
  */
 
-import type { RoadGoal, RoadNext, RoadStep, RoadSurprise, RoadsView, SurpriseItem } from '../../shared/roads.js';
-import { stepMarks } from '../workspace-db/index.js';
+import type { AskFirstKind, RoadGoal, RoadHeld, RoadNext, RoadStep, RoadSurprise, RoadsView, SurpriseItem } from '../../shared/roads.js';
+import { ASK_FIRST, SITTING_MS, needsAsking, saysTheSame, stepMarks, type ChangedRow, type HeldChange } from '../workspace-db/index.js';
 
 const DAY = 86_400_000;
 /** Without a word from the person, the roads start a week back. */
 export const FIRST_LOOK_MS = 7 * DAY;
-/** The person stays in the time they are looking at for a while after the last "Fine by me", then the roads start from there. */
-export const SITTING_MS = 8 * 3_600_000;
 /** This many steps to another goal in one go change the plan; fewer is tidying. */
 const MANY_MOVED = 3;
-/** Under this share of the old words left, a step says something else. */
-const SAME_WORDS = 0.5;
 const NEXT_SHOWN = 2;
 
 /** One recorded change, as `changes` keeps it. */
 export interface LoggedChange { seq: number; at: string; by: string; kind: string; rows: string }
 
 type Row = Record<string, unknown>;
-interface Recorded { table: string; id: string | number; before: Row | null; after: Row | null; why?: string }
 
 interface Life {
   addedAt: string;
@@ -42,10 +37,12 @@ interface Life {
   placed?: number;
 }
 
+/** What was said with a change. */
+type Said = Pick<ChangedRow, 'why' | 'agreed'>;
 type Event =
-  | { kind: 'dropped'; seq: number; at: string; by: string; goal: string; goalTitle?: string; items: Array<SurpriseItem & { decision?: true }>; instead: SurpriseItem[]; why?: string }
-  | { kind: 'rewritten'; seq: number; at: string; by: string; goal: string; item: string; before: string; after: string; why?: string }
-  | { kind: 'moved'; seq: number; at: string; by: string; goal: string; item: string; to: string; why?: string };
+  | { kind: 'dropped'; seq: number; at: string; by: string; goal: string; goalTitle?: string; items: Array<SurpriseItem & { decision?: true }>; instead: SurpriseItem[] } & Said
+  | { kind: 'rewritten'; seq: number; at: string; by: string; goal: string; item: string; before: string; after: string } & Said
+  | { kind: 'moved'; seq: number; at: string; by: string; goal: string; item: string; to: string } & Said;
 
 type EventOf<K extends Event['kind']> = Extract<Event, { kind: K }>;
 
@@ -57,23 +54,14 @@ export interface RoadLog {
   started: Map<string, string>;
   /** Each agent's last word on what it works on. The plan keeps one "now"; its history keeps everyone's. */
   now: Map<string, { item: string; at: string }>;
+  /** Changes a person who wants to be asked first would have been asked about. */
+  asks: Array<{ at: string; kinds: AskFirstKind[] }>;
 }
 
-export const emptyLog = (): RoadLog => ({ seq: 0, lives: new Map(), events: [], started: new Map(), now: new Map() });
+export const emptyLog = (): RoadLog => ({ seq: 0, lives: new Map(), events: [], started: new Map(), now: new Map(), asks: [] });
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 const isOpen = (row: Row) => Number(row.done ?? 0) !== 1;
-
-const wordsIn = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-/** Whether a step still says what it said: enough of its words are left. */
-export function saysTheSame(before: string, after: string): boolean {
-  const was = wordsIn(before);
-  if (!was.size) return true;
-  const is = wordsIn(after);
-  let kept = 0;
-  for (const word of was) if (is.has(word)) kept += 1;
-  return kept / was.size >= SAME_WORDS;
-}
 
 /** Reads changes into the log. Changes it has read already are passed over, so two readers that raced cannot count one twice. */
 export function foldChanges(log: RoadLog, changes: readonly LoggedChange[]): RoadLog {
@@ -82,21 +70,31 @@ export function foldChanges(log: RoadLog, changes: readonly LoggedChange[]): Roa
     log.seq = change.seq;
     // An import or a restore rewrites the document; nobody did something to the plan.
     if (change.kind !== 'batch' && change.kind !== 'undo') continue;
-    let rows: Recorded[];
-    try { rows = JSON.parse(change.rows) as Recorded[]; } catch { continue; }
+    let rows: ChangedRow[];
+    try { rows = JSON.parse(change.rows) as ChangedRow[]; } catch { continue; }
     foldOne(log, change, rows);
   }
   return log;
 }
 
-function foldOne(log: RoadLog, change: LoggedChange, rows: readonly Recorded[]): void {
+function foldOne(log: RoadLog, change: LoggedChange, rows: readonly ChangedRow[]): void {
   const { seq, at, by } = change;
   const mine = by === 'user';
   const dropped = new Map<string, EventOf<'dropped'>>();
   const added = new Map<string, SurpriseItem[]>();
+  const asks = new Set(needsAsking(rows, { by, at, started: (goal) => log.started.has(goal) }).map((one) => one.kind));
+  if (asks.size) log.asks.push({ at, kinds: [...asks] });
   const start = (goal: string | null) => { if (goal && !log.started.has(goal)) log.started.set(goal, at); };
+  /** What one change took out of a goal is one happening; what the person had agreed to is apart from what they had not. */
+  const dropOf = (goal: string, said: Said): EventOf<'dropped'> => {
+    const key = `${goal}${said.agreed ? ' agreed' : ''}`;
+    const event = dropped.get(key) ?? { kind: 'dropped' as const, seq, at, by, goal, items: [], instead: [] };
+    dropped.set(key, Object.assign(event, said));
+    return event;
+  };
 
-  for (const { table, id, before, after, why } of rows) {
+  for (const { table, id, before, after, why, agreed } of rows) {
+    const said: Said = { ...(why ? { why } : {}), ...(agreed ? { agreed } : {}) };
     if (table === 'now') {
       const item = str(after?.item_id);
       if (!item) continue;
@@ -112,10 +110,7 @@ function foldOne(log: RoadLog, change: LoggedChange, rows: readonly Recorded[]):
 
     if (kind === 'checkpoint') {
       if (!after && before && isOpen(before) && !mine) {
-        const event = dropped.get(key) ?? { kind: 'dropped' as const, seq, at, by, goal: key, items: [], instead: [] };
-        event.goalTitle = str(before.name);
-        if (why) event.why = why;
-        dropped.set(key, event);
+        dropOf(key, said).goalTitle = str(before.name);
       }
       continue;
     }
@@ -135,11 +130,7 @@ function foldOne(log: RoadLog, change: LoggedChange, rows: readonly Recorded[]):
 
     if (!after) {
       if (isOpen(before!) && !mine) {
-        const from = goal ?? '';
-        const event = dropped.get(from) ?? { kind: 'dropped' as const, seq, at, by, goal: from, items: [], instead: [] };
-        event.items.push({ id: key, title, ...(kind === 'decision' ? { decision: true as const } : {}) });
-        if (why) event.why = why;
-        dropped.set(from, event);
+        dropOf(goal ?? '', said).items.push({ id: key, title, ...(kind === 'decision' ? { decision: true as const } : {}) });
       }
       continue;
     }
@@ -160,12 +151,12 @@ function foldOne(log: RoadLog, change: LoggedChange, rows: readonly Recorded[]):
     }
     if (done) continue;
     if (was && was !== title) {
-      log.events.push({ kind: 'rewritten', seq, at, by, goal: goal ?? '', item: key, before: was, after: title, ...(why ? { why } : {}) });
+      log.events.push({ kind: 'rewritten', seq, at, by, goal: goal ?? '', item: key, before: was, after: title, ...said });
     }
-    if (from && goal && from !== goal) log.events.push({ kind: 'moved', seq, at, by, goal: from, item: key, to: goal, ...(why ? { why } : {}) });
+    if (from && goal && from !== goal) log.events.push({ kind: 'moved', seq, at, by, goal: from, item: key, to: goal, ...said });
   }
 
-  for (const [goal, event] of dropped) event.instead = added.get(goal) ?? [];
+  for (const event of dropped.values()) event.instead = added.get(event.goal) ?? [];
   log.events.push(...dropped.values());
 }
 
@@ -196,9 +187,9 @@ export const ROADS_READER = '#roads';
 
 const ms = (iso: string) => Date.parse(iso);
 
-export interface RoadsInput { dbId: string; revision: number; log: RoadLog; blocks: readonly RoadBlock[]; record: RoadsRecord; now: number }
+export interface RoadsInput { dbId: string; revision: number; log: RoadLog; blocks: readonly RoadBlock[]; record: RoadsRecord; askFirst?: readonly AskFirstKind[]; held?: readonly HeldChange[]; now: number }
 
-export function roadsView({ dbId, revision, log, blocks, record, now }: RoadsInput): RoadsView {
+export function roadsView({ dbId, revision, log, blocks, record, askFirst = [], held = [], now }: RoadsInput): RoadsView {
   const known = record.known ?? {};
   const floor = record.since ? ms(record.since) : now - FIRST_LOOK_MS;
   const levelAt = record.levelAt ? ms(record.levelAt) : null;
@@ -220,7 +211,8 @@ export function roadsView({ dbId, revision, log, blocks, record, now }: RoadsInp
     ...choices(blocks, log, floor),
     ...additions(goals, inGoal, log, floor),
   ].sort((a, b) => ms(a.at) - ms(b.at) || a.id.localeCompare(b.id));
-  const surprises = all.filter((s) => !Object.hasOwn(known, s.id));
+  const isKnown = (s: RoadSurprise) => s.agreed !== undefined || Object.hasOwn(known, s.id);
+  const surprises = all.filter((s) => !isKnown(s));
 
   // An unanswered surprise is never scrolled away by time passing.
   const from = Math.min(base, ...surprises.map((s) => ms(s.at) - 1));
@@ -229,6 +221,7 @@ export function roadsView({ dbId, revision, log, blocks, record, now }: RoadsInp
   const shown: RoadGoal[] = [];
   const quiet = { open: 0, done: 0 };
   const agents = agentsAt(log, byId, now);
+  const asking = new Set(held.map((one) => heldForApp(one).goal));
 
   for (const goal of goals) {
     const items = inGoal.get(goal.id)!;
@@ -250,7 +243,7 @@ export function roadsView({ dbId, revision, log, blocks, record, now }: RoadsInp
       id: b.id, title: b.name, ...(agents.get(b.id) ? { agents: agents.get(b.id)! } : {}), ...(b.kind === 'decision' ? { yours: true as const } : {}),
     }));
     const next = pickNext(open);
-    const busy = finished.length > 0 || next.some((n) => n.agents || n.yours) || all.some((s) => s.goal === goal.id && ms(s.at) >= from);
+    const busy = finished.length > 0 || asking.has(goal.id) || next.some((n) => n.agents || n.yours) || all.some((s) => s.goal === goal.id && ms(s.at) >= from);
     if (!busy) { quiet[goal.done ? 'done' : 'open'] += 1; continue; }
     shown.push({ id: goal.id, title: goal.name, done: goal.done, finished, finishedBefore, next, loose: open.length - next.length });
   }
@@ -261,7 +254,8 @@ export function roadsView({ dbId, revision, log, blocks, record, now }: RoadsInp
 
   return {
     dbId, revision, from: new Date(from).toISOString(), to: new Date(now).toISOString(), goals: shown, quiet, surprises,
-    known: all.filter((s) => Object.hasOwn(known, s.id) && ms(s.at) >= from),
+    known: all.filter((s) => isKnown(s) && ms(s.at) >= from), held: held.map(heldForApp),
+    askFirst: { on: [...askFirst], week: askedInWeek(log, now) },
   };
 }
 
@@ -284,9 +278,9 @@ function droppedOf(event: EventOf<'dropped'>, log: RoadLog, byId: Map<string, Ro
   const items = event.items.filter((item) => !byId.has(item.id) && wasKnown(item.id, event, log, floor));
   if (byId.has(event.goal) ? !items.length : event.goalTitle === undefined && !items.length) return [];
   return [{
-    id: `${event.seq}:dropped:${event.goal}`, kind: 'dropped', size: 'big', goal: event.goal, at: event.at, by: event.by,
-    items: items.map(({ id, title }) => ({ id, title })), ...(event.why ? { why: event.why } : {}),
-    ...(event.instead.length ? { instead: event.instead } : {}), back: byId.has(event.goal) ? 'restore' : null,
+    id: `${event.seq}:dropped:${event.goal}${event.agreed ? ':agreed' : ''}`, kind: 'dropped', size: 'big', goal: event.goal, at: event.at, by: event.by,
+    items: items.map(({ id, title }) => ({ id, title })), ...saidOf([event]),
+    ...(event.instead.length ? { instead: event.instead } : {}), back: byId.has(event.goal) && !event.agreed ? 'restore' : null,
   }];
 }
 
@@ -304,14 +298,19 @@ function stretches<E extends EventOf<'rewritten' | 'moved'>>(events: readonly E[
     let one = open.get(item);
     if (!one) { one = { item, id: '', events: [], settled: false }; open.set(item, one); out.push(one); }
     one.events.push(event);
-    one.id = `${event.seq}:${kind}:${kind === 'moved' ? one.events[0]!.goal : item}`;
-    if (Object.hasOwn(known, one.id)) { one.settled = true; open.delete(item); }
+    one.id = `${event.seq}:${kind}:${kind === 'moved' ? one.events[0]!.goal : item}${event.agreed ? ':agreed' : ''}`;
+    if (event.agreed || Object.hasOwn(known, one.id)) { one.settled = true; open.delete(item); }
   }
   return out;
 }
 
 const eventsOf = <K extends Event['kind']>(log: RoadLog, kind: K) => log.events.filter((e): e is EventOf<K> => e.kind === kind);
-const lastWhy = (events: ReadonlyArray<{ why?: string }>) => [...events].reverse().find((e) => e.why)?.why;
+/** The last reason given, and what the person had said to the last change of them. */
+function saidOf(events: readonly Said[]): Said {
+  const why = [...events].reverse().find((e) => e.why)?.why;
+  const agreed = events[events.length - 1]?.agreed;
+  return { ...(why ? { why } : {}), ...(agreed ? { agreed } : {}) };
+}
 
 /** A step rewritten twice is one surprise: from the words the person knew to the words it has now. */
 function rewrites(log: RoadLog, byId: Map<string, RoadBlock>, floor: number, known: Record<string, string>): RoadSurprise[] {
@@ -321,10 +320,9 @@ function rewrites(log: RoadLog, byId: Map<string, RoadBlock>, floor: number, kno
     const { before } = events[0]!;
     const after = settled ? last.after : now?.name ?? '';
     if (!now || saysTheSame(before, after)) return [];
-    const why = lastWhy(events);
     return [{
       id, kind: 'rewritten', size: 'big', goal: now.goal ?? '', at: last.at, by: last.by, items: [{ id: item, title: after }], before, after,
-      ...(why ? { why } : {}), back: now.done || settled ? null : 'reword',
+      ...saidOf(events), back: now.done || settled ? null : 'reword',
     }];
   });
 }
@@ -337,8 +335,7 @@ function moves(log: RoadLog, byId: Map<string, RoadBlock>, floor: number, known:
     const last = events[events.length - 1]!;
     const home = events[0]!.goal;
     if (!now || last.to === home || (!settled && now.goal !== last.to)) continue;
-    const why = lastWhy(events);
-    const one = out.get(id) ?? { id, kind: 'moved' as const, size: 'small' as const, goal: home, at: last.at, by: last.by, items: [], ...(why ? { why } : {}), back: byId.has(home) && !settled ? 'move' as const : null };
+    const one = out.get(id) ?? { id, kind: 'moved' as const, size: 'small' as const, goal: home, at: last.at, by: last.by, items: [], ...saidOf(events), back: byId.has(home) && !settled ? 'move' as const : null };
     one.items.push({ id: item, title: now.name, to: last.to });
     if (one.items.length >= MANY_MOVED) one.size = 'big';
     out.set(id, one);
@@ -380,6 +377,19 @@ function additions(goals: readonly RoadBlock[], inGoal: Map<string, RoadBlock[]>
     out.set(id, one);
   }
   return [...out.values()];
+}
+
+const WEEK_MS = 7 * DAY;
+/** In how many changes of the last week each kind would have been asked about: one change is one question. */
+function askedInWeek(log: RoadLog, now: number): Record<AskFirstKind, number> {
+  const recent = log.asks.filter((one) => now - ms(one.at) <= WEEK_MS);
+  return Object.fromEntries(ASK_FIRST.map((kind) => [kind, recent.filter((one) => one.kinds.includes(kind)).length])) as Record<AskFirstKind, number>;
+}
+
+/** A change that waits for the person, without the ops that make it. */
+export function heldForApp({ id, by, at, asks, also }: HeldChange): RoadHeld {
+  const why = asks.find((ask) => ask.why)?.why;
+  return { id, by, at, goal: asks[0]?.goal ?? null, asks: asks.map(({ kind, id, title, after }) => ({ kind, id, title, ...(after ? { after } : {}) })), ...(why ? { why } : {}), ...(also ? { also } : {}) };
 }
 
 /** Who works on what, by each agent's own last word, while the step is open and the word is not old. */

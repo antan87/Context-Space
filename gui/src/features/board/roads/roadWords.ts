@@ -30,14 +30,16 @@ export const momentText = (iso: string, now: number) => `${dayText(iso, now)} at
 export const bigOf = (surprises: readonly RoadSurprise[]) => surprises.filter((s) => s.size === 'big');
 export const smallOf = (surprises: readonly RoadSurprise[]) => surprises.filter((s) => s.size === 'small');
 
-/** The line at the top: what is finished, and what left the plan. */
+/** The line at the top: what waits for an answer, what is finished, and what left the plan. */
 export function headline(roads: RoadsView): string {
   const all = roads.goals.length + roads.quiet.open + roads.quiet.done;
-  if (!roads.goals.length && all) return roads.quiet.open ? 'Nothing new' : `All ${plural(all, 'goal is', 'goals are')} finished`;
+  const asked = roads.held.length ? `${plural(roads.held.length, 'question', 'questions')} for you` : '';
+  if (!roads.goals.length && all && !asked) return roads.quiet.open ? 'Nothing new' : `All ${plural(all, 'goal is', 'goals are')} finished`;
   const finished = roads.goals.reduce((n, g) => n + g.finished.length, 0);
   const big = bigOf(roads.surprises).length;
   const small = smallOf(roads.surprises).length;
   const left = big ? `${plural(big, 'surprise', 'surprises')}` : small ? `${plural(small, 'small surprise', 'small surprises')}` : 'no surprises';
+  if (asked) return [asked, finished && `${plural(finished, 'step', 'steps')} finished`, (finished || big || small) && left].filter(Boolean).join(', ');
   if (!finished) return big || small ? `${left[0]!.toUpperCase()}${left.slice(1)}` : 'Nothing finished yet';
   return `${plural(finished, 'step', 'steps')} finished, ${left}`;
 }

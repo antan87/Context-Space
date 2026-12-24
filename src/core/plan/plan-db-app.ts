@@ -23,9 +23,10 @@ import { publishExports } from '../database/workspace-db-exports.js';
 import { WorkspaceMovedError } from '../workspace-db-switch.js';
 import { runDbWrite, type DbBatchOptions } from '../database/workspace-db-write.js';
 import {
-  WorkspaceDbError, exportPlan, getRevision, parseDetail, readDbId, readRequestReplay,
+  WorkspaceDbError, exportPlan, getRevision, parseDetail, readDbId, readHeld, readRequestReplay,
   type BatchResult, type Issue, type Op, type WorkspaceDb,
 } from '../workspace-db/index.js';
+import { heldForApp } from './roads.js';
 import type { PlanEvidence, VerificationStatus } from '../../types.js';
 
 const ID_COMMENT = / <!-- ([a-z][0-9a-hjkmnp-tv-z]{5}) -->$/;
@@ -184,7 +185,7 @@ export const planDbForApp = (root: string) => readAppDb(root, readPlanView);
 export async function planDbParts(root: string, changesLimit = 300) {
   return readAppDb(root, (view) => {
     const read = readPlanDb(view);
-    return { read, checks: checksOf(view, read.plan), changes: planChangesOf(view, changesLimit), now: nowOf(view, read.plan) };
+    return { read, checks: checksOf(view, read.plan), changes: planChangesOf(view, changesLimit), now: nowOf(view, read.plan), held: readHeld(view.sqlite).map(heldForApp) };
   });
 }
 

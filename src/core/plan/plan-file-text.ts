@@ -13,7 +13,7 @@ import type { PlanEvidence } from '../../types.js';
 export function renderPlanFileInstructions(moved = false): string {
   if (moved) return [
     '## Plan', '',
-    'Read the plan with `ctxspace plan` before you start. Use the stable ids it prints. Run `ctxspace plan <id>` for an item and its rev, or `ctxspace plan --all` for the full plan.',
+    'Read the plan with `ctxspace plan` before you start. Run `ctxspace plan <id>` for an item and its rev, or `ctxspace plan --all` for the full plan.',
     '',
     'Change the plan and Board with `ctxspace plan apply` (MCP: `change_plan`). Include the dbId with a revision or row rev. Use a unique requestId for an add and reuse it when retrying. If a change is refused, read again and keep the other person’s edits. `PLAN.md` is an export.',
     '',
@@ -32,7 +32,7 @@ export function renderPlanFileInstructions(moved = false): string {
     '- `{"op":"answer","id":"<decision id>","answer":"<their words>","rev":<rev>}`',
     '- `{"op":"now","id":"<step id>"}`',
     '',
-    '- Say it for the Board when true: `why` on remove, reword, move; `askedFor` on add; `chose`, `notTried` on tick.',
+    '- Say it for the Board when true: `why`, `agreed` (their yes) on remove, reword, move; `askedFor` on add; `chose`, `notTried` on tick.',
     '- When you commit work for a plan item, add `Plan-Step: <id>` with that item’s id (`ctxspace plan` marks Now) as a trailer line next to the others at the end of the message, such as `Co-Authored-By`.',
     '- When you make a picture, mock or document for a plan item, link it to that item with the op `{"op":"card.add","path":"<path>","step":"<id>"}` in a `ctxspace plan apply` batch instead of writing its path into the item’s text.',
     '- Use `ctxspace plan now <id>` when you start a step. Run `ctxspace plan done <id>` for a checkpoint with a check.',

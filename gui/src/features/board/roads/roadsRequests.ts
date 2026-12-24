@@ -1,7 +1,7 @@
 /** Reading the Board's roads and answering a surprise. */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { RoadsView } from '../../../../../src/shared/roads.js';
+import type { AskFirstKind, RoadsView } from '../../../../../src/shared/roads.js';
 import { apiFetch } from '../../../lib/api/client.js';
 import { planFileKey } from '../../plan/planFile.js';
 import { moveMs } from '../canvasView.js';
@@ -27,13 +27,23 @@ export function useRoads(workspace: string, { active, connected }: { active: boo
   });
 }
 
-export type RoadsAnswer = { say: 'known'; dbId: string; ids: string[] } | { say: 'back'; dbId: string; ids: [string] };
+export type RoadsAnswer = { say: 'known' | 'back'; dbId: string; ids: string[] };
+
+/** What agents have to ask about first. The switch shows the choice while it is saved. */
+export function useAskFirst(workspace: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (choice: { dbId: string; kinds: AskFirstKind[] }) => apiFetch<{ roads: RoadsView }>(`${address(workspace)}/ask-first`, { method: 'POST', body: JSON.stringify(choice) }),
+    onSuccess: ({ roads }) => { queryClient.setQueryData(roadsKey(workspace), roads); },
+    onError: () => { void queryClient.invalidateQueries({ queryKey: roadsKey(workspace) }); },
+  });
+}
 
 export function useAnswerRoads(workspace: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (answer: RoadsAnswer) => {
-      const body = answer.say === 'known' ? { dbId: answer.dbId, ids: answer.ids } : { dbId: answer.dbId, id: answer.ids[0] };
+      const body = { dbId: answer.dbId, ...(answer.say === 'known' ? { ids: answer.ids } : { id: answer.ids[0] }) };
       // The road straightens while the answer is saved, so the new roads are shown when it has.
       const [saved] = await Promise.all([
         apiFetch<{ roads: RoadsView }>(`${address(workspace)}/${answer.say}`, { method: 'POST', body: JSON.stringify(body) }),

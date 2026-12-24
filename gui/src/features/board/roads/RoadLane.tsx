@@ -3,10 +3,11 @@
  * drawn again and the others are left alone.
  */
 
-import { memo, useMemo } from 'react';
-import type { RoadGoal, RoadNext, RoadSurprise } from '../../../../../src/shared/roads.js';
+import { memo, useMemo, type CSSProperties } from 'react';
+import type { RoadGoal, RoadHeld, RoadNext, RoadSurprise } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { AgentSign } from '../../chat/AgentSign.js';
+import { heldQuestion } from '../../plan/heldChange.js';
 import { whoName } from '../../plan/planView.js';
 import type { RoadScale } from './roadScale.js';
 import { BEND, bendEnd, bendPath, labelPlaces, roadShape, type Bend, type RoadDot } from './roadShape.js';
@@ -20,6 +21,8 @@ export interface RoadLaneProps {
   goal: RoadGoal;
   big: readonly RoadSurprise[];
   small: readonly RoadSurprise[];
+  /** The question about this goal that waits longest. */
+  held?: RoadHeld;
   scale: RoadScale;
   room: RoadRoom;
   merged: ReadonlySet<string>;
@@ -83,10 +86,20 @@ function soFar(bend: Bend, told: (s: RoadSurprise) => boolean): Bend {
   return { x: bend.x, surprises, ids: surprises.map((s) => s.id) };
 }
 
+/**
+ * What stands ahead, in order, and how many steps are left beyond that. A question stands for the step it is about, and behind the step
+ * an agent is on, because that goes on meanwhile.
+ */
+function aheadOf(goal: RoadGoal, held: RoadHeld | undefined): { next: Array<RoadNext | RoadHeld>; loose: number } {
+  if (!held) return goal;
+  const [first, ...rest] = goal.next.filter((n) => n.agents || !held.asks.some((ask) => ask.id === n.id));
+  return { next: !first ? [held] : first.agents ? [first, held] : [held, first], loose: goal.loose + rest.length };
+}
+
 /** Loose steps have no order, so they are not on the line. */
 const LOOSE = [[0, -8], [13, 2], [26, -11], [7, 10], [21, 12], [34, 1]] as const;
 
-export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE, scale, room, merged, selected, leaving, until, settled, onSelect, onOpenGoal, onOpenStep }: RoadLaneProps) {
+export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE, held, scale, room, merged, selected, leaving, until, settled, onSelect, onOpenGoal, onOpenStep }: RoadLaneProps) {
   const surprises = useMemo(() => [...big, ...small], [big, small]);
   const shape = useMemo(() => roadShape({ goal, surprises, scale, merged }), [goal, surprises, scale, merged]);
   const places = useMemo(() => labelPlaces(shape.bends, scale.left, scale.right), [shape.bends, scale]);
@@ -98,17 +111,19 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
   const bent = shape.bends.length > 0;
   const head = wide ? 0 : 28;
   const base = head + (bent ? 76 : wide ? 50 : 22);
-  const next = wide ? goal.next : [];
+  const { next: ahead, loose } = aheadOf(goal, held);
+  const next = wide ? ahead : [];
   const later = !wide ? goal.next[0] : undefined;
-  const height = base + (later ? (bent ? 58 : 44) : wide ? 34 : bent ? 38 : 24);
-  const ahead = width - now;
-  const slot = (i: number) => Math.round(now + ahead * (i ? 0.52 : 0.1));
+  const below = later !== undefined || (!wide && held !== undefined);
+  const height = base + (below ? (bent ? 58 : 44) : wide ? 34 : bent ? 38 : 24);
+  const beyond = width - now;
+  const slot = (i: number) => Math.round(now + beyond * (i ? 0.52 : 0.1));
   const agents = [...new Set(goal.next.flatMap((n) => n.agents ?? []))];
   const gone = (bend: Bend) => leaving !== null && bend.ids.every((id) => leaving.has(id));
   const who = goalWho(goal);
   const surprising = told.reduce((n, bend) => n + bend.ids.length, 0);
   const status = goalStatus(goal, surprising, finished);
-  const planEnd = !wide || shape.ended ? shape.ended ? shape.end : now : next.length ? (goal.loose ? now + ahead * 0.88 : slot(next.length - 1) + 40) : now;
+  const planEnd = !wide || shape.ended ? shape.ended ? shape.end : now : next.length ? (loose ? now + beyond * 0.88 : slot(next.length - 1) + 40) : now;
 
   return (
     <li data-board-node="" data-id={`checkpoint:${goal.id}`} data-testid="road-lane" className="relative border-t border-border/60 first:border-t-0" style={{ height }}>
@@ -143,10 +158,12 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
           {/* While the roads are played, the plan still shows the steps the line has not come to. */}
           {until !== null && [...shape.dots.filter((dot) => dot.kind === 'plan').map((dot) => dot.x), ...shape.bends.flatMap(droppedAt)].map((x, i) => <circle key={i} cx={x} r="4" strokeWidth="1.5" className="fill-background stroke-border-hover" />)}
           <g className="road-ahead">
-            {next.map((n, i) => (n.agents ? null : n.yours
+            {next.map((n, i) => ('asks' in n
+              ? <path key={n.id} d={`M${slot(i) + 3} -10V10M${slot(i) + 11} -10V10`} strokeWidth="4" className="stroke-state-needs" />
+              : n.agents ? null : n.yours
               ? <rect key={n.id} x={slot(i)} y="-7" width="14" height="14" rx="3" strokeWidth="2.5" className="fill-background stroke-state-needs" />
               : <circle key={n.id} cx={slot(i) + 7} r="6.5" strokeWidth="2" className="fill-background stroke-muted-foreground" />))}
-            {wide && goal.loose > 0 && LOOSE.slice(0, goal.loose).map(([x, y]) => <circle key={x} cx={now + ahead * 0.9 + x} cy={y} r="3.5" strokeWidth="1.5" className="fill-background stroke-border-hover" />)}
+            {wide && loose > 0 && LOOSE.slice(0, loose).map(([x, y]) => <circle key={x} cx={now + beyond * 0.9 + x} cy={y} r="3.5" strokeWidth="1.5" className="fill-background stroke-border-hover" />)}
           </g>
         </g>
       </svg>
@@ -218,15 +235,24 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
       ))}
 
       <div className="road-ahead contents">
-        {wide && next.map((n, i) => <NextStep key={n.id} next={n} goal={goal.id} left={n.agents ? now + 12 : slot(i)} width={Math.max(96, ahead * (i ? 0.36 : 0.4))} base={base} onOpenStep={onOpenStep} />)}
+        {wide && next.map((n, i) => {
+          const place = { left: 'agents' in n && n.agents ? now + 12 : slot(i), width: Math.max(96, beyond * (i ? 0.36 : 0.4)), top: base - 46, height: 34 };
+          return 'asks' in n
+            ? <Ahead key={n.id} title={heldQuestion(n, shortTitle)} held={n.id} on={selected === `held:${n.id}`} yours style={place} onOpen={() => onSelect(`held:${n.id}`)} />
+            : <Ahead key={n.id} title={`${n.yours ? 'Your turn: ' : ''}${shortTitle(n.title)}`} full={fullTitle(n.title)} yours={n.yours} style={place} onOpen={(from) => onOpenStep(goal.id, n.id, from)} />;
+        })}
         {agents.length > 0 && (
           <span className="absolute flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-card px-1 text-xs font-medium" style={wide ? { left: now, top: base } : { right: 0, top: base }}>
             {agents.map((agent) => <AgentSign key={agent} agent={agent} />)}
             {agents.length === 1 ? whoName(agents[0]) : plural(agents.length, 'agent', 'agents')}
           </span>
         )}
-        {wide && goal.loose > 0 && <span className="absolute right-0 text-xs whitespace-nowrap text-muted-foreground" style={{ top: base + 16 }}>{goal.loose} more</span>}
-        {later && (
+        {wide && loose > 0 && <span className="absolute right-0 text-xs whitespace-nowrap text-muted-foreground" style={{ top: base + 16 }}>{loose} more</span>}
+        {!wide && held ? (
+          <button type="button" data-surprise={`held:${held.id}`} aria-pressed={selected === `held:${held.id}`} onClick={() => onSelect(`held:${held.id}`)} className="absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs font-medium text-state-needs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring aria-pressed:underline" style={{ top: base + (bent ? 32 : 16) }}>
+            Your turn: {heldQuestion(held, shortTitle)}
+          </button>
+        ) : later && (
           <button type="button" title={fullTitle(later.title)} onClick={(event) => onOpenStep(goal.id, later.id, event.currentTarget)} className={cn('absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', later.yours ? 'text-state-needs' : 'text-muted-foreground')} style={{ top: base + (bent ? 32 : 16) }}>
             {later.yours ? 'Your turn: ' : later.agents ? 'Now: ' : 'Next: '}{shortTitle(later.title)}
           </button>
@@ -236,16 +262,19 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
   );
 });
 
-function NextStep({ next, goal, left, width, base, onOpenStep }: { next: RoadNext; goal: string; left: number; width: number; base: number; onOpenStep: OpenStep }) {
+/** What stands at the road ahead: the next step, or a question to answer. */
+function Ahead({ title, full = title, yours, held, on, style, onOpen }: { title: string; full?: string; yours?: boolean; held?: string; on?: boolean; style: CSSProperties; onOpen: (from: HTMLElement) => void }) {
   return (
     <button
       type="button"
-      title={fullTitle(next.title)}
-      onClick={(event) => onOpenStep(goal, next.id, event.currentTarget)}
-      className={cn('absolute flex items-end rounded-sm text-left text-xs leading-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', next.yours ? 'font-medium text-state-needs' : 'text-muted-foreground')}
-      style={{ left, width, top: base - 46, height: 34 }}
+      title={full}
+      data-surprise={held && `held:${held}`}
+      aria-pressed={on}
+      onClick={(event) => onOpen(event.currentTarget)}
+      className={cn('absolute flex items-end rounded-sm text-left text-xs leading-4 outline-none focus-visible:ring-2 focus-visible:ring-ring', yours ? 'font-medium text-state-needs' : 'text-muted-foreground', held ? 'decoration-2 underline-offset-2 hover:underline aria-pressed:underline' : 'hover:text-foreground')}
+      style={style}
     >
-      <span className="line-clamp-2">{next.yours && 'Your turn: '}{shortTitle(next.title)}</span>
+      <span className="line-clamp-2">{title}</span>
     </button>
   );
 }

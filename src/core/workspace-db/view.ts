@@ -18,6 +18,7 @@
 import { getRevision, getCard, getItem, getNow } from './reads.js';
 import { withSnapshot, type WorkspaceDb } from './connection.js';
 import { listCheckRuns } from './check-runs.js';
+import { askFirstNote } from './ask-first.js';
 
 export interface PlanViewOptions {
   id?: string;
@@ -85,6 +86,8 @@ function buildView(db: WorkspaceDb, options: PlanViewOptions): string {
   const items = rows.filter((r) => r.kind !== 'heading' && r.kind !== 'prose');
   const title = rows.find((r) => r.kind === 'heading')?.name ?? 'plan';
   out.push(`${title} · revision ${revision} · db ${dbId} · ${items.filter((r) => !r.done).length} open of ${items.length} items`);
+  const ask = askFirstNote(sqlite);
+  if (ask) out.push(ask);
   if (!rows.some((r) => r.kind === 'checkpoint')) out.push('No checkpoint yet. Add the first one with {"op":"add","kind":"checkpoint","text":"<the outcome>"} in `ctxspace plan apply` (ops: `{"ops":[…]}` with the revision and dbId above).');
   const stopped = whereWeStopped(rows);
   if (stopped && !options.all) out.push(`Where we stopped: ${clip(stopped, 200)}`);

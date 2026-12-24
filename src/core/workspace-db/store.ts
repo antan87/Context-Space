@@ -66,7 +66,12 @@ export interface ChangedRow {
   after: Row | null;
   /** Why it was removed, moved or reworded, in the words of whoever did it. */
   why?: string;
+  /** What the person said when an agent asked them about it first. */
+  agreed?: string;
 }
+
+/** What is kept with a changed row besides the row. */
+export type Reason = Pick<ChangedRow, 'why' | 'agreed'>;
 
 const BLOCK_SNAPSHOT = snapshotColumns('blocks');
 
@@ -99,13 +104,13 @@ export function selectRow(db: DatabaseSync, table: string, id: string | number):
 export class Recorder {
   private readonly before = new Map<string, { table: string; id: string | number; before: Row | null }>();
 
-  private readonly reasons = new Map<string, string>();
+  private readonly reasons = new Map<string, Reason>();
 
   constructor(private readonly db: DatabaseSync) {}
 
   /** Keeps the reason for a change with the row it changed. The plan itself has no place for it once an item is gone. */
-  explain(table: string, id: string | number, why: string): void {
-    this.reasons.set(`${table}:${id}`, why);
+  explain(table: string, id: string | number, reason: Reason): void {
+    this.reasons.set(`${table}:${id}`, { ...this.reasons.get(`${table}:${id}`), ...reason });
   }
 
   /** Records the row as it is now (call before changing it). Only the first call per row counts. */
@@ -128,8 +133,7 @@ export class Recorder {
       if (!after && typeof entry.before?.rev === 'number' && (entry.table === 'blocks' || entry.table === 'cards')) {
         setMeta(this.db, deletedRevKey(entry.id), String(Math.max(entry.before.rev, deletedRowRevision(this.db, entry.id))));
       }
-      const why = this.reasons.get(`${entry.table}:${entry.id}`);
-      rows.push({ table: entry.table, id: entry.id, before: entry.before, after, ...(why ? { why } : {}) });
+      rows.push({ table: entry.table, id: entry.id, before: entry.before, after, ...this.reasons.get(`${entry.table}:${entry.id}`) });
     }
     return rows;
   }

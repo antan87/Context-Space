@@ -6,7 +6,7 @@ const NOW = new Date(2026, 11, 24, 12).getTime();
 const goal = (over: Partial<RoadGoal> = {}): RoadGoal => ({ id: 'g', title: 'Goal', done: false, finished: [], finishedBefore: 0, next: [], loose: 0, ...over });
 const step = (origin: 'plan' | 'asked' | 'added') => ({ id: origin, title: origin, at: new Date(NOW).toISOString(), by: 'claude', origin });
 const surprise = (over: Partial<RoadSurprise> = {}): RoadSurprise => ({ id: '1', kind: 'dropped', size: 'big', goal: 'g', at: new Date(NOW).toISOString(), by: 'claude', items: [{ id: 's', title: 'Export button' }], back: 'restore', ...over });
-const roads = (goals: RoadGoal[], surprises: RoadSurprise[] = []): RoadsView => ({ dbId: 'x', revision: 1, from: new Date(NOW - 7 * 86_400_000).toISOString(), to: new Date(NOW).toISOString(), goals, surprises, known: [], quiet: { open: 0, done: 0 } });
+const roads = (goals: RoadGoal[], surprises: RoadSurprise[] = []): RoadsView => ({ dbId: 'x', revision: 1, from: new Date(NOW - 7 * 86_400_000).toISOString(), to: new Date(NOW).toISOString(), goals, surprises, known: [], quiet: { open: 0, done: 0 }, held: [], askFirst: { on: [], week: { dropped: 0, rewritten: 0, moved: 0, added: 0 } } });
 
 describe('the words of the roads', () => {
   it('leads with what is finished and what left the plan, the big ones first', () => {

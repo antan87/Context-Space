@@ -196,7 +196,7 @@ export const TABLES: readonly TableDef[] = [
       { name: 'at', sql: 'TEXT NOT NULL', meaning: 'When (ISO time).' },
       { name: 'by', sql: 'TEXT NOT NULL', meaning: 'Who: user, an AI tool name, import.' },
       { name: 'summary', sql: 'TEXT NOT NULL', meaning: 'One line saying what changed.' },
-      { name: 'rows', sql: 'TEXT', meaning: 'JSON [{table,id,before,after,why?}] for every changed row; why is the reason given for a removed, moved or reworded item. NULL for a summary-only entry, which cannot be undone.' },
+      { name: 'rows', sql: 'TEXT', meaning: 'JSON [{table,id,before,after,why?,agreed?}] for every changed row; why is the reason given for a removed, moved or reworded item, agreed is what the person said when asked about it first. NULL for a summary-only entry, which cannot be undone.' },
       { name: 'undoes', sql: 'INTEGER', meaning: 'For an undo: the seq of the change it reversed.' },
       { name: 'undone_by', sql: 'INTEGER', meaning: 'The seq of the undo that reversed this change.' },
     ],

@@ -8,7 +8,9 @@ import { Hono } from 'hono';
 import { registerRoadRoutes } from './road-routes.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
 import { migrateWorkspace } from '../core/database/plan-migrate.js';
+import { dbPollToken } from '../core/board/screen-events.js';
 import { closeAppDb } from '../core/database/workspace-db-app.js';
+import { workspaceNeeds } from '../core/questions/needs-you.js';
 import { applyBatch, exportPlanMarkdown, openWorkspaceDb, readDbId, readRevision, stripExport, type Op } from '../core/workspace-db/index.js';
 import type { RoadsView } from '../shared/roads.js';
 
@@ -146,5 +148,89 @@ describe('answering', () => {
     expect((await roads()).surprises).toEqual([]);
     await claude({ op: 'remove', id: await id('Write the CSV writer'), why: 'A library does it' });
     expect((await roads()).surprises).toMatchObject([{ kind: 'dropped', why: 'A library does it' }]);
+  });
+});
+
+describe('asked first', () => {
+  beforeEach(move);
+  const askFirst = (dbId: string, kinds: unknown) => call('POST', '/api/workspace/csv/roads/ask-first', { dbId, kinds });
+
+  it('refuses kinds it does not know and a plan that was replaced, and changes nothing', async () => {
+    const { dbId } = await roads();
+    expect((await askFirst(dbId, ['sold'])).status).toBe(400);
+    expect((await askFirst(dbId, 'dropped')).status).toBe(400);
+    expect((await askFirst('0000000000000000', ['dropped'])).status).toBe(409);
+    expect((await roads()).askFirst.on).toEqual([]);
+  });
+
+  it('holds an agent in another process from the next change on, and lets go when it is taken off', async () => {
+    const { dbId, revision } = await roads();
+    const set = await askFirst(dbId, ['dropped']);
+    expect(set.body.roads).toMatchObject({ revision, askFirst: { on: ['dropped'] }, surprises: [] });
+    const drop = { op: 'remove', id: await id('Docs'), rev: 1 };
+    const tried = await withDb((db) => applyBatch(db, { ops: [drop], ifRevision: revision, dbId }, { by: 'claude' }));
+    expect(tried).toMatchObject({ ok: false, errors: [{ code: 'ask_first' }] });
+    expect(await plan()).toContain('- [ ] Docs');
+    expect((await askFirst(dbId, [])).body.roads.askFirst.on).toEqual([]);
+    await claude(drop);
+    expect((await roads()).surprises).toMatchObject([{ kind: 'dropped' }]);
+  });
+
+  const answer = (dbId: string, id: string, yes: unknown = true) => call('POST', '/api/workspace/csv/roads/answer', { dbId, id, yes });
+  const tryDrop = async (name: string, by = 'claude') => {
+    const drop = { op: 'remove', id: await id(name), rev: 1, cascade: true, why: 'Nobody reads them' };
+    return withDb((db) => applyBatch(db, { ops: [drop], ifRevision: readRevision(db.sqlite), dbId: readDbId(db.sqlite) }, { by }));
+  };
+
+  it('asks the person what the agent wanted, and does it on their yes, once', async () => {
+    const { dbId } = await roads();
+    await askFirst(dbId, ['dropped']);
+    const token = await dbPollToken(root);
+    expect((await tryDrop('Ask before a file is overwritten')).ok).toBe(false);
+    expect(await dbPollToken(root)).not.toBe(token);
+    const asked = await roads();
+    const goal = await id('Reports export to CSV');
+    expect(asked).toMatchObject({ surprises: [], goals: [{ id: goal }], held: [{ by: 'claude', goal, why: 'Nobody reads them', asks: [{ kind: 'dropped', title: 'Ask before a file is overwritten' }, { title: 'Also for folders' }] }] });
+    expect((await workspaceNeeds('csv', root)).proposals).toEqual(asked.held.map((held) => ({ ...held, dbId })));
+    expect(JSON.stringify(asked)).not.toContain('"ops"');
+
+    const which = asked.held[0]!.id;
+    const [first, second] = await Promise.all([answer(dbId, which), answer(dbId, which)]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    const after = await roads();
+    expect(after).toMatchObject({ held: [], surprises: [], known: [{ kind: 'dropped', by: 'claude', agreed: 'Yes, on the Board' }] });
+    expect(after.revision).toBe(asked.revision + 1);
+    expect(await fs.readFile(path.join(root, 'PLAN.md'), 'utf8')).not.toContain('Ask before a file is overwritten');
+  });
+
+  it('leaves the plan alone on a no, and when the plan has changed since', async () => {
+    const { dbId } = await roads();
+    await askFirst(dbId, ['dropped']);
+    await tryDrop('Docs');
+    const [no] = (await roads()).held;
+    expect((await answer(dbId, no!.id, false)).body.roads.held).toEqual([]);
+    await tryDrop('Reports export to CSV');
+    const [stale] = (await roads()).held;
+    await claude({ op: 'add', kind: 'step', text: 'Name the file after the report', under: await id('Reports export to CSV') });
+    const before = await plan();
+    const refused = await answer(dbId, stale!.id);
+    expect(refused).toMatchObject({ status: 409, body: { error: expect.stringContaining('The plan has changed since') } });
+    expect(await plan()).toBe(before);
+    expect((await roads()).held).toEqual([]);
+  });
+
+  it('refuses an answer that says neither yes nor no', async () => {
+    const { dbId } = await roads();
+    expect((await answer(dbId, 'h1', 'maybe')).status).toBe(400);
+    expect((await answer(dbId, '')).status).toBe(400);
+    expect((await answer(dbId, 'h1')).status).toBe(200);
+  });
+
+  it('stays when something is answered', async () => {
+    const { dbId } = await roads();
+    await claude({ op: 'remove', id: await id('Write the CSV writer') });
+    await askFirst(dbId, ['moved']);
+    const view = await roads();
+    expect((await known(dbId, view.surprises.map((s) => s.id))).body.roads).toMatchObject({ surprises: [], askFirst: { on: ['moved'] } });
   });
 });

@@ -5,6 +5,7 @@ import { InlinePlanMarkdown } from '../components/InlinePlanMarkdown.js';
 import { Button, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, SheetTrigger } from '../design/index.js';
 import { useAnswerDecision } from '../features/plan/planFile.js';
 import { AnswerBox } from '../features/plan/AnswerBox.js';
+import { heldAnswers, useAnswerHeld } from '../features/plan/heldChange.js';
 import { questionWhy } from '../features/plan/planView.js';
 import { ConversationQuestionCard } from '../features/chat/ConversationQuestionCard.js';
 import { ConversationActionError, postConversationAction } from '../features/chat/conversationAction.js';
@@ -23,6 +24,25 @@ function PlanReply({ item }: { item: WaitingItem & { kind: 'plan' } }) {
     <AnswerBox question={question.title} detail={question.detail} busy={save.isPending} error={save.error?.message}
       onAnswer={answer => save.mutateAsync({ key: question.id, expected: question.title,
         rev: question.rev, dbId: question.dbId, answer, optimistic: false }).then(() => true, () => false)} />
+  </>;
+}
+
+function HeldReply({ item }: { item: WaitingItem & { kind: 'held' } }) {
+  const { held } = item;
+  const save = useAnswerHeld(item.branch);
+  const words = heldAnswers(held);
+  if (save.isSuccess) return <p role="status">{save.variables.yes ? 'Done, as the agent asked' : 'The plan stays as it is'}</p>;
+  return <>
+    <ul className="space-y-1">
+      {held.asks.slice(0, 6).map(ask => <li key={ask.id}><InlinePlanMarkdown content={ask.title} />{ask.after && <span className="text-muted-foreground"> to: <InlinePlanMarkdown content={ask.after} /></span>}</li>)}
+      {held.asks.length > 6 && <li className="text-xs text-muted-foreground">and {held.asks.length - 6} more</li>}
+    </ul>
+    <p className="text-muted-foreground">{held.why ?? 'No reason given'}</p>
+    {save.error && <p role="alert" className="text-destructive">{save.error.message}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate({ dbId: held.dbId, id: held.id, yes: false })}>{words.no}</Button>
+      <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate({ dbId: held.dbId, id: held.id, yes: true })}>{words.yes}</Button>
+    </div>
   </>;
 }
 
@@ -89,7 +109,7 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
           const canAnswer = item.kind === 'plan' || (item.kind === 'conversation' && item.prompt.answerable);
           return <article key={item.key} className="space-y-3 rounded-card border bg-card p-4 wrap-anywhere">
             <div className="flex justify-between gap-2 text-xs text-muted-foreground">
-              <span>{[item.by, item.kind === 'plan' ? 'Plan' : cli ? 'Terminal' : 'Conversation'].filter(Boolean).join(' · ')}</span>
+              <span>{[item.by, item.kind === 'plan' || item.kind === 'held' ? 'Plan' : cli ? 'Terminal' : 'Conversation'].filter(Boolean).join(' · ')}</span>
               {!!item.at && <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString(undefined,
                 { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>}
             </div>
@@ -97,9 +117,10 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
             {(!active || item.kind !== 'conversation') && <p className="whitespace-pre-wrap">
               {item.kind === 'plan' ? <InlinePlanMarkdown content={item.text} /> : item.text}
             </p>}
+            {item.kind === 'held' && <HeldReply item={item} />}
             {active && item.kind === 'plan' && <PlanReply item={item} />}
             {active && item.kind === 'conversation' && <ChatReply item={item} />}
-            <div className="flex flex-wrap gap-2">
+            {item.kind !== 'held' && <div className="flex flex-wrap gap-2">
               {canAnswer && <Button size="sm" variant="outline" aria-expanded={active}
                 onClick={() => setExpanded(active ? undefined : item.key)}>{active ? 'Close reply' : 'Review & reply'}</Button>}
               {(item.kind !== 'plan' || item.question.waiting) &&
@@ -107,7 +128,7 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
                   onClick={() => openChat(item.branch, cli || item.kind === 'plan', item.kind === 'conversation' ? item.prompt.conversationId : undefined)}>
                   {cli || item.kind === 'plan' ? 'Open terminal' : 'Open conversation'}
                 </SheetClose>}
-            </div>
+            </div>}
           </article>;
         })}
       </div>

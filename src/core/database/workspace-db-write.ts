@@ -43,7 +43,7 @@ type Results = DraftResults & {
   'check-start': CheckRun;
   'check-finish': CheckRun;
   seen: void;
-  roads: void;
+  roads: BatchResult | null;
 };
 type Reply = { result: Results[Write['type']] } | { error: string; name?: string; code?: WorkspaceDbErrorCode; planCode?: PlanFileError['code'] };
 
@@ -70,7 +70,9 @@ async function performWrite(root: string, db: WorkspaceDb, write: Write): Promis
     }
     case 'roads': {
       const { writeRoadsInDb } = await import('../plan/roads-app.js');
-      return writeRoadsInDb(db, write.change);
+      const result = await writeRoadsInDb(db, write.change);
+      if (result?.ok) await publishCommittedExports(root, db);
+      return result;
     }
     case 'undo': {
       const result = await undo(db, write.seq, write.options);

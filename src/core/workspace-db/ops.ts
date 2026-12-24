@@ -16,12 +16,12 @@ import {
   indentOf, isItemKind, itemName, parseDetail, MARK_FIELDS, fieldLines, wordsOf, HEADING,
   type BlockKind, type ItemKind,
 } from './plan-text.js';
-import type { Doc, DocBlock, Recorder } from './store.js';
+import type { Doc, DocBlock, Reason, Recorder } from './store.js';
 
 export type IssueCode =
   | 'invalid' | 'not_found' | 'ambiguous' | 'rev_required' | 'rev_conflict' | 'limit'
   | 'stale_revision' | 'missing_revision' | 'bad_revision' | 'history_pruned' | 'db_changed'
-  | 'bad_structure' | 'request_reused' | 'check_required' | 'undo_refused';
+  | 'bad_structure' | 'request_reused' | 'check_required' | 'ask_first' | 'undo_refused';
 
 export class OpError extends Error {
   constructor(readonly code: IssueCode, message: string, readonly extra: Record<string, unknown> = {}) {
@@ -40,13 +40,13 @@ export const LIMITS = {
 
 export const OP_FIELDS: Record<string, readonly string[]> = {
   add: ['kind', 'text', 'under', 'after', 'before', 'in', 'first', 'detail', 'suggested', 'ifNoAnswer', 'check', 'as', 'done', 'level', 'askedFor', 'chose', 'notTried'],
-  reword: ['id', 'text', 'rev', 'why'],
-  edit: ['id', 'find', 'replace', 'in', 'rev', 'why'],
+  reword: ['id', 'text', 'rev', 'why', 'agreed'],
+  edit: ['id', 'find', 'replace', 'in', 'rev', 'why', 'agreed'],
   detail: ['id', 'text', 'rev'],
-  move: ['id', 'under', 'after', 'before', 'in', 'first', 'rev', 'why'],
+  move: ['id', 'under', 'after', 'before', 'in', 'first', 'rev', 'why', 'agreed'],
   tick: ['id', 'rev', 'chose', 'notTried'],
   untick: ['id', 'rev'],
-  remove: ['id', 'rev', 'cascade', 'why'],
+  remove: ['id', 'rev', 'cascade', 'why', 'agreed'],
   answer: ['id', 'text', 'answer', 'rev'],
   'block.set': ['id', 'text', 'rev'],
   'section.set': ['id', 'text', 'rev'],
@@ -59,11 +59,11 @@ export const OP_FIELDS: Record<string, readonly string[]> = {
   now: ['id'],
 };
 /** What the optional fields that explain a change are for, for the op reference. AGENTS.md, which every session pays for, only names them. */
-export const MARKS_HELP = 'The user’s Board shows where the work left the plan they know, so say it in the op: `why` when you remove, reword, edit or move an item; `askedFor` (their words) on a step they asked for; and on a tick `chose` (a choice you made for them) and `notTried` (what you could not try for real).';
+export const MARKS_HELP = 'The user’s Board shows where the work left the plan they know, so say it in the op: `why` when you remove, reword, edit or move an item, and `agreed` (their words) when they told you to; `askedFor` (their words) on a step they asked for; and on a tick `chose` (a choice you made for them) and `notTried` (what you could not try for real).';
 const FIELD_HINTS: Record<string, string> = {
   title: 'text', name: 'text', question: 'text', parent: 'under', parentId: 'under', checkpoint: 'under', position: 'after',
   answers: 'suggested', suggestedAnswers: 'suggested', step_id: 'step', cardId: 'id', block: 'id', itemId: 'id', blockId: 'id',
-  reason: 'why', asked: 'askedFor', choice: 'chose', untested: 'notTried',
+  reason: 'why', approved: 'agreed', asked: 'askedFor', choice: 'chose', untested: 'notTried',
 };
 /** The fields that name a row or node, where `$name` stands for something added earlier in the same batch. */
 export const REF_KEYS = ['id', 'under', 'after', 'before', 'in', 'step', 'area', 'from', 'to', 'node'] as const;
@@ -328,11 +328,11 @@ function putMarks(b: DocBlock, op: Op): void {
   }
 }
 
-/** Keeps the reason beside the changed row, for whoever knew the item as it was. */
+/** Keeps the reason, and the person's yes, beside the changed row, for whoever knew the item as it was. */
 function explain(ctx: OpContext, op: Op, ids: string[]): void {
-  if (op.why === undefined) return;
-  const why = oneLine(op.why, 'why', LIMITS.mark);
-  for (const id of ids) ctx.rec.explain('blocks', id, why);
+  const reason: Reason = {};
+  for (const key of ['why', 'agreed'] as const) if (op[key] !== undefined) reason[key] = oneLine(op[key], key, LIMITS.mark);
+  for (const id of ids) ctx.rec.explain('blocks', id, reason);
 }
 
 // ─── The ops ────────────────────────────────────────────────────────────────

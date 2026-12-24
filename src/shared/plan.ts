@@ -6,6 +6,7 @@
 import type { ForgeKind } from './commits.js';
 import type { KnowledgeEntryType, PlanEvidence } from '../types.js';
 import type { LineNote } from './board.js';
+import type { RoadHeld } from './roads.js';
 
 export interface PlanHistoryEntry {
   at: string;
@@ -66,8 +67,8 @@ export interface WorkspaceNeeds {
    * there for the answer.
    */
   questions: Array<{ id: string; title: string; holdsUp: string[]; detail?: string; askedBy?: string; at: string; waiting?: true; rev?: number; dbId?: string }>;
-  /** Kept for the app: nothing is proposed for the user's OK any more. */
-  proposals: Array<{ id: string; title: string; action: string; by: string; at: string }>;
+  /** Changes to the plan the user wants to be asked about first, oldest first. They are made when the user says yes. */
+  proposals: Array<RoadHeld & { dbId: string }>;
   /** Open checkpoints whose last check failed. */
   failedChecks: Array<{ id: string; title: string; at?: string }>;
   /** Checkpoints an AI ticked lately, newest first. */

@@ -19,9 +19,9 @@ describe('renderPlanFileInstructions marks line', () => {
     const line = renderPlanFileInstructions(true).split('\n').filter((l) => l.includes('Say it for the Board'));
     expect(line).toHaveLength(1);
     const named = [...line[0]!.matchAll(/`(\w+)`/g)].map((m) => m[1]!);
-    expect(named).toEqual(['why', 'askedFor', 'chose', 'notTried']);
+    expect(named).toEqual(['why', 'agreed', 'askedFor', 'chose', 'notTried']);
     const has = (op: string, field: string) => OP_FIELDS[op]!.includes(field);
-    for (const op of ['remove', 'reword', 'move']) expect(has(op, 'why')).toBe(true);
+    for (const op of ['remove', 'reword', 'move']) expect(has(op, 'why') && has(op, 'agreed')).toBe(true);
     expect(has('add', 'askedFor') && has('tick', 'chose') && has('tick', 'notTried')).toBe(true);
     expect(renderPlanFileInstructions()).not.toContain('askedFor');
   });

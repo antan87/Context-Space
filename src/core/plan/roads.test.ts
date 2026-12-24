@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { apply, cleanTemp, idOf, seeded, undo } from '../workspace-db/testing.js';
 import type { Op, WorkspaceDb } from '../workspace-db/index.js';
-import { SITTING_MS, emptyLog, foldChanges, roadsView, saysTheSame, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
+import { SITTING_MS, saysTheSame } from '../workspace-db/index.js';
+import { emptyLog, foldChanges, roadsView, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
 
 afterEach(cleanTemp);
 
@@ -259,5 +260,46 @@ describe('reading only what is new', () => {
     expect(saysTheSame('Show what a file change will do before you allow it', 'Chat accepts file edits inside the workspace without asking')).toBe(false);
     expect(saysTheSame('Lägg till knappen', 'Lägg till knappen för export')).toBe(true);
     expect(saysTheSame('', 'Anything')).toBe(true);
+  });
+});
+
+describe('what the person had agreed to', () => {
+  it('is no surprise, and is told with their words when the roads are played', async () => {
+    const { db } = await seeded(PLAN);
+    const button = idOf(db, 'Add the Export button');
+    await claude(db, { op: 'remove', id: button, agreed: 'Yes, the menu is enough' }, { op: 'remove', id: idOf(db, 'Ask before a file is overwritten') });
+    const view = look(db);
+    expect(view.surprises).toMatchObject([{ kind: 'dropped', items: [{ title: 'Ask before a file is overwritten' }] }]);
+    expect(view.surprises[0]).not.toHaveProperty('agreed');
+    expect(view.known).toMatchObject([{ kind: 'dropped', agreed: 'Yes, the menu is enough', items: [{ id: button }], back: null }]);
+    expect(new Set([...view.surprises, ...view.known].map((s) => s.id)).size).toBe(2);
+  });
+
+  it('settles the words and the goal of a step, and what an agent does to them afterwards is new', async () => {
+    const { db } = await seeded(PLAN);
+    const writer = idOf(db, 'Write the CSV writer');
+    await claude(db, { op: 'reword', id: writer, text: 'Buy a library that does it', agreed: 'Buy one' });
+    await claude(db, { op: 'move', id: writer, under: idOf(db, 'Docs'), agreed: 'Put it there' });
+    expect(look(db).surprises).toEqual([]);
+    expect(look(db).known.map((s) => [s.kind, s.agreed])).toEqual([['rewritten', 'Buy one'], ['moved', 'Put it there']]);
+    await claude(db, { op: 'reword', id: writer, text: 'Ask another team for their exporter' });
+    expect(look(db).surprises).toMatchObject([{ kind: 'rewritten', before: 'Buy a library that does it', after: 'Ask another team for their exporter' }]);
+  });
+});
+
+describe('how often a rule would have asked last week', () => {
+  it('counts a change once for each kind, only what the rule would hold, and nothing older than the week', async () => {
+    const { db } = await seeded(PLAN);
+    const cp = idOf(db, 'Reports export to CSV');
+    await claude(db, { op: 'remove', id: idOf(db, 'Add the Export button') }, { op: 'remove', id: idOf(db, 'Ask before a file is overwritten') });
+    await claude(db, { op: 'reword', id: idOf(db, 'Write the CSV writer'), text: 'Buy a library that does it' });
+    await claude(db, { op: 'add', kind: 'step', text: 'Before the work', under: cp });
+    await claude(db, { op: 'tick', id: idOf(db, 'Before the work') });
+    await claude(db, { op: 'add', kind: 'step', text: 'On the way', under: cp }, { op: 'add', kind: 'step', text: 'Asked for', under: cp, askedFor: 'that one too' });
+    await claude(db, { op: 'remove', id: idOf(db, 'On the way') });
+    await claude(db, { op: 'remove', id: idOf(db, 'Choose the page size'), agreed: 'Yes' });
+    await apply(db, [{ op: 'remove', id: idOf(db, 'Docs'), rev: 1 }]);
+    expect(look(db).askFirst).toEqual({ on: [], week: { dropped: 1, rewritten: 1, moved: 0, added: 1 } });
+    expect(look(db, {}, Date.now() + 8 * DAY).askFirst.week).toEqual({ dropped: 0, rewritten: 0, moved: 0, added: 0 });
   });
 });

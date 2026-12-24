@@ -1,57 +1,15 @@
 /** What the person looks at under the roads: one surprise, the small ones together, or a goal's finished steps. */
 
-import type { ReactNode, Ref } from 'react';
-import { Check, ChevronLeft, ChevronRight, MessageCircleQuestion, Undo2, X } from 'lucide-react';
+import type { Ref } from 'react';
+import { Check, ChevronLeft, ChevronRight, MessageCircleQuestion, Undo2 } from 'lucide-react';
 import { Button, IconButton } from '../../../design/index.js';
 import type { RoadGoal, RoadStep, RoadSurprise } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { whoName } from '../../plan/planView.js';
+import { AskFirstSwitch, type AskFirst } from './AskFirst.js';
 import type { OpenStep } from './RoadLane.js';
+import { Box, Column, Frame, Steps } from './RoadPanel.js';
 import { askOtherway, askWhy, fullTitle, momentText, plural, shortTitle, surpriseTitle } from './roadWords.js';
-
-const SHOWN = 6;
-
-function Frame({ title, meta, actions, onClose, error, children, label }: { title: ReactNode; meta?: ReactNode; actions?: ReactNode; onClose: () => void; error?: string; children: ReactNode; label: string }) {
-  return (
-    <section
-      aria-label={label}
-      data-testid="surprise-panel"
-      onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }}
-      className="@container max-h-[48%] shrink-0 overflow-y-auto border-t border-border bg-card px-4 py-3 @min-[54rem]/roads:px-6"
-    >
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1 basis-60">
-          <h3 className="text-base leading-snug font-semibold">{title}</h3>
-          {meta && <div className="text-xs text-muted-foreground">{meta}</div>}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {actions}
-          <IconButton label="Close" size="sm" icon={<X />} onClick={onClose} />
-        </div>
-      </div>
-      {error && <p role="alert" className="mt-2 text-sm text-destructive-foreground">{error}</p>}
-      {children}
-    </section>
-  );
-}
-
-const Column = ({ title, children, className }: { title: string; children: ReactNode; className?: string }) => (
-  <div className={cn('min-w-0', className)}>
-    <h4 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h4>
-    {children}
-  </div>
-);
-const Box = ({ children, quiet }: { children: ReactNode; quiet?: boolean }) => (
-  <div className={cn('rounded-card border px-3 py-2 text-sm leading-5', quiet ? 'border-border bg-muted text-muted-foreground' : 'border-border-hover bg-card')}>{children}</div>
-);
-function Steps({ items, gone }: { items: ReadonlyArray<{ id: string; title: string }>; gone?: boolean }) {
-  return (
-    <ul className="grid gap-1">
-      {items.slice(0, SHOWN).map((item) => <li key={item.id} title={fullTitle(item.title)} className={cn('line-clamp-2', gone && 'text-muted-foreground line-through')}>{shortTitle(item.title)}</li>)}
-      {items.length > SHOWN && <li className="text-xs text-muted-foreground">and {items.length - SHOWN} more</li>}
-    </ul>
-  );
-}
 
 export interface SurpriseCardProps {
   surprise: RoadSurprise;
@@ -68,6 +26,8 @@ export interface SurpriseCardProps {
   /** The person answered it earlier; it is shown again because the roads are played. */
   answered?: boolean;
   onAsk?: (text: string) => void;
+  /** Lets the person be asked first from now on. */
+  askFirst?: AskFirst;
   onOpenGoal: (goal: string, from: HTMLElement) => void;
   onClose: () => void;
   busy: boolean;
@@ -75,7 +35,7 @@ export interface SurpriseCardProps {
   knowRef?: Ref<HTMLButtonElement>;
 }
 
-export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, onOpenGoal, onClose, busy, error, knowRef }: SurpriseCardProps) {
+export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, askFirst, onOpenGoal, onClose, busy, error, knowRef }: SurpriseCardProps) {
   const who = whoName(s.by);
   const title = goalTitle(s.goal);
   const many = s.items.length > 1;
@@ -95,7 +55,7 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
           {place + 1} of {of}
           <IconButton label="Next surprise" size="sm" icon={<ChevronRight />} onClick={() => onWalk(1)} />
         </span>}
-        {answered && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3.5" />You answered this</span>}
+        {answered && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3.5" />{s.agreed ? 'You agreed to this' : 'You answered this'}</span>}
         {s.back && onBack && <Button variant="outline" size="sm" disabled={busy} onClick={onBack}><Undo2 aria-hidden="true" />{many ? 'Put them back' : 'Put it back'}</Button>}
         {s.kind === 'chose' && onAsk && <Button variant="outline" size="sm" onClick={() => onAsk(askOtherway(s))}>Ask for another way</Button>}
         {onKnow && <Button ref={knowRef} size="sm" disabled={busy} onClick={onKnow}><Check aria-hidden="true" />Fine by me</Button>}
@@ -121,6 +81,8 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
               {onAsk && <Button variant="ghost" size="sm" className="-ml-2" onClick={() => onAsk(askWhy(s))}><MessageCircleQuestion aria-hidden="true" />Ask {who} why</Button>}
             </div>
           )}
+          {s.agreed && <p className="mt-1 text-sm leading-5 text-muted-foreground">You said: {s.agreed}</p>}
+          {askFirst && s.kind !== 'chose' && <AskFirstSwitch kind={s.kind} ask={askFirst} className="mt-2" />}
           {s.kind === 'chose' && (
             <ul className="mt-2 grid gap-1 text-sm">
               <li className={merged ? '' : 'text-muted-foreground'}>{merged ? 'It is in the main branch' : 'Not in the main branch yet'}</li>
@@ -133,8 +95,8 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
   );
 }
 
-export function SmallSurprises({ surprises, now, goalTitle, onKnow, onOpenStep, onClose, busy, error, knowRef }: {
-  surprises: readonly RoadSurprise[]; now: number; goalTitle: (id: string) => string; onKnow?: () => void; onOpenStep: OpenStep; onClose: () => void; busy: boolean; error?: string; knowRef?: Ref<HTMLButtonElement>;
+export function SmallSurprises({ surprises, now, goalTitle, askFirst, onKnow, onOpenStep, onClose, busy, error, knowRef }: {
+  askFirst?: AskFirst; surprises: readonly RoadSurprise[]; now: number; goalTitle: (id: string) => string; onKnow?: () => void; onOpenStep: OpenStep; onClose: () => void; busy: boolean; error?: string; knowRef?: Ref<HTMLButtonElement>;
 }) {
   const rows = [...surprises].reverse().flatMap((s) => s.items.map((item) => ({ s, item })));
   return (
@@ -154,6 +116,7 @@ export function SmallSurprises({ surprises, now, goalTitle, onKnow, onOpenStep, 
           </li>
         ))}
       </ul>
+      {askFirst && surprises.some((s) => s.kind === 'added') && <AskFirstSwitch kind="added" ask={askFirst} className="mt-2" />}
     </Frame>
   );
 }

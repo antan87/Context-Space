@@ -6,7 +6,7 @@
  * not the history again. The log holds nothing the database does not: it is dropped when another database takes its place.
  */
 
-import { beginImmediate, commitTransaction, getRevision, readDbId, WorkspaceDbError, type ChangedRow, type Op, type WorkspaceDb } from '../workspace-db/index.js';
+import { answerHeld, beginImmediate, commitTransaction, getRevision, readAskFirst, readDbId, readHeld, writeAskFirst, WorkspaceDbError, type AskFirst, type BatchResult, type ChangedRow, type HeldChange, type Op, type WorkspaceDb } from '../workspace-db/index.js';
 import { readAppDb } from '../database/workspace-db-app.js';
 import { runDbWrite } from '../database/workspace-db-write.js';
 import { PlanDbChangeError } from './plan-db-app.js';
@@ -38,7 +38,7 @@ function readRecord(view: WorkspaceDb): RoadsRecord {
   } catch { return {}; }
 }
 
-interface Read { dbId: string; revision: number; record: RoadsRecord; blocks: RoadBlock[]; changes: LoggedChange[] }
+interface Read { dbId: string; revision: number; record: RoadsRecord; askFirst: AskFirst[]; held: HeldChange[]; blocks: RoadBlock[]; changes: LoggedChange[] }
 
 function read(view: WorkspaceDb, root: string): Read {
   const { dbId, revision } = getRevision(view);
@@ -51,7 +51,7 @@ function read(view: WorkspaceDb, root: string): Read {
   const blocks = view.sqlite.prepare(`SELECT id, kind, parent_id AS parentId, checkpoint_id AS goal, name, detail, done, created_at AS createdAt,
     created_by AS createdBy, updated_at AS updatedAt FROM blocks WHERE kind IN ('checkpoint', 'step', 'decision') ORDER BY ord, id`)
     .all() as unknown as Array<Omit<RoadBlock, 'done' | 'name'> & { done: number; name: string | null }>;
-  return { dbId, revision, record: readRecord(view), changes, blocks: blocks.map((b) => ({ ...b, name: b.name ?? '', done: b.done === 1 })) };
+  return { dbId, revision, record: readRecord(view), askFirst: readAskFirst(view.sqlite), held: readHeld(view.sqlite), changes, blocks: blocks.map((b) => ({ ...b, name: b.name ?? '', done: b.done === 1 })) };
 }
 
 async function viewOf(root: string, now: number): Promise<{ view: RoadsView; read: Read; log: RoadLog }> {
@@ -63,32 +63,43 @@ async function viewOf(root: string, now: number): Promise<{ view: RoadsView; rea
 
 export const roadsForApp = async (root: string, now = Date.now()): Promise<RoadsView> => (await viewOf(root, now)).view;
 
-export interface RoadsChange { dbId: string; at: string; since: string; known: string[]; level: boolean }
+/** What the person says about the roads: that they know these surprises, what they want to be asked about first, or their answer to that. */
+export type RoadsChange =
+  | { say: 'known'; dbId: string; at: string; since: string; known: string[]; level: boolean }
+  | { say: 'ask-first'; dbId: string; kinds: AskFirst[] }
+  | { say: 'answer'; dbId: string; id: string; yes: boolean };
 
-/** Saves what the person said, in one transaction. It does not advance the plan's revision: the plan has not changed. */
-export function writeRoadsInDb(db: WorkspaceDb, change: RoadsChange): Promise<void> {
-  return db.serialize(async () => {
+/** Saves what the person said, in one transaction. Only a yes changes the plan, and says so in what it returns. */
+export async function writeRoadsInDb(db: WorkspaceDb, change: RoadsChange): Promise<BatchResult | null> {
+  if (change.say === 'answer') return answerHeld(db, change);
+  await db.serialize(async () => {
     await beginImmediate(db);
     try {
       if (change.dbId !== readDbId(db.sqlite)) throw new WorkspaceDbError('replaced', 'The plan was replaced since you read it. Look at the Board again.');
-      const record = readRecord(db);
-      const cutoff = Date.parse(change.at) - KNOWN_DAYS * DAY;
-      const known = Object.fromEntries(Object.entries(record.known ?? {}).filter(([, at]) => Date.parse(at) >= cutoff));
-      for (const id of change.known) known[id] = change.at;
-      const next: RoadsRecord = { since: record.since ?? change.since, known, ...(change.level ? { levelAt: change.at } : record.levelAt ? { levelAt: record.levelAt } : {}) };
-      db.sqlite.prepare(`INSERT INTO seen(reader, at, seen, pending) VALUES (?, ?, ?, '[]')
-        ON CONFLICT(reader) DO UPDATE SET at = excluded.at, seen = excluded.seen`).run(ROADS_READER, change.at, JSON.stringify(next));
+      if (change.say === 'ask-first') writeAskFirst(db.sqlite, change.kinds);
+      else saveRecord(db, change);
       await commitTransaction(db);
     } catch (error) {
       try { db.sqlite.exec('ROLLBACK'); } catch { /* already ended */ }
       throw error;
     }
   });
+  return null;
+}
+
+function saveRecord(db: WorkspaceDb, change: Extract<RoadsChange, { say: 'known' }>): void {
+  const record = readRecord(db);
+  const cutoff = Date.parse(change.at) - KNOWN_DAYS * DAY;
+  const known = Object.fromEntries(Object.entries(record.known ?? {}).filter(([, at]) => Date.parse(at) >= cutoff));
+  for (const id of change.known) known[id] = change.at;
+  const next: RoadsRecord = { since: record.since ?? change.since, known, ...(change.level ? { levelAt: change.at } : record.levelAt ? { levelAt: record.levelAt } : {}) };
+  db.sqlite.prepare(`INSERT INTO seen(reader, at, seen, pending) VALUES (?, ?, ?, '[]')
+    ON CONFLICT(reader) DO UPDATE SET at = excluded.at, seen = excluded.seen`).run(ROADS_READER, change.at, JSON.stringify(next));
 }
 
 async function saveKnown(root: string, view: RoadsView, ids: string[], now: number): Promise<RoadsView> {
   const left = view.surprises.filter((s) => !ids.includes(s.id));
-  await runDbWrite(root, { type: 'roads', change: { dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0 } });
+  await runDbWrite(root, { type: 'roads', change: { say: 'known', dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0 } });
   return roadsForApp(root, now);
 }
 
@@ -101,6 +112,19 @@ export async function knowSurprises(root: string, input: { dbId: string; ids: st
   const open = new Set(view.surprises.map((s) => s.id));
   const ids = input.ids.filter((id) => open.has(id));
   return ids.length ? saveKnown(root, view, ids, now) : view;
+}
+
+/** "Ask me first": from now on the app holds these kinds of change until an agent has the person's answer. */
+export async function askFirst(root: string, input: { dbId: string; kinds: AskFirst[] }, now = Date.now()): Promise<RoadsView> {
+  await runDbWrite(root, { type: 'roads', change: { say: 'ask-first', ...input } });
+  return roadsForApp(root, now);
+}
+
+/** The answer to a change that waits. One that was answered already, in another window say, is passed over. */
+export async function answerChange(root: string, input: { dbId: string; id: string; yes: boolean }, now = Date.now()): Promise<RoadsView> {
+  const result = await runDbWrite(root, { type: 'roads', change: { say: 'answer', ...input } });
+  if (result && !result.ok) throw changedMeanwhile('The plan has changed since this was asked, so nothing was done. The agent has to ask again if it still wants it.');
+  return roadsForApp(root, now);
 }
 
 /** Puts back what an agent changed, as the person: dropped steps return, a rewritten step gets its words again, moved steps go home. */

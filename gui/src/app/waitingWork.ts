@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { waitingPrompts, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js';
+import { heldTitle } from '../features/plan/heldChange.js';
+import { whoName } from '../features/plan/planView.js';
 import { sameQuestion } from '../features/progress/stripPlan.js';
 import type { Feature, InputRequest } from '../types.js';
 
@@ -37,6 +39,7 @@ export type WaitingItem = {
   at: number;
 } & (
   | { kind: 'plan'; question: WorkspaceNeeds['questions'][number] }
+  | { kind: 'held'; held: WorkspaceNeeds['proposals'][number] }
   | { kind: 'cli' }
   | { kind: 'conversation'; prompt: Prompt }
 );
@@ -55,6 +58,9 @@ export function waitingWork(
     for (const question of decisions) {
       items.push({ key: JSON.stringify([branch, 'plan', question.id, question.dbId, question.rev, question.title]),
         kind: 'plan', branch, question, text: question.title, by: question.askedBy, at: Date.parse(question.at) || 0 });
+    }
+    for (const held of summary?.proposals ?? []) {
+      items.push({ key: JSON.stringify([branch, 'held', held.id]), kind: 'held', branch, held, text: heldTitle(held), by: whoName(held.by), at: Date.parse(held.at) || 0 });
     }
     // A terminal question that the plan also holds is listed once, as the decision. Any other one stays listed.
     const asked = open.filter(request => request.workspaceId === branch || request.workspaceId === id);
