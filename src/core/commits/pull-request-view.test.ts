@@ -190,11 +190,15 @@ describe('whose comment it is', () => {
     const said = (viewerDidAuthor: boolean) => ({ author: { login: 'a' }, body: 'Text', url: 'u', viewerDidAuthor });
     const view = toPullRequestView('r', 'o/r', {
       number: 1, title: 't', url: 'u', state: 'OPEN', isDraft: false, headRefName: 'h', baseRefName: 'main', headRefOid: 'a', additions: 0, deletions: 0,
-      reviewThreads: { nodes: [{ path: 'a.ts', comments: { nodes: [said(false), said(true)] } }] },
+      reviewThreads: { nodes: [
+        { path: 'a.ts', comments: { nodes: [said(false), said(true)] } },
+        { path: 'long.ts', comments: { nodes: [said(false)] }, latest: { nodes: [{ viewerDidAuthor: true }] } },
+      ] },
       comments: { nodes: [said(true), said(false)] },
       reviews: { nodes: [said(true), said(false)] },
     }, [], new Date());
     expect(view.threads[0]!.comments.map((c) => c.mine)).toEqual([undefined, true]);
+    expect(view.threads.map((t) => t.answered)).toEqual([undefined, true]);
     expect(view.issueComments!.map((c) => c.mine)).toEqual([true, undefined]);
     expect(view.reviews.map((r) => r.mine)).toEqual([true, undefined]);
   });

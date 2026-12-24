@@ -90,8 +90,19 @@ describe('Azure DevOps', () => {
     expect(await mine(client)).toEqual([undefined, true]);
     expect(known.mock.calls.filter(([url]) => String(url).includes('connectionData'))).toHaveLength(1);
 
-    const silent = new AzureClient(answers(() => new Response('', { status: 401 })), vi.fn().mockResolvedValue(null), { AZURE_DEVOPS_EXT_PAT: 'pat' });
+    // Without an answer it is asked again, but only after a while; reads at the same moment ask once.
+    let clock = 0;
+    let signedIn = false;
+    const later = answers(() => (signedIn ? Response.json({ authenticatedUser: { id: 'me-1' } }) : new Response('', { status: 401 })));
+    const asked = () => later.mock.calls.filter(([url]) => String(url).includes('connectionData')).length;
+    const silent = new AzureClient(later, vi.fn().mockResolvedValue(null), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { now: () => clock });
+    expect(await Promise.all([mine(silent), mine(silent)])).toEqual([[undefined, undefined], [undefined, undefined]]);
+    signedIn = true;
     expect(await mine(silent)).toEqual([undefined, undefined]);
+    expect(asked()).toBe(1);
+    clock = 11 * 60_000;
+    expect(await mine(silent)).toEqual([undefined, true]);
+    expect(asked()).toBe(2);
   });
   it('uses the exact local three-dot diff without fetching when commits exist', async () => {
     const runner = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('')

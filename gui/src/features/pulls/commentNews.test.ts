@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPullRequestNewsStore, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './commentNews.js';
+import { createPullRequestNewsStore, MAX_REMEMBERED_COMMENTS, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './commentNews.js';
 import type { PullRequestComment, PullRequestThread, PullRequestView } from './pullRequests.js';
 
 const URL = 'https://github.com/o/r/pull/7';
@@ -38,6 +38,8 @@ describe('pullRequestNews', () => {
     expect(text(view({ issueComments: [said('me', { mine: true })] }))).toBeUndefined();
     expect(text(view({ threads: [thread([said('dana', { url: `${URL}#x` })])] }), { [URL]: ['#x'] })).toBeUndefined();
     expect(text(view({ state: 'MERGED', threads: [thread([said('dana')])] }))).toBeUndefined();
+    // Our answer came after the comments a long conversation shows.
+    expect(text(view({ threads: [thread([said('dana')], { answered: true })] }))).toBeUndefined();
     // An answer to our answer is news again, and only that one.
     expect(text(view({ threads: [thread([said('dana'), said('me', { mine: true }), said('dana')])] }))).toBe('dana commented on #7 · draft.ts line 40');
   });
@@ -53,6 +55,8 @@ describe('pullRequestNews', () => {
     const review = { ...said('coderabbitai'), state: 'commented' };
     expect(text(view({ reviews: [review], threads: [thread([said('coderabbitai')])] }))).toBe('CodeRabbit commented on #7 · draft.ts line 40');
     expect(text(view({ reviews: [review] }))).toBe('CodeRabbit commented on #7');
+    // A general comment stands on its own, whoever wrote it.
+    expect(text(view({ issueComments: [said('dana')], threads: [thread([said('dana')])] }))).toBe('dana left 2 comments on #7');
   });
 });
 
@@ -83,6 +87,26 @@ describe('what was seen', () => {
     two.markSeen(b);
     one.reload();
     expect([text(a, one.getSeen()), text(b, one.getSeen())]).toEqual([undefined, undefined]);
+  });
+
+  it('keeps what was seen when a write fails after an earlier one worked', () => {
+    const shared = storage();
+    let full = false;
+    const store = createPullRequestNewsStore({ getItem: shared.getItem, setItem: (key, value) => { if (full) throw new Error('full'); shared.setItem(key, value); } });
+    const [first, second] = [thread([said('a')]), thread([said('b')])];
+    store.startFrom(view());
+    full = true;
+    store.markSeen(view({ threads: [first] }));
+    store.markSeen(view({ threads: [second] }));
+    expect(text(view({ threads: [first, second] }), store.getSeen())).toBeUndefined();
+  });
+
+  it('remembers every comment of a very long pull request, and still notices the next one', () => {
+    const store = createPullRequestNewsStore(storage());
+    const long = Array.from({ length: MAX_REMEMBERED_COMMENTS + 50 }, () => thread([said('a')]));
+    store.markSeen(view({ threads: long }));
+    expect(text(view({ threads: long }), store.getSeen())).toBeUndefined();
+    expect(text(view({ threads: [...long, thread([said('b')])] }), store.getSeen())).toBe('b commented on #7 · draft.ts line 40');
   });
 
   it('works without storage, and with damaged storage', () => {

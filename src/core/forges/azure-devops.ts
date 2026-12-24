@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execa } from 'execa';
 import type { ParsedRemote } from '../../utils/pr.js';
 import {
@@ -125,11 +126,12 @@ function needsDefaultBranch(configs: readonly AzurePolicyConfiguration[], reposi
 
 /** Knowing whose comments are whose is an extra: the pull request does not wait long for it. */
 const VIEWER_TIMEOUT_MS = 5000;
+const VIEWER_RETRY_MS = 10 * 60_000;
 
 export class AzureClient {
   private token?: { header: string; until: number };
-  /** Who is signed in, per organization, for as long as the sign-in is the same. */
-  private readonly viewers = new Map<string, { header: string; id: string }>();
+  /** Who is signed in, per organization and sign-in (a hash: the sign-in itself is not kept). Reads at once share one answer. */
+  private readonly viewers = new Map<string, { signIn: string; until: number; id: Promise<string | undefined> }>();
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly pollDelayMs: number;
@@ -254,13 +256,16 @@ export class AzureClient {
   }
 
   /** The signed-in person's id, to know their own comments; undefined when Azure does not say (never an error). */
-  private async viewer(organization: string, header: string): Promise<string | undefined> {
+  private viewer(organization: string, header: string): Promise<string | undefined> {
+    const signIn = createHash('sha256').update(header).digest('hex');
     const known = this.viewers.get(organization);
-    if (known?.header === header) return known.id;
-    const answer = await this.get<{ authenticatedUser?: { id?: unknown } }>(organization + '/_apis/connectionData', header, '7.1-preview.1', VIEWER_TIMEOUT_MS).catch(() => null);
-    const id = answer?.authenticatedUser?.id;
-    if (typeof id !== 'string' || !id) return undefined;
-    this.viewers.set(organization, { header, id });
+    if (known?.signIn === signIn && known.until > this.now()) return known.id;
+    const id = this.get<{ authenticatedUser?: { id?: unknown } }>(organization + '/_apis/connectionData', header, '7.1-preview.1', VIEWER_TIMEOUT_MS)
+      .then((answer) => (typeof answer?.authenticatedUser?.id === 'string' && answer.authenticatedUser.id) || undefined, () => undefined);
+    const asked = { signIn, until: Infinity, id };
+    this.viewers.set(organization, asked);
+    // No answer is asked for again, but not at every read.
+    void id.then((found) => { if (!found) asked.until = this.now() + VIEWER_RETRY_MS; });
     return id;
   }
 

@@ -30,10 +30,11 @@ const nameOf = (author: string) => reviewerBotDisplayName(author) ?? author;
 /** Comments are remembered by the part of their address after the pull request's own, which is short. */
 const idOf = (view: NewsView, url: string) => (url.startsWith(view.url) ? url.slice(view.url.length) : url);
 const general = (view: NewsView): Array<PullRequestComment | PullRequestReview> => [...(view.issueComments ?? []), ...view.reviews];
+const everything = (view: NewsView) => [...view.threads.flatMap(({ comments }) => comments), ...general(view)];
 
 /** What was said in a conversation after our own last words there; nothing once it is resolved. */
 function unanswered(thread: PullRequestThread): PullRequestComment[] {
-  if (thread.resolved) return [];
+  if (thread.resolved || thread.answered) return [];
   return thread.comments.slice(thread.comments.findLastIndex((comment) => comment.mine) + 1);
 }
 
@@ -54,7 +55,8 @@ export function pullRequestNews(view: NewsView, seen: SeenComments): PullRequest
   const inThreads = view.threads.flatMap((thread) => unanswered(thread).filter(isNew).map((comment) => ({ comment, thread })));
   // A review and its comments arrive together: the comments already say it.
   const spoke = new Set(inThreads.map(({ comment }) => comment.author));
-  const others = known === undefined ? [] : general(view).filter((comment) => !comment.mine && isNew(comment) && !spoke.has(comment.author));
+  const others = known === undefined ? [] : [...(view.issueComments ?? []), ...view.reviews.filter(({ author }) => !spoke.has(author))]
+    .filter((comment) => !comment.mine && isNew(comment));
   const all = [...inThreads.map(({ comment }) => comment), ...others];
   if (all.length === 0) return null;
 
@@ -101,17 +103,15 @@ export function createPullRequestNewsStore(storage: StorageLike | undefined = br
   const notify = () => listeners.forEach((listener) => listener());
 
   function remember(view: NewsView, comments: ReadonlyArray<{ url: string }>) {
-    // Another window may have written since: add to what is stored now, never over it.
-    const current = read(storage) ?? seen;
-    const before = current[view.url];
-    const ids = [...new Set([...(before ?? []), ...comments.map(({ url }) => idOf(view, url))])];
-    if (before && ids.length === before.length) {
-      if (seen[view.url]?.length !== before.length) { seen = current; notify(); }
-      return;
-    }
-    // Last in the record is the most recent, and those are the ones kept.
-    const rest = Object.entries(current).filter(([url]) => url !== view.url);
-    seen = Object.fromEntries([...rest, [view.url, ids.slice(-MAX_REMEMBERED_COMMENTS)] as const].slice(-MAX_REMEMBERED_PULL_REQUESTS));
+    // Another window may have written since, and a write of this one may have failed: what either knows stays seen.
+    const stored = read(storage) ?? {};
+    const before = new Set([...(stored[view.url] ?? []), ...(seen[view.url] ?? [])]);
+    const now = new Set(comments.map(({ url }) => idOf(view, url)));
+    if (seen[view.url] && [...now].every((id) => seen[view.url]!.includes(id))) return;
+    // The newest are last, and those are the ones kept; never fewer than this read holds, or one of them would be news again.
+    const ids = [...[...before].filter((id) => !now.has(id)), ...now].slice(-Math.max(MAX_REMEMBERED_COMMENTS, now.size));
+    const rest = Object.entries({ ...stored, ...seen }).filter(([url]) => url !== view.url);
+    seen = Object.fromEntries([...rest, [view.url, ids] as const].slice(-MAX_REMEMBERED_PULL_REQUESTS));
     try {
       storage?.setItem(PULL_REQUEST_NEWS_KEY, JSON.stringify(seen));
     } catch {
@@ -131,7 +131,7 @@ export function createPullRequestNewsStore(storage: StorageLike | undefined = br
       if (seen[view.url] === undefined) remember(view, general(view));
     },
     /** The person has seen everything this read holds. */
-    markSeen: (view: NewsView) => remember(view, [...view.threads.flatMap(({ comments }) => comments), ...general(view)]),
+    markSeen: (view: NewsView) => remember(view, everything(view)),
     /** Re-reads storage after another window changed it. */
     reload: () => {
       seen = read(storage) ?? {};
