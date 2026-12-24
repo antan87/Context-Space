@@ -559,3 +559,14 @@ export interface ConversationSubagent {
   trace: ConversationSubagentTraceEntry[];
   truncated?: boolean;
 }
+
+/** One AI account's usage as the app knows it without a chat. Agents of one kind share the account. */
+export interface AccountUsage {
+  agent: string;
+  name: string;
+  /** Whether this kind of agent reports its limits at all. */
+  reported: boolean;
+  limits: ConversationLimits | null;
+  /** Why the last check could not read them, in words for the person. */
+  problem?: string;
+}
