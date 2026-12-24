@@ -14,6 +14,9 @@ const repos = [
   { name: 'nexus-backend', path: 'C:\\mock-dev\\nexus-backend', defaultBranch: 'main' },
 ];
 
+// Not '**/api/projects**': that also catches the app's own src/lib/api/projects.ts, which the dev server sends as a file of its own.
+const API_PROJECTS = /\/api\/projects(?:[/?]|$)/;
+
 test.describe('Projects page', () => {
   test.use({
     reposData: { data: repos },
@@ -37,7 +40,7 @@ test.describe('Projects page', () => {
     let createBody: any = null;
     let deletedId: string | null = null;
 
-    await page.route('**/api/projects**', async (route, request) => {
+    await page.route(API_PROJECTS, async (route, request) => {
       const url = new URL(request.url());
       const id = decodeURIComponent(url.pathname.split('/').pop() ?? '');
 
@@ -122,7 +125,7 @@ test.describe('Projects page', () => {
     await page.route('**/api/repos', (route) => route.fulfill({
       json: [{ name: 'api', path: scannedPath, defaultBranch: 'main' }],
     }));
-    await page.route('**/api/projects**', async (route, request) => {
+    await page.route(API_PROJECTS, async (route, request) => {
       if (request.method() === 'GET') {
         await route.fulfill({ json: [savedProject] });
         return;
