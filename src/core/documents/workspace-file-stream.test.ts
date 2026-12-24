@@ -475,6 +475,16 @@ describe('workspace-file-stream', () => {
       await expect(openScopedViewFile(tmpDir, ['link.html'])).rejects.toThrow(ViewNotFoundError);
     });
 
+    it('does not call a file missing when the computer is out of open files', async () => {
+      const busy = Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+      const spy = vi.spyOn(fsSafety, 'assertNoLinkedPathComponents').mockRejectedValueOnce(busy);
+      try {
+        await expect(openScopedViewFile(tmpDir, ['any.html'])).rejects.toBe(busy);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('throws ViewNotFoundError if file is swapped for a symlink right before handle stat verification', async () => {
       const filePath = path.join(tmpDir, 'swapped.html');
       await fs.writeFile(filePath, 'hello');

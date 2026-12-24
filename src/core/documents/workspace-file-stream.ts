@@ -322,6 +322,9 @@ export interface OpenScopedFileResult {
   mtimeMs: number;
 }
 
+/** The computer was out of something for a moment, which says nothing about the file: asking again can work. */
+const BUSY = new Set(['EMFILE', 'ENFILE', 'EAGAIN', 'EBUSY', 'ENOMEM']);
+
 export async function openScopedViewFile(workspaceRoot: string, segments: string[]): Promise<OpenScopedFileResult> {
   const targetPath = path.join(workspaceRoot, ...segments);
   let handle: fs.FileHandle | undefined;
@@ -344,7 +347,7 @@ export async function openScopedViewFile(workspaceRoot: string, segments: string
     if (handle) {
       await handle.close().catch(() => {});
     }
-    if (error instanceof ViewNotFoundError) {
+    if (error instanceof ViewNotFoundError || BUSY.has((error as NodeJS.ErrnoException).code ?? '')) {
       throw error;
     }
     throw new ViewNotFoundError('Not found.');
