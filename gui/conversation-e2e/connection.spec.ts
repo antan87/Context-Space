@@ -134,20 +134,23 @@ test('switching between two workspaces while both answer keeps each answer whole
 });
 
 test('two agents that answer at the same time each fill their own message', async ({ page }) => {
+  test.setTimeout(60_000);
   await openChat(page, 'pair');
   await chat(page).getByRole('button', { name: 'Add an agent' }).click();
   await page.getByRole('list', { name: 'Agents to add' }).getByText('Codex', { exact: true }).click();
   await page.getByRole('button', { name: 'Bring into chat' }).click();
   await expect(chat(page).locator('[data-agent-pill="Codex"]')).toBeVisible();
-  for (const [agent, name] of [['Claude', 'left'], ['Codex', 'right']]) {
+  // The first answer is long enough to still be going when the second begins, on a slow computer too.
+  const answers = [['Claude', 'left', 700], ['Codex', 'right', 200]] as const;
+  for (const [agent, name, to] of answers) {
     await chat(page).getByRole('group', { name: 'Message target' }).getByRole('button', { name: `@${agent}`, exact: true }).click();
-    await send(page, `Count ${name} to 200`);
+    await send(page, `Count ${name} to ${to}`);
     await expect(chat(page).getByText(new RegExp(`${name}1 ${name}2`))).toBeVisible();
   }
   // Both are at it: the second one began before the first one was done.
-  await expect(chat(page).getByText(/left200/)).toHaveCount(0);
+  await expect(chat(page).getByText(/left700/)).toHaveCount(0);
   for (let look = 0; look < 2; look++) {
-    for (const name of ['left', 'right']) await expect(answer(page, counted(name, 200))).toHaveCount(1, { timeout: 15_000 });
+    for (const [, name, to] of answers) await expect(answer(page, counted(name, to))).toHaveCount(1, { timeout: 20_000 });
     await page.reload();
   }
 });

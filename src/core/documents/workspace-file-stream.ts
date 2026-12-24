@@ -65,6 +65,8 @@ export interface ViewTokenEntry {
   workspaceRoot: string;
   scopeFolder: string;
   excludedFolders: string[];
+  /** For a page that runs before anyone chose to open it: it cannot send or load anything beyond its own files. */
+  locked?: boolean;
   createdAt: number;
 }
 
@@ -80,7 +82,8 @@ export class ViewTokenStore {
 
   issue(entry: Omit<ViewTokenEntry, 'createdAt'>): string {
     while (this.tokens.size >= this.maxTokens) {
-      const oldestKey = this.tokens.keys().next().value;
+      // Links the chat made by itself go first: a page the person opened keeps working.
+      const oldestKey = [...this.tokens].find(([, held]) => held.locked)?.[0] ?? this.tokens.keys().next().value;
       if (oldestKey !== undefined) {
         this.tokens.delete(oldestKey);
       } else {
@@ -141,6 +144,8 @@ export interface IssueWorkspaceViewLinkOptions {
   /** Trusted serving root resolved from workspace configuration; never a caller-supplied path. */
   documentRoot?: string;
   name: string;
+  /** Everything under this link is served locked down, whatever page it goes to. */
+  locked?: boolean;
   store?: ViewTokenStore;
 }
 
@@ -220,6 +225,7 @@ export async function issueWorkspaceViewLink(options: IssueWorkspaceViewLinkOpti
     workspaceRoot: resolvedRoot,
     scopeFolder,
     excludedFolders,
+    ...(options.locked ? { locked: true } : {}),
   });
 
   const url = `/view/${token}/${segments.map(encodeURIComponent).join('/')}`;
@@ -316,6 +322,9 @@ export interface OpenScopedFileResult {
   mtimeMs: number;
 }
 
+/** The computer was out of something for a moment, which says nothing about the file: asking again can work. */
+const BUSY = new Set(['EMFILE', 'ENFILE', 'EAGAIN', 'EBUSY', 'ENOMEM']);
+
 export async function openScopedViewFile(workspaceRoot: string, segments: string[]): Promise<OpenScopedFileResult> {
   const targetPath = path.join(workspaceRoot, ...segments);
   let handle: fs.FileHandle | undefined;
@@ -338,7 +347,7 @@ export async function openScopedViewFile(workspaceRoot: string, segments: string
     if (handle) {
       await handle.close().catch(() => {});
     }
-    if (error instanceof ViewNotFoundError) {
+    if (error instanceof ViewNotFoundError || BUSY.has((error as NodeJS.ErrnoException).code ?? '')) {
       throw error;
     }
     throw new ViewNotFoundError('Not found.');

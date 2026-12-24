@@ -113,6 +113,16 @@ describe('workspace-file-stream', () => {
       expect(store.size()).toBe(0);
     });
 
+    it('gives up links the chat made by itself before one a person opened', () => {
+      const store = new ViewTokenStore({ maxTokens: 2, ttlMs: 60_000 });
+      const entry = { workspaceId: 'ws-1', workspaceRoot: '/1', scopeFolder: '', excludedFolders: [] };
+      const opened = store.issue(entry);
+      const preview = store.issue({ ...entry, locked: true });
+      store.issue(entry);
+      expect(store.get(opened)).not.toBeNull();
+      expect(store.get(preview)).toBeNull();
+    });
+
     it('evicts oldest tokens on bounded capacity overflow', () => {
       const store = new ViewTokenStore({ maxTokens: 3, ttlMs: 60_000 });
       const t1 = store.issue({ workspaceId: 'ws-1', workspaceRoot: '/1', scopeFolder: '', excludedFolders: [] });
@@ -463,6 +473,16 @@ describe('workspace-file-stream', () => {
       await fs.writeFile(path.join(tmpDir, 'real.html'), 'hello');
       await fs.symlink(path.join(tmpDir, 'real.html'), path.join(tmpDir, 'link.html'));
       await expect(openScopedViewFile(tmpDir, ['link.html'])).rejects.toThrow(ViewNotFoundError);
+    });
+
+    it('does not call a file missing when the computer is out of open files', async () => {
+      const busy = Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+      const spy = vi.spyOn(fsSafety, 'assertNoLinkedPathComponents').mockRejectedValueOnce(busy);
+      try {
+        await expect(openScopedViewFile(tmpDir, ['any.html'])).rejects.toBe(busy);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('throws ViewNotFoundError if file is swapped for a symlink right before handle stat verification', async () => {
