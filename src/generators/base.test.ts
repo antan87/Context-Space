@@ -231,8 +231,7 @@ describe('buildContextContent', () => {
       // pointer said "skim the headings", which costs the entire file to do.
       const content = await buildContextContent(ctxFor({}));
 
-      expect(content).toContain('`###` heading');
-      expect(content).toContain('not the whole file');
+      expect(content).toContain('do not read it whole');
     });
 
     it('searches the knowledge with the command first, so it works without MCP, and offers MCP as the other way', async () => {
@@ -284,36 +283,20 @@ describe('buildContextContent', () => {
       );
     });
 
-    it('instructs agents to leave notes on commits with ctxspace note', async () => {
+    it('names the note command for what to know about a commit', async () => {
       const content = await buildContextContent(ctxFor({}));
 
-      expect(content).toContain(
-        'After a merge, pull or rebase that needed decisions or went wrong, or when you find something in a commit (yours or someone else\'s), leave a note on it with `ctxspace note <commit> "<what happened and what to check>"`.',
-      );
+      expect(content).toContain('`ctxspace note <commit> "<what happened and what to check>"`');
     });
 
-    it('tells every AI to answer how-it-works questions in explain/ and keep the answer true', async () => {
+    it('says that every command explains itself, so the details stay in the command help', async () => {
+      expect(await buildContextContent(ctxFor({}))).toContain('Every command explains itself with `--help`.');
+    });
+
+    it('leaves out what an assistant is told already: its skills, and what the screen tools do', async () => {
       const content = await buildContextContent(ctxFor({}));
 
-      expect(content).toContain(
-        'When someone asks how something works, answer in `explain/<topic>.md` so it shows on the Board as cards (skill `contextspace-explain`); when you change code an answer points at, update the answer.',
-      );
-    });
-
-    it('drops the explain line when the workspace left the explain skill out, and keeps it otherwise', async () => {
-      const ws = path.join(dir, 'ws');
-      await fs.mkdir(ws, { recursive: true });
-      const line = 'answer in `explain/<topic>.md`';
-      expect(await buildContextContent(ctxFor({}))).toContain(line);
-      await fs.mkdir(path.join(ws, '.contextspace'), { recursive: true });
-      const save = (config: object) => fs.writeFile(path.join(ws, '.contextspace', 'skills.json'), JSON.stringify({ schemaVersion: 2, revision: 3, enabledSkills: [], enabledCategories: [], ...config }));
-      await save({ disabledSkills: ['standup'] });
-      expect(await buildContextContent(ctxFor({}))).toContain(line);
-      await save({ disabledSkills: ['contextspace-explain'] });
-      const without = await buildContextContent(ctxFor({}));
-      expect(without).not.toContain(line);
-      expect(without).not.toContain('contextspace-explain');
-      expect(without).toContain('leave a note on it with');
+      for (const text of ['.agents/skills', 'contextspace-explain', 'annotate_document', 'suggest_next']) expect(content, text).not.toContain(text);
     });
 
     it('names repos that carry their own instructions, which override these', async () => {
@@ -381,14 +364,10 @@ describe('buildContextContent', () => {
       expect(mentions[0]).toContain('end your turn');
     });
 
-    it('points agents at the screen tools in one line, saying they only show things, with a fallback when MCP is absent', async () => {
+    it('points agents at the tool that shows something beside the chat, in one line', async () => {
       const content = await buildContextContent(ctxFor({}));
 
-      const mentions = content.split('\n').filter((line) => line.includes('show_in_reader'));
-      expect(mentions).toHaveLength(1);
-      for (const tool of ['annotate_document', 'suggest_next']) expect(mentions[0]).toContain(tool);
-      expect(mentions[0]).toContain('only show things');
-      expect(mentions[0]).toContain('No MCP');
+      expect(content.split('\n').filter((line) => line.includes('show_in_reader'))).toHaveLength(1);
     });
 
     it('tells every AI tool the plan is PLAN.md, edited directly, in a few lines', async () => {
@@ -473,14 +452,14 @@ describe('buildContextContent', () => {
 
     it('keeps its own cap: the longest titles of the longest type, with a repo label, still fit', () => {
       // A title is at most 60 characters (core/knowledge/knowledge MAX_TITLE_CHARS) and a repo name is cut at 20, so this is the
-      // largest the section can be. Without repo labels it is under 2100.
+      // largest the section can be. Without repo labels it is under 1100.
       const longest = (repo?: string): KnowledgeLesson => ({ title: 'x'.repeat(60), type: 'assumption', ...(repo ? { repo } : {}) });
       const own = renderLessonsSection(Array.from({ length: LESSONS_MAX + 10 }, () => longest()));
       const labelled = renderLessonsSection(Array.from({ length: LESSONS_MAX + 10 }, () => longest('r'.repeat(40))));
 
-      expect(own.length).toBeLessThan(2100);
-      expect(labelled.length).toBeLessThan(2700);
-      expect(labelled.split('\n').length).toBeLessThan(35);
+      expect(own.length).toBeLessThan(1100);
+      expect(labelled.length).toBeLessThan(1450);
+      expect(labelled.split('\n').length).toBeLessThan(20);
     });
   });
 
@@ -498,10 +477,11 @@ describe('buildContextContent', () => {
       const plan = renderPlanFileInstructions();
       const lessons = renderLessonsSection(ctx.lessons);
       expect(content.split('\n').length - plan.split('\n').length - lessons.split('\n').length + 1).toBeLessThan(40);
-      // 1600 until the request_user_input pointer was added, 1800 until the
-      // screen-tool pointer, then 2000 until the commit-note pointer, then 2200
-      // until the explain pointer. Agents need a short line each to know those tools exist.
-      expect(content.length - plan.length - lessons.length).toBeLessThan(2450);
+      // It grew to 2450, one useful line at a time. What a command does is in its own help now, so a new pointer is a few
+      // words, and its details go there.
+      expect(content.length - plan.length - lessons.length).toBeLessThan(2100);
+      const moved = renderPlanFileInstructions(true);
+      expect(moved.length).toBeLessThan(1000);
       expect(plan.split('\n').length).toBeLessThan(10);
       expect(plan.length).toBeLessThan(1400);
     });
