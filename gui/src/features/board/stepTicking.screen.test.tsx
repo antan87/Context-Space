@@ -55,12 +55,12 @@ const threeSteps = [step('Write the CSV writer'), step('Background job queue for
 
 it('ticking a step sends it, moves it to what was just finished, and counts on the card', async () => {
   showBoard(threeSteps);
-  await expect.element(areaCard).toHaveTextContent('0 of 3 steps');
+  await expect.element(areaCard).toMatchTextContent('0 of 3 steps');
   await areaCard.click();
   await expect.element(tickBox('write-the-csv-writer')).toHaveAttribute('aria-checked', 'false');
   await tickBox('write-the-csv-writer').click();
-  await expect.element(group(/^Just finished/)).toHaveTextContent('Write the CSV writer');
-  await expect.element(group(/^Open steps/)).not.toHaveTextContent('Write the CSV writer');
+  await expect.element(group(/^Just finished/)).toMatchTextContent('Write the CSV writer');
+  await expect.element(group(/^Open steps/)).not.toMatchTextContent('Write the CSV writer');
   expect(sent).toEqual([{ key: 'write-the-csv-writer', done: true }]);
 });
 
@@ -70,14 +70,14 @@ it('unticking a finished step moves it back to the open ones', async () => {
   await showEntry('row:step:write-the-csv-writer');
   await expect.element(tickBox('write-the-csv-writer')).toHaveAttribute('aria-checked', 'true');
   await tickBox('write-the-csv-writer').click();
-  await expect.element(group(/^Open steps/)).toHaveTextContent('Write the CSV writer');
+  await expect.element(group(/^Open steps/)).toMatchTextContent('Write the CSV writer');
   await expect.element(group(/^Just finished/)).not.toBeInTheDocument();
   expect(sent).toEqual([{ key: 'write-the-csv-writer', done: false }]);
 });
 
 it.each([[0, '0 of 3 steps'], [1, '1 of 3 steps'], [3, '3 of 3 steps']])('the card shows how far its steps are with %i done', async (done, words) => {
   showBoard(threeSteps.map((item, index) => ({ ...item, done: index < done })));
-  await expect.element(areaCard).toHaveTextContent(words);
+  await expect.element(areaCard).toMatchTextContent(words);
   const bar = areaCard.css('.bg-muted > span').element();
   const track = bar.parentElement!.getBoundingClientRect().width;
   await expect.poll(() => bar.getBoundingClientRect().width / track).toBeCloseTo(done / 3, 1);
@@ -87,9 +87,9 @@ it('running a check shows that it passed, and on which commit', async () => {
   showBoard(threeSteps);
   await areaCard.click();
   await showEntry('row:why');
-  await expect.element(area).toHaveTextContent('Check configured');
+  await expect.element(area).toMatchTextContent('Check configured');
   await area.getByTestId('run-check-reports-export-to-csv').click();
-  await expect.element(area).toHaveTextContent('Check passed on a91f2e0');
+  await expect.element(area).toMatchTextContent('Check passed on a91f2e0');
   expect(sent).toEqual([{ check: 'reports-export-to-csv' }]);
 });
 
@@ -98,7 +98,7 @@ it('a tick that could not be saved says so, and the step stays open', async () =
   showBoard(threeSteps);
   await areaCard.click();
   await tickBox('write-the-csv-writer').click();
-  await expect.element(area.getByRole('alert')).toHaveTextContent('Failed to update step: database locked.');
+  await expect.element(area.getByRole('alert')).toMatchTextContent('Failed to update step: database locked.');
   await expect.element(tickBox('write-the-csv-writer')).toHaveAttribute('aria-checked', 'false');
   await expect.element(area.css('[data-story-entry="row:step:write-the-csv-writer"]')).toBeVisible();
 });
@@ -109,7 +109,7 @@ it('a check that could not run says why', async () => {
   await areaCard.click();
   await showEntry('row:why');
   await area.getByTestId('run-check-reports-export-to-csv').click();
-  await expect.element(area.getByRole('alert')).toHaveTextContent('Check execution failed: process timed out.');
+  await expect.element(area.getByRole('alert')).toMatchTextContent('Check execution failed: process timed out.');
 });
 
 it('a finished step shown large says its whole text and its state, with no dialog and no thread', async () => {
@@ -117,7 +117,7 @@ it('a finished step shown large says its whole text and its state, with no dialo
   showBoard([step(text, true), step('Background job queue for large exports')]);
   await areaCard.click();
   const large = await showEntry(`row:step:${step(text).key}`);
-  await expect.element(large.css('header > h2')).toHaveTextContent(text);
+  await expect.element(large.css('header > h2')).toMatchTextContent(text);
   await expect.element(large.getByText('Done', { exact: true })).toBeVisible();
   expect(page.getByTestId('step-detail-dialog').query()).toBeNull();
   expect(area.css('.board-flow[data-thread-active="true"]').query()).toBeNull();
@@ -129,8 +129,8 @@ it('a step shown large keeps the formatting and links of its line, and its tick 
   await areaCard.click();
   await showEntry(`row:step:${step(text).key}`);
   const line = area.getByRole('region', { name: 'In the plan' });
-  await expect.element(line.css('code')).toHaveTextContent('parser.ts');
-  await expect.element(line.css('strong')).toHaveTextContent('high throughput');
+  await expect.element(line.css('code')).toMatchTextContent('parser.ts');
+  await expect.element(line.css('strong')).toMatchTextContent('high throughput');
   await expect.element(line.getByRole('link', { name: 'specs' })).toHaveAttribute('href', expect.stringMatching(/^https:\/\/example\.com\/?$/));
   await tickBox(step(text).key).click();
   await expect.poll(() => sent).toEqual([{ key: step(text).key, done: false }]);
