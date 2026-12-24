@@ -34,7 +34,8 @@ function plannedWork(repo: RepoFinishReport): string {
   return [
     repo.wouldCommit ? `commit${repo.changedFiles ? ` ${count(repo.changedFiles, 'file')}` : ''} on ${repo.branch}` : null,
     repo.wouldPush ? `push ${repo.branch} → ${remoteLabel(repo.remoteUrl)}` : null,
-    repo.wouldOpenPr ? `open a pull request${base}` : repo.prUrl ? null : repo.compareUrl ? 'PR link' : null,
+    repo.prError ? `cannot tell whether there is a pull request — ${repo.prError}` : null,
+    repo.wouldOpenPr ? `open a pull request${base}` : repo.prUrl || repo.prError ? null : repo.compareUrl ? 'PR link' : null,
     repo.error ?? null,
   ].filter(Boolean).join('; ') || 'nothing to do';
 }
@@ -70,7 +71,7 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
   const setReason = (value: string) => patchDraft({ reason: value });
   const [busy, setBusy] = useState<null | 'verify' | 'preview' | 'finish'>(null);
   const [error, setError] = useState<string | null>(null);
-  const [lookedAt, setPreview] = useState<(FinishReport & { withPrs: boolean }) | null>(null);
+  const [lookedAt, setPreview] = useState<(FinishReport & { withPrs: boolean; withMessage: boolean }) | null>(null);
   const [result, setResult] = useState<FinishReport | null>(null);
 
   const policy = progression.data;
@@ -79,10 +80,11 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
     ? lastFinish.data
     : null;
   const overrideReady = overriding && reason.trim().length >= MIN_REASON;
-  // A preview for another choice about pull requests shows other work than Finish would do.
-  const preview = lookedAt?.withPrs === createPrs ? lookedAt : null;
+  // A preview for another choice about pull requests, or made before there was a commit message, shows other work than Finish would do.
+  const hasMessage = message.trim().length > 0;
+  const preview = lookedAt?.withPrs === createPrs && lookedAt.withMessage === hasMessage ? lookedAt : null;
   const reviewed = Object.fromEntries((preview?.repos ?? []).flatMap((repo) => (repo.reviewed ? [[repo.name, repo.reviewed]] : [])));
-  const canPreview = Boolean(policy) && (policy!.ready || overrideReady) && (!needsMessage || message.trim().length > 0);
+  const canPreview = Boolean(policy) && (policy!.ready || overrideReady) && (!needsMessage || hasMessage);
 
   const refresh = async () => {
     onGitChanged();
@@ -119,7 +121,7 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
       return;
     }
     if (dryRun) {
-      setPreview({ ...outcome.data, withPrs: createPrs });
+      setPreview({ ...outcome.data, withPrs: createPrs, withMessage: hasMessage });
       setResult(null);
       return;
     }
@@ -214,9 +216,14 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
               {r.prUrl && <> · <a className="underline" href={r.prUrl} target="_blank" rel="noreferrer">pull request</a></>}
               {r.baseMoved && (
                 <span className="block pl-3 text-muted-foreground">
-                  {r.baseBranch} has {count(r.baseMoved.commits, 'commit')} that are not in this branch
-                  {r.baseMoved.files.length > 0 && `, and changed ${r.baseMoved.files.length > 3
+                  {r.baseBranch} has {count(r.baseMoved.commits, 'commit')} that this branch does not have
+                  {!r.baseMoved.files ? '. Whether they change the same files cannot be told here' : r.baseMoved.files.length > 0 && `, and changed ${r.baseMoved.files.length > 3
                     ? `${count(r.baseMoved.files.length, 'file')} that you changed too` : `${r.baseMoved.files.join(', ')} too`}`}
+                </span>
+              )}
+              {r.baseUnread && (
+                <span className="block pl-3 text-muted-foreground">
+                  The remote gave no answer about {r.baseBranch}, so it may have newer commits
                 </span>
               )}
             </li>

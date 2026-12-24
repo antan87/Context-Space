@@ -435,19 +435,34 @@ export async function getRemoteUrl(
   }
 }
 
+/** Where a push to origin goes: its own push addresses when it has them. Null without a remote. */
+export async function pushDestinations(repoPath: string): Promise<string[] | null> {
+  const { stdout, exitCode } = await execa('git', ['remote', 'get-url', '--push', '--all', 'origin'], { cwd: repoPath, reject: false });
+  const urls = stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  return exitCode === 0 && urls.length > 0 ? urls : null;
+}
+
 /**
  * Pushes the current branch to origin, setting the upstream on first push.
  *
  * @param repoPath   - Absolute path to the repo root.
  * @param branchName - Branch to push.
+ * @param commit     - Push up to exactly this commit, whatever the branch is on by then.
  * @returns `{ success, message }`.
  */
 export async function pushRepo(
   repoPath: string,
   branchName: string,
+  commit?: string,
 ): Promise<{ success: boolean; message: string }> {
   try {
-    await execa('git', ['push', '-u', 'origin', branchName], { cwd: repoPath });
+    if (commit) {
+      await execa('git', ['push', 'origin', `${commit}:refs/heads/${branchName}`], { cwd: repoPath });
+      // `-u` works for a branch only.
+      await execa('git', ['branch', `--set-upstream-to=origin/${branchName}`, branchName], { cwd: repoPath, reject: false });
+    } else {
+      await execa('git', ['push', '-u', 'origin', branchName], { cwd: repoPath });
+    }
     return { success: true, message: `Pushed ${branchName} to origin` };
   } catch (error) {
     return { success: false, message: errText(error).split('\n')[0] };
@@ -462,18 +477,40 @@ export async function remoteBranchHead(repoPath: string, branchName: string): Pr
   return stdout.split(/\s/)[0] || null;
 }
 
-/** Whether HEAD is the commit that was looked at, or the one commit just made on top of it. */
-export async function isHeadAt(repoPath: string, headSha: string, committed: boolean): Promise<boolean> {
-  const { stdout } = await execa('git', ['rev-parse', committed ? 'HEAD^' : 'HEAD'], { cwd: repoPath, reject: false });
-  return stdout.trim() === headSha;
+/** The commit HEAD is on. */
+export async function headCommit(repoPath: string): Promise<string | null> {
+  const { stdout, exitCode } = await execa('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: repoPath, reject: false });
+  return exitCode === 0 ? stdout.trim() : null;
 }
 
 /**
- * How far a branch and its base branch at origin are apart, as of the last fetch. `files` are those that both sides changed.
- * Null when origin's base branch is not known here.
+ * The commit to push when a repository still holds only what was looked at: that commit itself, or the one just made on top
+ * of it with exactly the content seen then. Null when someone committed or edited in between. An untracked file that may
+ * hold a secret was seen, but is never committed.
+ */
+export async function reviewedCommit(repoPath: string, seen: { headSha: string; contentTree: string }, committed: boolean): Promise<string | null> {
+  const head = await headCommit(repoPath);
+  if (!head || !committed) return head === seen.headSha ? head : null;
+  try {
+    const { stdout: parents } = await execa('git', ['rev-parse', `${head}^@`], { cwd: repoPath });
+    if (parents.trim() !== seen.headSha) return null;
+    const { stdout } = await execa('git', ['diff-tree', '-r', '-z', '--no-renames', '--name-status', seen.contentTree, head], { cwd: repoPath });
+    const fields = stdout.split('\0').filter(Boolean);
+    for (let i = 0; i < fields.length; i += 2) {
+      if (fields[i] !== 'D' || !isSensitiveFile(fields[i + 1] ?? '')) return null;
+    }
+    return head;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How far a branch and its base branch at origin are apart, as of the last fetch. `files` are those that both sides changed,
+ * or undefined when that cannot be told, as in a shallow clone. Null when origin's base branch is not known here.
  */
 export async function compareWithBase(repoPath: string, baseBranch: string, uncommitted: readonly string[] = []): Promise<{
-  headSha: string; baseSha: string; ahead: number; behind: number; files: string[];
+  headSha: string; baseSha: string; ahead: number; behind: number; files?: string[];
 } | null> {
   const base = `refs/remotes/origin/${baseBranch}`;
   const run = async (...args: string[]) => (await execa('git', args, { cwd: repoPath })).stdout;
@@ -483,9 +520,13 @@ export async function compareWithBase(repoPath: string, baseBranch: string, unco
     const [headSha = '', baseSha = ''] = shas.trim().split(/\s+/);
     if (!behind) return { headSha, baseSha, ahead, behind, files: [] };
     const names = (text: string) => text.split('\0').filter(Boolean);
-    const [here, there] = await Promise.all([run('diff', '--name-only', '-z', `${base}...HEAD`), run('diff', '--name-only', '-z', `HEAD...${base}`)]);
-    const mine = new Set([...names(here), ...uncommitted]);
-    return { headSha, baseSha, ahead, behind, files: names(there).filter((file) => mine.has(file)) };
+    try {
+      const [here, there] = await Promise.all([run('diff', '--name-only', '-z', `${base}...HEAD`), run('diff', '--name-only', '-z', `HEAD...${base}`)]);
+      const mine = new Set([...names(here), ...uncommitted]);
+      return { headSha, baseSha, ahead, behind, files: names(there).filter((file) => mine.has(file)) };
+    } catch {
+      return { headSha, baseSha, ahead, behind };
+    }
   } catch {
     return null;
   }

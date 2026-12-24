@@ -13,8 +13,11 @@
  * a pull request that could not be opened is looked for before another is made.
  */
 
+import { createHash } from 'node:crypto';
+
 import { getWorkspaceStatusReport, type RepoStatusReport, type WorkspaceStatusReport } from './status.js';
 import { commitWorkspace } from './commit.js';
+import { fetchDefaultBranch } from './merge-detection.js';
 import { referenceRepoMessage } from '../workspace/edit-policy.js';
 import {
   evaluateProgression,
@@ -27,7 +30,7 @@ import { loadWorkspaceState, mutateWorkspaceState } from '../workspace/workspace
 import { assertWorkspaceActive } from '../workspace/archive-guard.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
 import { captureRepositorySnapshot } from '../workspace/verify.js';
-import { compareWithBase, isHeadAt, pushRepo, remoteBranchHead } from '../../utils/multi-git.js';
+import { compareWithBase, headCommit, pushDestinations, pushRepo, remoteBranchHead, reviewedCommit } from '../../utils/multi-git.js';
 import { detectGh, createPrWithGh, findPrWithGh, parseRemoteUrl, buildCompareUrl } from '../../utils/pr.js';
 import type { FinishRecord, VerificationOverrideRecord } from '../../types.js';
 import type { FinishReport, RepoFinishReport } from '../../shared/delivery.js';
@@ -62,40 +65,53 @@ function needsPush(repo: RepoStatusReport, committed: boolean): boolean {
   return committed || repo.ahead === null || (repo.ahead ?? 0) > 0;
 }
 
-/** A repository as it can be looked at: its commit, its content with uncommitted changes, and the branch it goes to. */
+/**
+ * A repository as it can be looked at: its commit, its content with uncommitted changes, and where it goes. The base branch
+ * is read from the remote first. When that fails, what is known here counts, marked as such.
+ */
 async function lookAt(repo: RepoStatusReport) {
-  const [snapshot, base] = await Promise.all([
+  const baseRead = !repo.remoteUrl || await fetchDefaultBranch(repo.path, repo.defaultBranch) === null;
+  const [snapshot, base, destinations] = await Promise.all([
     captureRepositorySnapshot(repo.path),
     compareWithBase(repo.path, repo.defaultBranch, repo.changedFiles.map((file) => file.path)),
+    pushDestinations(repo.path),
   ]);
-  return { headSha: snapshot.headSha, base, reviewed: [snapshot.headSha, snapshot.contentTree, base?.baseSha ?? 'none'].join('.') };
+  const goesTo = createHash('sha256')
+    .update(JSON.stringify([base?.baseSha ?? null, baseRead, repo.defaultBranch, repo.expectedBranch, destinations])).digest('hex');
+  return { headSha: snapshot.headSha, base, baseRead, destinations, reviewed: [snapshot.headSha, snapshot.contentTree, goesTo].join('.') };
+}
+
+/** The commit and content in what a dry run said was looked at. */
+function seenIn(reviewed: string): { headSha: string; contentTree: string } {
+  const [headSha = '', contentTree = ''] = reviewed.split('.');
+  return { headSha, contentTree };
 }
 
 /**
  * Pushes a branch. A push that failed may still have arrived, when only its answer was lost, so the remote is asked. When it
  * did, pushing again sends nothing and lets this side know.
  */
-async function pushAndCheck(repo: RepoStatusReport): Promise<Pick<RepoFinishReport, 'pushed' | 'error' | 'pushUnknown'>> {
-  const result = await pushRepo(repo.path, repo.expectedBranch);
+async function pushAndCheck(repo: RepoStatusReport, commit?: string): Promise<Pick<RepoFinishReport, 'pushed' | 'error' | 'pushUnknown'>> {
+  const result = await pushRepo(repo.path, repo.expectedBranch, commit);
   if (result.success) return { pushed: true };
   try {
     const there = await remoteBranchHead(repo.path, repo.expectedBranch);
-    if (!there || !(await isHeadAt(repo.path, there, false))) return { pushed: false, error: result.message };
+    if (!there || there !== (commit ?? await headCommit(repo.path))) return { pushed: false, error: result.message };
   } catch {
     return { pushed: false, pushUnknown: true, error: `the push may have arrived, but the remote gives no answer: ${result.message}` };
   }
-  await pushRepo(repo.path, repo.expectedBranch);
+  await pushRepo(repo.path, repo.expectedBranch, commit);
   return { pushed: true };
 }
 
 /** Finds the branch's pull request, or opens one. After a failure it looks again: only the answer may have been lost. */
 async function openPr(repo: RepoStatusReport, headSha: string | null | undefined, title: string, body: string): Promise<Pick<RepoFinishReport, 'prUrl' | 'prError'>> {
-  const known = await findPrWithGh(repo.path, repo.expectedBranch, headSha);
+  const known = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, headSha);
   if (known?.url) return { prUrl: known.url };
   if (known?.error) return { prError: known.error };
   const made = await createPrWithGh(repo.path, { base: repo.defaultBranch, head: repo.expectedBranch, title, body });
   if (made.url) return { prUrl: made.url };
-  const after = await findPrWithGh(repo.path, repo.expectedBranch, headSha);
+  const after = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, headSha);
   return after?.url ? { prUrl: after.url } : { prError: made.error ?? 'the pull request could not be opened' };
 }
 
@@ -191,7 +207,7 @@ export async function finishWorkspace(
   // ── Dry run: preview every effect, change nothing ────────────────────────
   if (options.dryRun) {
     const canOpenPrs = await ghIsReady(options.createPrs);
-    for (const repo of actionable) {
+    await Promise.all(actionable.map(async (repo) => {
       const rep = reports.get(repo.name)!;
       rep.wouldCommit = repo.dirty && Boolean(options.message?.trim());
       if (repo.dirty && !options.message?.trim()) rep.error = 'uncommitted changes and no commit message provided';
@@ -202,18 +218,21 @@ export async function finishWorkspace(
         rep.compareUrl = buildCompareUrl(remote, repo.defaultBranch, repo.expectedBranch) ?? undefined;
       }
       try {
-        const { headSha, base: target, reviewed } = await lookAt(repo);
+        const { headSha, base: target, baseRead, destinations, reviewed } = await lookAt(repo);
         Object.assign(rep, { headSha, reviewed, baseBranch: repo.defaultBranch, changedFiles: repo.changedFiles.length });
+        if (destinations) rep.remoteUrl = destinations[0]!;
+        if (!baseRead) rep.baseUnread = true;
         if (target?.behind) rep.baseMoved = { commits: target.behind, files: target.files };
         if (canOpenPrs && takesPr(repo) && !rep.error && (rep.wouldPush || isOnRemote(repo)) && (rep.wouldCommit || target?.ahead !== 0)) {
-          const known = await findPrWithGh(repo.path, repo.expectedBranch, rep.wouldCommit ? null : headSha);
-          if (known?.url) rep.prUrl = known.url;
+          const known = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, rep.wouldCommit ? null : headSha);
+          if (known.url) rep.prUrl = known.url;
+          else if (known.error) rep.prError = known.error;
           else rep.wouldOpenPr = true;
         }
       } catch (error) {
         rep.error ??= `its state cannot be read: ${error instanceof Error ? error.message : String(error)}`;
       }
-    }
+    }));
     return {
       ...base,
       blocked: false,
@@ -225,11 +244,14 @@ export async function finishWorkspace(
 
   // ── Still what was looked at? Asked for every repo before anything is done in one ──
   if (options.reviewed) {
-    const changedSince: string[] = [];
-    for (const repo of actionable) {
-      const now = await lookAt(repo).catch(() => null);
-      if (!now || now.reviewed !== options.reviewed[repo.name]) changedSince.push(repo.name);
-    }
+    const { reviewed } = options;
+    // A repository that was looked at and can no longer be finished, as on another branch, has changed too.
+    const names = new Set([...actionable.map((repo) => repo.name), ...Object.keys(reviewed)]);
+    const same = await Promise.all([...names].map(async (name) => {
+      const repo = actionable.find((candidate) => candidate.name === name);
+      return repo !== undefined && (await lookAt(repo).catch(() => null))?.reviewed === reviewed[name];
+    }));
+    const changedSince = [...names].filter((_, i) => !same[i]);
     if (changedSince.length > 0) {
       return { ...base, blocked: true, changedSince, dryRun: false, repos: preflight.repos.map((r) => reports.get(r.name)!), safeToCleanup: false };
     }
@@ -293,11 +315,11 @@ export async function finishWorkspace(
 
     // Push when we committed, when the branch is ahead, or when it was never pushed.
     if (needsPush(repo, rep.committed)) {
-      // Someone (an agent, too) can commit while the repositories before this one are sent.
-      const lookedAt = options.reviewed?.[repo.name]?.split('.')[0];
-      if (lookedAt && !(await isHeadAt(repo.path, lookedAt, rep.committed))) {
-        rep.error = 'another commit was made here after you looked, so nothing was pushed';
-      } else Object.assign(rep, await pushAndCheck(repo));
+      // Someone (an agent, too) can edit or commit while the repositories before this one are sent.
+      const lookedAt = options.reviewed?.[repo.name];
+      const commit = lookedAt ? await reviewedCommit(repo.path, seenIn(lookedAt), rep.committed) : undefined;
+      if (commit === null) rep.error = 'its content is no longer what you looked at, so nothing was pushed. Preview again to see it';
+      else Object.assign(rep, await pushAndCheck(repo, commit));
       await persist('running');
     }
   }

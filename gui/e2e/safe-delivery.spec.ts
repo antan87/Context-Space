@@ -214,7 +214,7 @@ test.describe('finish', () => {
     await panel.getByRole('button', { name: 'Preview' }).click();
     const preview = panel.getByTestId('finish-preview');
     await expect(preview).toContainText('api at abc1234: commit 2 files on feat/deliver; push feat/deliver → github.com/o/api; open a pull request into main');
-    await expect(preview).toContainText('main has 3 commits that are not in this branch, and changed page.tsx too');
+    await expect(preview).toContainText('main has 3 commits that this branch does not have, and changed page.tsx too');
     await panel.getByRole('button', { name: 'Finish', exact: true }).click();
 
     await expect(panel.getByTestId('finish-result')).toContainText('Recorded reason: Hotfix approved by the owner');
@@ -257,6 +257,41 @@ test.describe('finish', () => {
     await finish.click();
     await expect(panel.getByTestId('finish-result')).toContainText('web: committed bbb2222, pushed, no pull request — GitHub is down');
     await expect(panel.getByTestId('finish-result')).toContainText('Finish again to retry the pull request.');
+  });
+
+  test('a preview from before there was a commit message has to be made again', async ({ page }) => {
+    await mockWorkspace(page);
+    let changesKnown = () => {};
+    const waiting = new Promise<void>((resolve) => { changesKnown = resolve; });
+    await page.route('**/api/workspace/deliver/repositories', async route => {
+      await waiting;
+      await route.fulfill({ json: { repositories } });
+    });
+    await page.route('**/api/workspace/deliver/finish', route => route.fulfill({ json: {
+      blocked: false, dryRun: true, safeToCleanup: false, policy: ready, repos: [
+        { ...planned[0], wouldCommit: false, wouldPush: false, wouldOpenPr: false, baseUnread: true, error: 'uncommitted changes and no commit message provided' },
+        { ...planned[1], prUrl: undefined, prError: 'HTTP 502', baseMoved: { commits: 1 } },
+      ],
+    } }));
+    await page.goto('/#/workspaces/deliver/changes');
+    await page.getByRole('button', { name: 'Finish…' }).click();
+    const panel = page.getByRole('region', { name: 'Finish work' });
+    const finish = panel.getByRole('button', { name: 'Finish', exact: true });
+    await panel.getByRole('button', { name: 'Preview' }).click();
+    const preview = panel.getByTestId('finish-preview');
+    await expect(preview).toContainText('The remote gave no answer about main, so it may have newer commits');
+    await expect(preview).toContainText('cannot tell whether there is a pull request — HTTP 502');
+    await expect(preview).toContainText('main has 1 commit that this branch does not have. Whether they change the same files cannot be told here');
+
+    changesKnown();
+    await panel.getByLabel('Commit message for remaining changes').fill('feat: deliver');
+    await expect(preview).toHaveCount(0);
+    await expect(finish).toBeDisabled();
+    await panel.getByRole('button', { name: 'Preview' }).click();
+    await expect(finish).toBeEnabled();
+    // Other words for the same commit are the same work.
+    await panel.getByLabel('Commit message for remaining changes').fill('feat: deliver it');
+    await expect(finish).toBeEnabled();
   });
 
   test('after a restart the partial finish is shown and resumed', async ({ page }) => {

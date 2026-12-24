@@ -13,6 +13,7 @@ import { isolateWorkspaceRepo } from '../../workspaces/isolate.js';
 import { evaluateProgression } from '../plan/progression-policy.js';
 import { verifyWorkspace } from '../workspace/verify.js';
 import { saveFeatureConfig } from '../workspace/workspace.js';
+import { compareWithBase } from '../../utils/multi-git.js';
 
 const git = async (cwd: string, ...args: string[]) => (await execa('git', args, { cwd })).stdout.trim();
 const posix = process.platform !== 'win32';
@@ -32,12 +33,13 @@ const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
 const repo = path.basename(process.cwd());
 const value = (name) => args[args.indexOf(name) + 1];
 if (args[0] === '--version' || args[0] === 'auth') process.exit(0);
+if (args[1] === 'list' && fs.existsSync(path.join(root, 'no-gh-answer'))) { console.error('HTTP 502'); process.exit(1); }
 if (args[1] === 'list') {
-  console.log(JSON.stringify(all.filter((pr) => pr.repo === repo && pr.head === value('--head'))));
+  console.log(JSON.stringify(all.filter((pr) => pr.repo === repo && pr.head === value('--head') && pr.base === value('--base'))));
 } else if (args[1] === 'create') {
   const headRefOid = execFileSync('git', ['rev-parse', 'HEAD']).toString().trim();
   const url = 'https://github.com/o/' + repo + '/pull/' + (all.length + 1);
-  fs.writeFileSync(file, JSON.stringify([...all, { repo, head: value('--head'), url, state: 'OPEN', headRefOid, isCrossRepository: false }]));
+  fs.writeFileSync(file, JSON.stringify([...all, { repo, head: value('--head'), base: value('--base'), url, state: 'OPEN', headRefOid, isCrossRepository: false }]));
   if (fs.existsSync(path.join(root, 'lose-pr-answer'))) { fs.rmSync(path.join(root, 'lose-pr-answer')); console.error('connection reset'); process.exit(1); }
   console.log(url);
 }
@@ -107,14 +109,13 @@ async function look() {
   return { preview, reviewed: Object.fromEntries(preview.repos.map((repo) => [repo.name, repo.reviewed!])) };
 }
 
-/** Someone else gets a commit into a repository's main branch, and this side hears of it. */
+/** Someone else gets a commit into a repository's main branch. Nobody fetches it here. */
 async function advanceBase(name: string) {
   const other = path.join(root, `${name}-other`);
   await git(root, 'clone', remote(name), other);
   await fs.writeFile(path.join(other, 'page.txt'), 'theirs\n');
   await git(other, '-c', 'user.name=Other', '-c', 'user.email=other@example.com', 'commit', '-am', 'theirs');
   await git(other, 'push', 'origin', 'main');
-  await git(work(name), 'fetch', 'origin');
 }
 
 it.skipIf(!posix)('sends nothing anywhere when one repository changed after it was looked at, and the other keeps its evidence', { timeout: 60_000 }, async () => {
@@ -186,4 +187,75 @@ it.skipIf(!posix)('says it does not know when neither the push nor the remote an
   expect(second.repos[0]).toMatchObject({ pushed: true, prUrl: expect.any(String) });
   expect(await pushes()).toEqual(['api', 'web']);
   expect(await prs()).toHaveLength(2);
+});
+
+it.skipIf(!posix)('refuses everywhere when a repository goes somewhere else than was shown, or left its branch', { timeout: 60_000 }, async () => {
+  const first = await look();
+  const elsewhere = path.join(root, 'elsewhere.git');
+  await git(root, 'clone', '--bare', remote('api'), elsewhere);
+  await git(work('api'), 'remote', 'set-url', '--push', 'origin', elsewhere);
+  expect(await finishWorkspace(ws, { ...choice, reviewed: first.reviewed })).toMatchObject({ blocked: true, changedSince: ['api'] });
+  // The next look shows the address that is pushed to, not the one that is read from.
+  const second = await look();
+  expect(second.preview.repos[0]!.remoteUrl).toBe(elsewhere);
+
+  // The same content on another branch keeps its evidence, and still is not what was shown.
+  await git(work('web'), 'switch', '-c', 'feat/other');
+  expect(await finishWorkspace(ws, { ...choice, reviewed: second.reviewed })).toMatchObject({ blocked: true, changedSince: ['web'] });
+  expect(await pushes()).toEqual([]);
+  expect(await git(work('api'), 'log', '--format=%s')).toBe('initial');
+});
+
+it.skipIf(!posix)('does not push a commit that holds other content than was looked at', { timeout: 60_000 }, async () => {
+  // A secret beside the work is seen, stays out of the commit, and stops nothing.
+  await fs.writeFile(path.join(work('api'), '.env'), 'TOKEN=1\n');
+  await verifyWorkspace(ws, { allowDirty: true });
+  const { reviewed } = await look();
+  // The edit arrives between the check and the commit.
+  const hook = path.join(root, 'hosts', 'web', '.git', 'hooks', 'pre-commit');
+  await fs.mkdir(path.dirname(hook), { recursive: true });
+  await fs.writeFile(hook, '#!/bin/sh\necho late > page.txt\ngit add page.txt\n', { mode: 0o755 });
+  const { repos } = await finishWorkspace(ws, { ...choice, reviewed });
+  expect(repos).toMatchObject([
+    { name: 'api', committed: true, pushed: true },
+    { name: 'web', committed: true, pushed: false, error: expect.stringContaining('no longer what you looked at') },
+  ]);
+  expect(await pushes()).toEqual(['api']);
+  expect(await git(remote('api'), 'ls-tree', '--name-only', 'feat/two')).toBe('page.txt');
+  expect(await git(work('api'), 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/feat/two');
+});
+
+it.skipIf(!posix)('takes only a pull request into the same base that is open or merged, and says when GitHub gives no answer', { timeout: 60_000 }, async () => {
+  await fs.writeFile(path.join(root, 'no-gh-answer'), '');
+  const unknown = (await look()).preview.repos[0]!;
+  expect(unknown.prError).toContain('502');
+  expect(unknown.wouldOpenPr).toBeUndefined();
+  await fs.rm(path.join(root, 'no-gh-answer'));
+
+  await finishWorkspace(ws, { message: 'feat: two' });
+  const pr = async (repo: string, state: string, base: string) =>
+    ({ repo, head: 'feat/two', base, state, headRefOid: await git(work(repo), 'rev-parse', 'HEAD'), isCrossRepository: false });
+  await fs.writeFile(path.join(root, 'prs.json'), JSON.stringify([
+    { ...await pr('api', 'CLOSED', 'main'), url: 'https://github.com/o/api/pull/1' },
+    { ...await pr('web', 'OPEN', 'release'), url: 'https://github.com/o/web/pull/2' },
+  ]));
+  const { preview, reviewed } = await look();
+  expect(preview.repos.map((repo) => repo.wouldOpenPr)).toEqual([true, true]);
+  const made = await finishWorkspace(ws, { ...choice, reviewed });
+  expect(made.repos.map((repo) => repo.prUrl)).toEqual(['https://github.com/o/api/pull/3', 'https://github.com/o/web/pull/4']);
+
+  await fs.writeFile(path.join(root, 'prs.json'), JSON.stringify((await prs()).map((one: { state: string }) => (one.state === 'OPEN' ? { ...one, state: 'MERGED' } : one))));
+  expect((await look()).preview.repos.map((repo) => repo.prUrl)).toEqual(['https://github.com/o/api/pull/3', 'https://github.com/o/web/pull/4']);
+});
+
+it.skipIf(!posix)('still knows the base commit when a shallow clone cannot tell which files both sides changed', { timeout: 60_000 }, async () => {
+  const shallow = path.join(root, 'shallow');
+  await git(root, 'clone', '--depth', '1', `file://${remote('api')}`, shallow);
+  await advanceBase('api');
+  await git(shallow, '-c', 'user.name=Me', '-c', 'user.email=me@example.com', 'commit', '--allow-empty', '-m', 'mine');
+  await git(shallow, 'fetch', '--depth', '1', 'origin', '+refs/heads/main:refs/remotes/origin/main');
+  const compared = await compareWithBase(shallow, 'main');
+  expect(compared?.baseSha).toBe(await git(remote('api'), 'rev-parse', 'main'));
+  expect(compared?.behind).toBeGreaterThan(0);
+  expect(compared?.files).toBeUndefined();
 });

@@ -226,7 +226,7 @@ export interface RepoFinishReport {
   error?: string;
   /** The push gave no answer and the remote could not be asked: it may have arrived. Finishing again finds out. */
   pushUnknown?: boolean;
-  /** The branch is on the remote, but its pull request could not be opened. Finishing again tries only that. */
+  /** The branch is on the remote, but its pull request could not be opened. Finishing again tries only that. Dry run: it is not known whether there is one. */
   prError?: string;
   /** Dry run: the exact state that was looked at. Finish takes it back, and refuses when the repository is another one by then. */
   reviewed?: string;
@@ -236,8 +236,10 @@ export interface RepoFinishReport {
   changedFiles?: number;
   /** Dry run: the branch the work goes to. */
   baseBranch?: string;
-  /** Dry run: what the base branch got that this branch does not have, and which of the files changed here it touched. */
-  baseMoved?: { commits: number; files: string[] };
+  /** Dry run: what the base branch got that this branch does not have, and which of the files changed here it touched, when that can be told. */
+  baseMoved?: { commits: number; files?: string[] };
+  /** Dry run: the remote gave no answer about the base branch, so it may have more than is shown. */
+  baseUnread?: boolean;
   /** Dry run: whether a pull request would be opened. An open one is in `prUrl`. */
   wouldOpenPr?: boolean;
   /** Dry run: whether the remaining changes would be committed. */

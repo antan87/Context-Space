@@ -97,7 +97,7 @@ describe('finishWorkspace', () => {
     const result = await finishWorkspace('/ws', { message: 'wip' });
 
     expect(commit.commitWorkspace).toHaveBeenCalledWith('/ws', 'wip', { noPush: true, repos: ['api'] });
-    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat');
+    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat', undefined);
     expect(result.repos[0]).toMatchObject({ committed: true, commitHash: 'abc1234', pushed: true });
     expect(result.safeToCleanup).toBe(true);
   });
@@ -130,7 +130,7 @@ describe('finishWorkspace', () => {
 
     const result = await finishWorkspace('/ws', {});
 
-    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat');
+    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat', undefined);
     expect(result.repos[0].pushed).toBe(true);
   });
 
