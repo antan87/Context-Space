@@ -4,7 +4,7 @@ import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatM
 import { Card } from '../../design/index.js';
 import { AgentSign } from './AgentSign.js';
 import { MessageHandoffIcons } from './AgentMessageHandoffs.js';
-import { agentLook } from './agentLook.js';
+import { harnessLook, PLAIN_SIGN } from '../../harnesses/catalogue.js';
 import { MessageFiles } from './MessageFiles.js';
 import type { MessageHandoff } from './messageHandoff.js';
 
@@ -79,7 +79,7 @@ export const ChatMessage = memo(function ChatMessage({
   return reply ? (
     <Card
       render={<article aria-label={label} />}
-      className={`group rounded-card border-l-3 ${agentLook(agent).stripe} px-3.5 py-2.5 shadow-none ${rise}`}
+      className={`group rounded-card border-l-3 ${(harnessLook(agent) ?? PLAIN_SIGN).stripe} px-3.5 py-2.5 shadow-none ${rise}`}
     >
       {content}
     </Card>

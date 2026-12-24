@@ -1,4 +1,5 @@
 import { harnessName } from '../../components/icons/harnessNames.js';
+import { harnessLook } from '../../harnesses/catalogue.js';
 import type { LiveSessions } from '../chat/liveSessions.js';
 import type { Feature, WorkspaceStatus } from '../../types.js';
 import { focusOf } from '../plan/focus.js';
@@ -147,7 +148,7 @@ export function workspaceStatusLine(plan: PlanProgressInput | undefined, { error
     return questions ? `Waiting for you · ${questions} ${questions === 1 ? 'question' : 'questions'}` : 'Waiting for you';
   }
   if (live?.state === 'working') {
-    const who = live.targets.map(target => target === 'claude' ? 'Claude' : harnessName(target)).join(' and ') || 'AI';
+    const who = live.targets.map(target => harnessLook(target)?.name ?? harnessName(target)).join(' and ') || 'AI';
     return inlineWorkingProgress && progress && progress.total > 0
       ? `${who} working · ${progress.text}`
       : `${who} working`;

@@ -1,6 +1,6 @@
 import { SessionActivity } from './SessionActivity.js';
 import { SessionKind, mainSessionFor } from './SessionKind.js';
-import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { chatPath } from '../chat/chatRoute.js';
 import {
@@ -14,14 +14,13 @@ import {
   ArrowUpDown,
   Check,
 } from 'lucide-react';
-import { BsOpenai } from 'react-icons/bs';
-import { SiClaude, SiGithubcopilot } from 'react-icons/si';
-import { AntigravityIcon } from '../../components/icons/AntigravityIcon.js';
-import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
+import { harnessName } from '../../components/icons/HarnessIcon.js';
+import { HARNESSES_IN_ORDER, harnessLook, type HarnessId } from '../../harnesses/catalogue.js';
+import { HarnessTile } from '../../harnesses/HarnessTile.js';
 import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
 
-import type { AIAssistant, AISession, Feature } from '../../types.js';
-import { openDesktopSession } from './openDesktopSession.js';
+import type { AISession, Feature } from '../../types.js';
+import { openDesktopSession, resumeCommand } from './openDesktopSession.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../components/ui/menu.js';
@@ -68,15 +67,8 @@ export function matchesSessionQuery(
   if (!q) return true;
 
   const ast = session.assistant?.toLowerCase() ?? '';
-  const vendorAliases = ast === 'antigravity'
-    ? 'google antigravity agy'
-    : ast === 'claude'
-    ? 'claude code anthropic'
-    : ast === 'codex'
-    ? 'openai codex'
-    : ast === 'copilot'
-    ? 'github copilot microsoft'
-    : ast;
+  const look = harnessLook(ast);
+  const vendorAliases = look ? `${look.product} ${look.aliases.join(' ')}`.toLowerCase() : ast;
 
   const hName = harness?.name?.toLowerCase() ?? '';
   const hCli = harness?.cliCommand?.toLowerCase() ?? '';
@@ -88,62 +80,6 @@ export function matchesSessionQuery(
   const hay = `${title} ${id} ${ast} ${vendorAliases} ${knownHarnessName} ${hName} ${hCli}`;
   return hay.includes(q);
 }
-
-const getResumeCliCommand = (assistant: string, sessionId: string): string => {
-  switch (assistant) {
-    case 'antigravity':
-      return `agy --conversation ${sessionId}`;
-    case 'claude':
-      return `claude --resume ${sessionId}`;
-    case 'codex':
-      return `codex resume ${sessionId}`;
-    case 'copilot':
-      return `copilot --resume ${sessionId}`;
-    case 'cursor':
-      return `cursor-agent --resume ${sessionId}`;
-    case 'pi':
-      return `pi --session ${sessionId}`;
-    default:
-      return `agy --conversation ${sessionId}`;
-  }
-};
-
-const renderAssistantIcon = (ast: string) => {
-  switch (ast) {
-    case 'antigravity':
-      return (
-        <span className="grid size-5.5 place-items-center rounded-md bg-card border border-border/80 shadow-2xs p-0.5 shrink-0" title="Google Antigravity">
-          <AntigravityIcon className="size-3.5" />
-        </span>
-      );
-    case 'claude':
-      return (
-        <span className="grid size-5.5 place-items-center rounded-md bg-[#D97757] text-white font-bold text-[9px] shadow-2xs shrink-0" title="Claude Code">
-          <SiClaude className="size-2.5" />
-        </span>
-      );
-    case 'codex':
-      return (
-        <span className="grid size-5.5 place-items-center rounded-md bg-foreground text-background font-bold text-[9px] shadow-2xs shrink-0" title="OpenAI Codex">
-          <BsOpenai className="size-2.5" />
-        </span>
-      );
-    case 'copilot':
-      return (
-        <span className="grid size-5.5 place-items-center rounded-md bg-gradient-to-tr from-purple-600 via-indigo-500 to-blue-600 text-white font-bold text-[9px] shadow-2xs shrink-0" title="GitHub Copilot">
-          <SiGithubcopilot className="size-2.5" />
-        </span>
-      );
-    case 'pi':
-      return (
-        <span className="grid size-5.5 place-items-center rounded-md bg-muted border border-border/80 shadow-2xs p-0.5 shrink-0" title="Pi">
-          <HarnessIcon harness="pi" className="size-3.5" />
-        </span>
-      );
-    default:
-      return null;
-  }
-};
 
 export const SessionHistory: React.FC<SessionHistoryProps> = ({
   ws,
@@ -162,7 +98,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
   const aiDetect = useAiDetect();
   const navigate = useNavigate();
   // The chat loads past sessions of these agents; a delegated task opens its main conversation.
-  const chatResumable = (sess: AISession) => ['claude', 'codex', 'antigravity'].includes(sess.assistant) && Boolean(mainSessionFor(sess, allSessions));
+  const chatResumable = (sess: AISession) => Boolean(harnessLook(sess.assistant)?.chat) && Boolean(mainSessionFor(sess, allSessions));
   const resumeInChat = (sess: AISession) => {
     const main = mainSessionFor(sess, allSessions);
     if (!main) return;
@@ -171,14 +107,19 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
     navigate(chatPath(ws.branchName), { state: { resumeSession: { workspace: ws.branchName, agent: main.assistant, sessionId: main.id } } });
   };
 
-  const isAgyDetected = aiDetect.data?.find((a) => a.name === 'antigravity')?.detected ?? true;
-  const isClaudeDetected = Boolean(aiDetect.data?.find((a) => a.name === 'claude')?.detected);
-  const isCodexDetected = Boolean(aiDetect.data?.find((a) => a.name === 'codex')?.detected);
-  const isCopilotDetected = Boolean(aiDetect.data?.find((a) => a.name === 'copilot')?.command);
-  const isPiDetected = Boolean(aiDetect.data?.find((a) => a.name === 'pi')?.detected);
-
-  const hasAgyIde = Boolean(launchTargets.data?.some((t) => t.id === 'antigravity' && t.available));
-  const hasCodexDesktop = Boolean(launchTargets.data?.some((t) => t.id === 'codex-desktop' && t.available));
+  const isDetected = (id: HarnessId) => {
+    const look = harnessLook(id)!;
+    const found = aiDetect.data?.find((a) => a.name === id);
+    if (!found) return Boolean(look.assumeInstalled && !aiDetect.data);
+    return Boolean(look.detectedBy === 'command' ? found.command : found.detected);
+  };
+  /** The harness's own app is installed (Antigravity's IDE, Codex Desktop). */
+  const hasApp = (id: string) => {
+    const app = harnessLook(id)?.app;
+    return Boolean(app && launchTargets.data?.some((t) => t.id === app.targetId && t.available));
+  };
+  /** That app can open this exact session (Codex Desktop). */
+  const appOpensSessions = (id: string) => Boolean(harnessLook(id)?.app?.opensSessions) && hasApp(id);
 
   const [openingDesktopId, setOpeningDesktopId] = useState<string | null>(null);
   const [resumingTerminalId, setResumingTerminalId] = useState<string | null>(null);
@@ -225,13 +166,12 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
 
   const openingDesktopRef = useRef<string | null>(null);
 
-  const openAppTarget = async (targetId: string) => {
+  const openAppTarget = async (targetId: string, name: string) => {
     try {
       await apiFetch(`/api/workspace/${encodeURIComponent(ws.branchName)}/launch`, {
         method: 'POST',
         body: JSON.stringify({ targetId }),
       });
-      const name = targetId === 'claude-desktop' ? 'Claude Desktop' : targetId === 'codex-desktop' ? 'Codex Desktop' : targetId;
       showToast?.(`Launched ${name} for workspace ${ws.branchName}`, 'success');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to launch desktop application';
@@ -250,7 +190,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
         assistant,
         cwd: sessionCwd,
       });
-      const cmd = getResumeCliCommand(assistant, sessionId);
+      const cmd = resumeCommand(assistant, sessionId);
       setLaunchedInfo({
         assistant,
         cmd,
@@ -259,7 +199,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
       // The CLI chat window performs the launch and reports its own failures.
       showToast?.(`Opening ${assistant} in CLI chat…`, 'info');
     } catch {
-      const fallbackCmd = getResumeCliCommand(assistant, sessionId);
+      const fallbackCmd = resumeCommand(assistant, sessionId);
       await safeCopyToClipboard(fallbackCmd);
       showToast?.(`Copied resume command to clipboard: ${fallbackCmd}`, 'info');
     } finally {
@@ -267,12 +207,12 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
     }
   };
 
-  const openCodexDesktop = async (sessionId: string) => {
-    if (!hasCodexDesktop || openingDesktopRef.current) return;
-    openingDesktopRef.current = sessionId;
-    setOpeningDesktopId(sessionId);
+  const openSessionApp = async (sess: AISession) => {
+    if (!appOpensSessions(sess.assistant) || openingDesktopRef.current) return;
+    openingDesktopRef.current = sess.id;
+    setOpeningDesktopId(sess.id);
     try {
-      await openDesktopSession(ws, sessionId, 'codex', (...toast) => showToast?.(...toast));
+      await openDesktopSession(ws, sess.id, sess.assistant, (...toast) => showToast?.(...toast));
     } finally {
       openingDesktopRef.current = null;
       setOpeningDesktopId(null);
@@ -322,128 +262,28 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
     return sortSessions(list, sortBy);
   }, [sessions, selectedAssistantFilter, searchQuery, sortBy]);
 
-  // Group sessions by assistant with sorting applied
-  const agySessions = useMemo(
-    () => sortSessions(sessions.filter((s) => s.assistant === 'antigravity'), sortBy),
-    [sessions, sortBy]
-  );
-  const claudeSessions = useMemo(
-    () => sortSessions(sessions.filter((s) => s.assistant === 'claude'), sortBy),
-    [sessions, sortBy]
-  );
-  const codexSessions = useMemo(
-    () => sortSessions(sessions.filter((s) => s.assistant === 'codex'), sortBy),
-    [sessions, sortBy]
-  );
-  const copilotSessions = useMemo(
-    () => sortSessions(sessions.filter((s) => s.assistant === 'copilot'), sortBy),
-    [sessions, sortBy]
-  );
-  const piSessions = useMemo(
-    () => sortSessions(sessions.filter((s) => s.assistant === 'pi'), sortBy),
-    [sessions, sortBy]
+  const sessionsByHarness = useMemo(
+    () => new Map(HARNESSES_IN_ORDER.map(({ id }) => [id, sortSessions(sessions.filter((s) => s.assistant === id), sortBy)])),
+    [sessions, sortBy],
   );
 
-  const isAssistantConfigured = useCallback((id: AIAssistant) => ws.assistants?.includes(id) ?? false, [ws.assistants]);
+  // One section per harness that keeps session history, in registry order.
+  const allHarnesses = HARNESSES_IN_ORDER.filter((harness) => harness.history).map((harness) => ({
+    id: harness.id,
+    name: harness.product,
+    shortName: harness.name,
+    cliCommand: harness.cli,
+    isDetected: isDetected(harness.id),
+    isConfigured: ws.assistants?.includes(harness.id) ?? false,
+    hasApp: hasApp(harness.id),
+    appName: harness.app?.name ?? 'App',
+    appTargetId: harness.app?.targetId ?? harness.id,
+    sessions: sessionsByHarness.get(harness.id) ?? [],
+    icon: <HarnessTile harness={harness.id} />,
+  }));
 
-  const allHarnesses = useMemo(() => [
-    {
-      id: 'antigravity',
-      name: 'Google Antigravity',
-      cliCommand: 'agy',
-      isDetected: isAgyDetected,
-      isConfigured: isAssistantConfigured('antigravity'),
-      hasApp: hasAgyIde,
-      appName: 'IDE',
-      appTargetId: 'antigravity',
-      sessions: agySessions,
-      icon: (
-        <span className="grid size-6 place-items-center rounded-md bg-card border border-border/80 shadow-2xs p-0.5">
-          <AntigravityIcon className="size-4" />
-        </span>
-      ),
-    },
-    {
-      id: 'claude',
-      name: 'Claude Code',
-      cliCommand: 'claude',
-      isDetected: isClaudeDetected,
-      isConfigured: isAssistantConfigured('claude'),
-      hasApp: false,
-      appName: 'App',
-      appTargetId: 'claude',
-      sessions: claudeSessions,
-      icon: (
-        <span className="grid size-6 place-items-center rounded-md bg-[#D97757] text-white font-bold text-[10px] shadow-2xs">
-          <SiClaude className="size-3" />
-        </span>
-      ),
-    },
-    {
-      id: 'codex',
-      name: 'OpenAI Codex',
-      cliCommand: 'codex',
-      isDetected: isCodexDetected,
-      isConfigured: isAssistantConfigured('codex'),
-      hasApp: hasCodexDesktop,
-      appName: 'Desktop',
-      appTargetId: 'codex-desktop',
-      sessions: codexSessions,
-      icon: (
-        <span className="grid size-6 place-items-center rounded-md bg-foreground text-background font-bold text-[10px] shadow-2xs">
-          <BsOpenai className="size-3" />
-        </span>
-      ),
-    },
-    {
-      id: 'copilot',
-      name: 'GitHub Copilot',
-      cliCommand: 'copilot',
-      isDetected: isCopilotDetected,
-      isConfigured: isAssistantConfigured('copilot'),
-      hasApp: false,
-      appName: 'App',
-      appTargetId: 'copilot',
-      sessions: copilotSessions,
-      icon: (
-        <span className="grid size-6 place-items-center rounded-md bg-gradient-to-tr from-purple-600 via-indigo-500 to-blue-600 text-white font-bold text-[10px] shadow-2xs">
-          <SiGithubcopilot className="size-3" />
-        </span>
-      ),
-    },
-    {
-      id: 'pi',
-      name: 'Pi',
-      cliCommand: 'pi',
-      isDetected: isPiDetected,
-      isConfigured: isAssistantConfigured('pi'),
-      hasApp: false,
-      appName: 'App',
-      appTargetId: 'pi',
-      sessions: piSessions,
-      icon: (
-        <span className="grid size-6 place-items-center rounded-md bg-muted border border-border/80 shadow-2xs p-0.5">
-          <HarnessIcon harness="pi" className="size-4" />
-        </span>
-      ),
-    },
-  ], [
-    isAgyDetected, isClaudeDetected, isCodexDetected, isCopilotDetected, isPiDetected,
-    hasAgyIde, hasCodexDesktop, isAssistantConfigured,
-    agySessions, claudeSessions, codexSessions, copilotSessions, piSessions,
-  ]);
-
-  const installedHarnesses = useMemo(() => {
-    return allHarnesses.filter((h) => h.isDetected || h.sessions.length > 0);
-  }, [allHarnesses]);
-
-  const visibleHarnesses = useMemo(() => {
-    let list = installedHarnesses;
-    if (selectedAssistantFilter !== 'all') {
-      list = list.filter((h) => h.id === selectedAssistantFilter);
-    }
-    return list;
-  }, [installedHarnesses, selectedAssistantFilter]);
+  const installedHarnesses = allHarnesses.filter((h) => h.isDetected || h.sessions.length > 0);
+  const visibleHarnesses = installedHarnesses.filter((h) => selectedAssistantFilter === 'all' || h.id === selectedAssistantFilter);
 
   const sortLabelMap: Record<SessionSortOption, string> = {
     'created-desc': 'Newest',
@@ -667,11 +507,11 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                   )}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    {renderAssistantIcon(sess.assistant)}
+                    <HarnessTile harness={sess.assistant} size="sm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mb-0.5">
                         <span className="font-semibold capitalize text-foreground">
-                          {sess.assistant === 'antigravity' ? 'Antigravity' : sess.assistant === 'claude' ? 'Claude' : sess.assistant === 'codex' ? 'Codex' : sess.assistant === 'pi' ? 'Pi' : sess.assistant === 'cursor' ? 'Cursor' : 'Copilot'}
+                          {harnessLook(sess.assistant)?.name ?? 'Copilot'}
                         </span>
                         <span>•</span>
                         <span className="font-mono text-muted-foreground">{sess.id.slice(0, 8)}</span><SessionKind session={sess} />
@@ -739,16 +579,16 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                       <span>Logs</span>
                     </Button>
 
-                    {sess.assistant === 'codex' && hasCodexDesktop && (
+                    {appOpensSessions(sess.assistant) && (
                       <Button
                         size="xs"
                         variant="outline"
                         disabled={openingDesktopId === sess.id}
-                        onClick={() => void openCodexDesktop(sess.id)}
-                        title="Open in Codex Desktop"
+                        onClick={() => void openSessionApp(sess)}
+                        title={`Open in ${harnessLook(sess.assistant)?.name} ${harnessLook(sess.assistant)?.app?.name}`}
                       >
                         {openingDesktopId === sess.id ? <Spinner className="size-3" /> : <ExternalLink size={12} />}
-                        <span>Desktop</span>
+                        <span>{harnessLook(sess.assistant)?.app?.name}</span>
                       </Button>
                     )}
 
@@ -757,7 +597,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                       variant="ghost"
                       onClick={async (e) => {
                         e.stopPropagation();
-                        const cmd = getResumeCliCommand(sess.assistant, sess.id);
+                        const cmd = resumeCommand(sess.assistant, sess.id);
                         await safeCopyToClipboard(cmd);
                         setCopiedSessionId(sess.id);
                         setTimeout(() => setCopiedSessionId((id) => (id === sess.id ? null : id)), 1500);
@@ -845,7 +685,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() => void openAppTarget(harness.appTargetId)}
+                            onClick={() => void openAppTarget(harness.appTargetId, `${harness.shortName} ${harness.appName}`)}
                             title={`Open in ${harness.appName}`}
                           >
                             <ExternalLink size={12} />
@@ -948,16 +788,16 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                               <span>Logs</span>
                             </Button>
 
-                            {sess.assistant === 'codex' && hasCodexDesktop && (
+                            {appOpensSessions(sess.assistant) && (
                               <Button
                                 size="xs"
                                 variant="outline"
                                 disabled={openingDesktopId === sess.id}
-                                onClick={() => void openCodexDesktop(sess.id)}
-                                title="Open in Codex Desktop"
+                                onClick={() => void openSessionApp(sess)}
+                                title={`Open in ${harnessLook(sess.assistant)?.name} ${harnessLook(sess.assistant)?.app?.name}`}
                               >
                                 {openingDesktopId === sess.id ? <Spinner className="size-3" /> : <ExternalLink size={12} />}
-                                <span>Desktop</span>
+                                <span>{harnessLook(sess.assistant)?.app?.name}</span>
                               </Button>
                             )}
 
@@ -966,7 +806,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                               variant="ghost"
                               onClick={async (e) => {
                                 e.stopPropagation();
-                                const cmd = getResumeCliCommand(sess.assistant, sess.id);
+                                const cmd = resumeCommand(sess.assistant, sess.id);
                                 await safeCopyToClipboard(cmd);
                                 setCopiedSessionId(sess.id);
                                 setTimeout(() => setCopiedSessionId((id) => (id === sess.id ? null : id)), 1500);
