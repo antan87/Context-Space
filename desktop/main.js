@@ -362,7 +362,7 @@ async function createWindow() {
       params,
       { appPort: assignedPort },
       {
-        writeText: (text) => clipboard.writeText(text),
+        writeText: (text) => void clipboard.writeText(text).catch((error) => diag(`copy failed: ${error.message}`)),
         copyImageAt: (x, y) => mainWindow.webContents.copyImageAt(x, y),
         downloadURL: (url) => mainWindow.webContents.downloadURL(url),
         openExternal: (url) => void shell.openExternal(url),
