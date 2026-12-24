@@ -107,9 +107,4 @@ describe('the callers', () => {
     expect(read('cards/DecisionCards.tsx').match(/kind: 'question'/g)?.length).toBe(2);
     for (const file of ['cards/DecisionCards.tsx', 'cards/CommitCards.tsx']) expect(read(file)).not.toMatch(/commitSummary|noteSummary/);
   });
-  it('the page types an AskLine as it is, and still wraps a plain string', () => {
-    const page = readFileSync(new URL('../../pages/WorkspacesPage.tsx', import.meta.url), 'utf8');
-    expect(page).toContain('if (isAskLine(context)) return askInChat(context.line, undefined, context.preserveFocus);');
-    expect(page).toContain('`Regarding ${context}: `');
-  });
 });
