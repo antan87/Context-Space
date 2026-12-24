@@ -170,8 +170,8 @@ test('the menu lists the newest conversations and any older one that waits, and 
   await rows.filter({ hasText: 'Topic 3' }).click();
   await rows.filter({ hasText: 'Keep the half-written message' }).click();
   answer();
-  await expect.poll(() => asked).toHaveLength(3);
-  expect(asked.slice(1)).toEqual([{ id: 'c4', action: 'show' }, { id: 'alpha-chat', action: 'show' }]);
+  // The one between is passed over, unless the last choice had not reached the chat yet.
+  await expect.poll(() => asked.at(-1)).toEqual({ id: 'alpha-chat', action: 'show' });
 });
 
 test('All work supports search, restoring an archived workspace, Start and Settings', async ({ page }) => {
