@@ -65,7 +65,13 @@ export function useWhatsNew(workspace: string | null) {
 }
 
 /** The commits of the last few days, whatever the user has seen: the Board draws these, so that Got it never takes work off it. */
-export interface RecentCommits { at: string; from: string; commits: NewsRepo[] }
+export interface RecentCommits {
+  at: string;
+  from: string;
+  commits: NewsRepo[];
+  /** The ids of the plan's steps whose work is in the main branch, sorted. An older server does not say. */
+  merged?: string[];
+}
 
 export const recentCommitsKey = (workspace: string | null) => ['recent-commits', workspace] as const;
 

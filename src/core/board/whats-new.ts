@@ -39,6 +39,7 @@ import { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog, parsePlanStepTrailers, 
 import { readLocalIncomingForRepo, type IncomingCommit, type IncomingHost } from '../commits/incoming-commits.js';
 import { listBranchPullRequestsState, type BranchPullRequest, type PullRequestState, sortPullRequestsForDisplay } from '../commits/merge-detection.js';
 import { BoardWorkspaceError } from './board.js';
+import { mergedSteps } from './merged-steps.js';
 import { readLineNotes, type LineNote } from '../commits/line-notes.js';
 import { listCommitNotes, queryCommitNotes } from './commit-notes.js';
 import { readQuestions, type QuestionAnswer } from '../questions/questions.js';
@@ -1049,7 +1050,7 @@ export async function markSeen(workspacePath: string, reader: string, at: string
 export async function recentCommits(
   workspacePath: string,
   options: { now?: Date; days?: number; limit?: number; refresh?: boolean; prWaitMs?: number } = {},
-): Promise<{ at: string; from: string; commits: NewsRepo[] }> {
+): Promise<{ at: string; from: string; commits: NewsRepo[]; merged: string[] }> {
   const root = await fs.realpath(workspacePath);
   const now = options.now ?? new Date();
   const from = new Date(now.getTime() - (options.days ?? FIRST_LOOK_DAYS) * 24 * 60 * 60 * 1000).toISOString();
@@ -1059,8 +1060,9 @@ export async function recentCommits(
   ]);
   const heads = await Promise.all(repos.map(repoHead));
   const prWaitMs = options.prWaitMs ?? RECENT_PR_WAIT_MS;
-  const commits = await Promise.all(
-    heads.map((repo) => repoRecentCommits(repo, from, options.limit ?? RECENT_COMMITS_LIMIT, feature, options.refresh === true, prWaitMs)),
-  );
-  return { at: now.toISOString(), from, commits };
+  const [commits, merged] = await Promise.all([
+    Promise.all(heads.map((repo) => repoRecentCommits(repo, from, options.limit ?? RECENT_COMMITS_LIMIT, feature, options.refresh === true, prWaitMs))),
+    mergedSteps(heads.filter((repo) => repo.head).map((repo) => repo.path)),
+  ]);
+  return { at: now.toISOString(), from, commits, merged };
 }

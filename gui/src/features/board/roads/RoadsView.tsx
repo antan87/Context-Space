@@ -3,7 +3,7 @@
  * the work went as they knew it and bends where an agent left that plan, so what needs a look is what is bent, however much was finished.
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronRight, Hand, Pause, Play } from 'lucide-react';
 import { IconButton } from '../../../design/index.js';
 import type { AskFirstKind, RoadHeld, RoadSurprise, RoadsView as Roads } from '../../../../../src/shared/roads.js';
@@ -27,12 +27,13 @@ const EDGE = { wide: 24, narrow: 16 };
 /** The roads end at the next whole ten minutes, so a refresh that brought nothing draws nothing. */
 const TEN_MINUTES = 600_000;
 const NO_SURPRISES: readonly RoadSurprise[] = [];
+const NONE_KNOWN: ReadonlySet<string> = new Set();
 
 export interface RoadsViewProps {
   workspaceId: string;
   roads: Roads;
-  /** Finished steps whose work is in the main branch. */
-  merged: ReadonlySet<string>;
+  /** Finished steps whose work is in the main branch; null while that is not known. */
+  merged: ReadonlySet<string> | null;
   /** Every goal of the plan, for the ones with no road and for a goal a step went to. */
   goals: ReadonlyArray<{ id: string; title: string; done: boolean }>;
   readOnly: boolean;
@@ -42,7 +43,7 @@ export interface RoadsViewProps {
   onAsk?: (text: string) => void;
 }
 
-export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenGoal, onOpenStep, onAsk }: RoadsViewProps) {
+export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: inMain, goals, readOnly, onOpenGoal, onOpenStep, onAsk }: RoadsViewProps) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const size = useLayoutElementSize(container);
   const wide = size.width >= WIDE;
@@ -51,6 +52,7 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
   const heldAnswer = useAnswerHeld(workspaceId);
   const askFirst = useAskFirst(workspaceId);
   const now = Date.parse(roads.to);
+  const merged = inMain ?? NONE_KNOWN;
 
   const story = useMemo(() => [...roads.surprises, ...roads.known].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), [roads.surprises, roads.known]);
   const until = Math.ceil(now / TEN_MINUTES) * TEN_MINUTES;
@@ -224,7 +226,7 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
           {...shared}
           surprise={surprise}
           step={surprise.kind === 'chose' ? roads.goals.find((g) => g.id === surprise.goal)?.finished.find((s) => s.id === surprise.items[0]?.id) : undefined}
-          merged={surprise.items.every((item) => merged.has(item.id))}
+          merged={inMain ? surprise.items.every((item) => inMain.has(item.id)) : undefined}
           place={big.indexOf(surprise)}
           of={big.length}
           onWalk={walk}
@@ -242,7 +244,7 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
       ) : null}
     </div>
   );
-}
+});
 
 /** What the person chose, while it is still there to look at. */
 function selectedOf(chosen: string | null | undefined, big: readonly RoadSurprise[], small: readonly RoadSurprise[], roads: Roads): string | null {
@@ -267,7 +269,7 @@ function Axis({ scale, replay, small, on, onSmall }: { scale: RoadScale; replay:
     <div className="sticky top-0 z-10 -mx-1 h-11 bg-background px-1 text-xs text-muted-foreground">
       <div className="relative h-full">
         {small && <button type="button" aria-pressed={on} onClick={onSmall} className="absolute left-0 bottom-0.5 min-h-6 rounded-sm underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground">{small}</button>}
-        {scale.ticks.filter((tick) => !small || tick.x > scale.left + 60 || scale.left > 100).map((tick) => (
+        {scale.ticks.filter((tick) => !small || tick.x > scale.left + 34 + small.length * 6.5 || scale.left > 100).map((tick) => (
           <span key={tick.at} className="road-moves road-day absolute bottom-1 -translate-x-1/2 whitespace-nowrap tabular-nums" style={{ left: tick.x, '--x': tick.x } as CSSProperties}>{tick.label}</span>
         ))}
         {passed === null

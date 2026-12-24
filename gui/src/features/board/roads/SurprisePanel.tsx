@@ -15,7 +15,8 @@ export interface SurpriseCardProps {
   surprise: RoadSurprise;
   /** The finished step a choice came with. */
   step?: RoadStep;
-  merged: boolean;
+  /** Whether its work is in the main branch, when that is known. */
+  merged?: boolean;
   now: number;
   goalTitle: (id: string) => string;
   place: number;
@@ -85,7 +86,7 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
           {askFirst && s.kind !== 'chose' && <AskFirstSwitch kind={s.kind} ask={askFirst} className="mt-2" />}
           {s.kind === 'chose' && (
             <ul className="mt-2 grid gap-1 text-sm">
-              <li className={merged ? '' : 'text-muted-foreground'}>{merged ? 'It is in the main branch' : 'Not in the main branch yet'}</li>
+              {merged !== undefined && <li className={merged ? '' : 'text-muted-foreground'}>{merged ? 'It is in the main branch' : 'Not in the main branch yet'}</li>}
               {step?.notTried && <li className="text-state-needs">Not tried for real: {step.notTried}</li>}
             </ul>
           )}

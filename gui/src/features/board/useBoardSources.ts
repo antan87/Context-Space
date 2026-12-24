@@ -24,7 +24,6 @@ import { buildBoardAreas } from './areas/build.js';
 import { useBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
 import { commitNotesOf } from './commitNotes.js';
 import { questionsKey, useQuestions } from './questionsData.js';
-import { mergedSteps } from './roads/mergedSteps.js';
 import { useRoads } from './roads/roadsRequests.js';
 
 interface BoardSourcesOptions {
@@ -114,8 +113,8 @@ export function useBoardSources({ workspaceId, workspaceName, active, readOnly }
   }, [workspaceId, newsView, knowledgeNewsSig, queryClient]);
   const board = boardQuery.data;
   // The same steps give the same set, so commits that are none of the plan's draw no road again
-  const mergedList = mergedSteps(recent.data);
-  const merged = useMemo<ReadonlySet<string>>(() => new Set(mergedList ? mergedList.split(' ') : []), [mergedList]);
+  const mergedList = recent.data?.commits.length ? recent.data.merged?.join(' ') : undefined;
+  const merged = useMemo<ReadonlySet<string> | null>(() => (mergedList === undefined ? null : new Set(mergedList.split(' '))), [mergedList]);
   const commitNotes = useMemo(() => commitNotesOf(board?.cards), [board?.cards]);
   const workspaceFiles = workspaceFilesQuery.data?.files;
   const questions = questionsQuery.data;

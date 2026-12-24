@@ -627,6 +627,12 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     `/workspaces/${encodeURIComponent(workspaceId)}/documents`, { state: { artifactsList: true } },
   ), [navigateTo, workspaceId]);
 
+  // On its own, not only in the actions below: those are new whenever a plan change starts or ends, and the roads would be drawn again with them.
+  const openStep = useCallback((areaId: string, stepKey: string, buttonEl?: HTMLElement | null) => {
+    recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
+    jumpToItem({ areaId, nodeId: `row:step:${stepKey}` }, false, true);
+  }, [recordBoardJump, jumpToItem]);
+
   // Actions for Plane 0 & Plane 1
   const overviewActions = useMemo<BoardActions>(() => ({
     workspaceId,
@@ -634,10 +640,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     readOnly,
     openArea: stepInto,
     openArtifacts,
-    openStep: (areaId: string, stepKey: string, buttonEl?: HTMLElement | null) => {
-      recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
-      jumpToItem({ areaId, nodeId: `row:step:${stepKey}` }, false, true);
-    },
+    openStep,
     openCount: (areaId: string, kind: AreaCountKind, buttonEl?: HTMLElement | null) => {
       recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
       const area = areas.find((a) => a.id === areaId);
@@ -699,15 +702,14 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     ...planChanges,
     ...noteActions,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
+  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, openStep, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
 
   // The roads: the first view of a plan with a history. While they are read nothing is drawn, so the cards never flash by before them.
   const planGoals = useMemo(() => (planView?.checkpoints ?? []).map((cp) => ({ id: cp.key, title: cp.title, done: cp.done })), [planView?.checkpoints]);
   const showsRoads = roads !== undefined && roads !== null && planGoals.length > 0 && areas.length > 0;
   const roadsPending = roads === undefined && planView?.store === 'database' && planGoals.length > 0;
   const openGoal = useCallback((goal: string, from: HTMLElement) => stepInto(`checkpoint:${goal}`, from), [stepInto]);
-  const { openStep } = overviewActions;
-  const openGoalStep = useCallback((goal: string, step: string, from: HTMLElement) => openStep?.(`checkpoint:${goal}`, step, from), [openStep]);
+  const openGoalStep = useCallback((goal: string, step: string, from: HTMLElement) => openStep(`checkpoint:${goal}`, step, from), [openStep]);
   const askInChat = useCallback((line: string) => askInCLI?.({ line }), [askInCLI]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.

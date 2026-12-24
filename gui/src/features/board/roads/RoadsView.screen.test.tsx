@@ -17,11 +17,12 @@ const wants = (id: string, goalId: string, over: Partial<RoadHeld> = {}): RoadHe
 
 const headline = page.getByRole('heading', { level: 2 });
 const panel = page.getByTestId('surprise-panel');
+let client: ReturnType<typeof show>;
 let sent: Array<Pick<ScreenRequest, 'path' | 'body'>>;
 beforeEach(() => { sent = []; });
 
 /** A Board on a plan with these roads. Answering a surprise takes it off, as the server would. */
-function showBoard(first: Roads, refuse?: Refusal) {
+function showBoard(first: Roads, refuse?: Refusal, recent?: () => object) {
   let now = first;
   const answer = ({ path, body }: ScreenRequest) => {
     sent.push({ path: path.split('/').pop()!, body });
@@ -38,22 +39,23 @@ function showBoard(first: Roads, refuse?: Refusal) {
     '/api/workspace/demo/roads/answer': answer,
     '/api/workspace/demo/roads/ask-first': answer,
     '/api/workspace/demo/plan/drafts': { drafts: [], identical: 0 },
+    ...(recent ? { '/api/workspace/demo/recent-commits': recent } : {}),
   });
-  show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');
+  client = show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');
 }
 
 describe('the roads on the Board', () => {
   it('answers one surprise after the other, and the keyboard stays with the answers', async () => {
     showBoard(roads([goal('a'), goal('b')], [dropped('1', 'a', 80), dropped('2', 'b', 40)]));
-    await expect.element(headline).toHaveTextContent('2 steps finished, 2 surprises');
-    await expect.element(panel).toHaveTextContent('Lost step 1');
+    await expect.element(headline).toMatchTextContent('2 steps finished, 2 surprises');
+    await expect.element(panel).toMatchTextContent('Lost step 1');
     await panel.getByRole('button', { name: 'Fine by me' }).click();
-    await expect.element(headline).toHaveTextContent('1 surprise');
-    await expect.element(panel).toHaveTextContent('Lost step 2');
+    await expect.element(headline).toMatchTextContent('1 surprise');
+    await expect.element(panel).toMatchTextContent('Lost step 2');
     await expect.element(panel.getByRole('button', { name: 'Fine by me' })).toHaveFocus();
     panel.getByRole('button', { name: 'Put it back' }).element().focus();
     await userEvent.keyboard('{Enter}');
-    await expect.element(headline).toHaveTextContent('no surprises');
+    await expect.element(headline).toMatchTextContent('no surprises');
     await expect.element(headline).toHaveFocus();
     expect(panel.query()).toBeNull();
     expect(sent).toEqual([{ path: 'known', body: { dbId: 'db', ids: ['1'] } }, { path: 'back', body: { dbId: 'db', id: '2' } }]);
@@ -62,7 +64,7 @@ describe('the roads on the Board', () => {
   it('says why an answer was refused and keeps the surprise', async () => {
     showBoard(roads([goal('a')], [dropped('1', 'a', 80)]), new Refusal(409, { error: 'The plan moved on.', code: 'db_changed' }));
     await panel.getByRole('button', { name: 'Put it back' }).click();
-    await expect.element(panel.getByRole('alert')).toHaveTextContent('The plan moved on.');
+    await expect.element(panel.getByRole('alert')).toMatchTextContent('The plan moved on.');
     await expect.element(panel.getByRole('button', { name: 'Put it back' })).toBeEnabled();
   });
 
@@ -72,47 +74,59 @@ describe('the roads on the Board', () => {
     expect(panel.query()).toBeNull();
     await page.getByRole('button', { name: 'See them' }).click();
     await panel.getByRole('button', { name: 'Fine by me, all' }).click();
-    await expect.element(headline).toHaveTextContent('no surprises');
+    await expect.element(headline).toMatchTextContent('no surprises');
     expect(sent).toEqual([{ path: 'known', body: { dbId: 'db', ids: ['1', '2', '3'] } }]);
   });
 
   it('asks what an agent waits for first, and the answer goes back as one press', async () => {
     showBoard(roads([goal('a', { next: [{ id: 'a9', title: 'Next in a', agents: ['claude'] }] }), goal('b')], [dropped('1', 'a', 80)], { held: [wants('h1', 'a', { also: 2 }), wants('h2', 'b', { asks: [{ kind: 'moved', id: 'm', title: 'Wandering step', after: 'Goal a' }], why: undefined })] }));
-    await expect.element(headline).toHaveTextContent('2 questions for you, 2 steps finished, 1 surprise');
-    await expect.element(panel).toHaveTextContent('Claude wants to drop a step');
-    await expect.element(panel).toHaveTextContent('Reason h1');
-    await expect.element(panel).toHaveTextContent('2 other changes belong to it and are made with it.');
+    await expect.element(headline).toMatchTextContent('2 questions for you, 2 steps finished, 1 surprise');
+    await expect.element(panel).toMatchTextContent('Claude wants to drop a step');
+    await expect.element(panel).toMatchTextContent('Reason h1');
+    await expect.element(panel).toMatchTextContent('2 other changes belong to it and are made with it.');
     await expect.element(page.getByRole('button', { name: 'Drop “Doubtful step h1”?' })).toHaveAttribute('aria-pressed', 'true');
     panel.getByRole('button', { name: 'Yes, drop it' }).element().focus();
     await userEvent.keyboard('{Enter}');
-    await expect.element(panel).toHaveTextContent('Claude wants to move a step to another goal');
+    await expect.element(panel).toMatchTextContent('Claude wants to move a step to another goal');
     await expect.element(panel.getByRole('button', { name: 'Yes, move it' })).toHaveFocus();
     await panel.getByRole('button', { name: 'No, leave it' }).click();
-    await expect.element(headline).toHaveTextContent('2 steps finished, 1 surprise');
-    await expect.element(panel).toHaveTextContent('Lost step 1');
+    await expect.element(headline).toMatchTextContent('2 steps finished, 1 surprise');
+    await expect.element(panel).toMatchTextContent('Lost step 1');
     expect(sent).toEqual([{ path: 'answer', body: { dbId: 'db', id: 'h1', yes: true } }, { path: 'answer', body: { dbId: 'db', id: 'h2', yes: false } }]);
   });
 
   it('says it when the plan had changed before the yes', async () => {
     showBoard(roads([goal('a')], [], { held: [wants('h1', 'a')] }), new Refusal(409, { error: 'The plan has changed since this was asked.', code: 'db_changed' }));
     await panel.getByRole('button', { name: 'Yes, drop it' }).click();
-    await expect.element(page.getByRole('alert')).toHaveTextContent('The plan has changed since this was asked.');
+    await expect.element(page.getByRole('alert')).toMatchTextContent('The plan has changed since this was asked.');
   });
 
   it('switches on what agents ask about, from the surprise itself and all together', async () => {
     showBoard(roads([goal('a')], [dropped('1', 'a', 80)]));
     const drops = page.getByRole('switch', { name: 'Ask me before steps are dropped' });
-    await expect.element(panel).toHaveTextContent('Last week you would have been asked once');
+    await expect.element(panel).toMatchTextContent('Last week you would have been asked once');
     await drops.click();
     await expect.element(drops).toBeChecked();
     await page.getByRole('button', { name: 'Agents ask you first about 1 kind of change' }).click();
-    await expect.element(panel).toHaveTextContent('11 times, which is a lot to read');
+    await expect.element(panel).toMatchTextContent('11 times, which is a lot to read');
     await page.getByRole('switch', { name: 'Ask me before steps move to another goal' }).click();
     await drops.click();
     await expect.element(page.getByRole('button', { name: 'Agents ask you first about 1 kind of change' })).toBeVisible();
     expect(sent.map((one) => (one.body as { kinds: string[] }).kinds)).toEqual([['dropped'], ['dropped', 'moved'], ['moved']]);
     await userEvent.keyboard('{Escape}');
     await expect.element(page.getByRole('button', { name: /^Agents ask you first/ })).toHaveFocus();
+  });
+
+  it('says a choice is in the main branch once that is known, and nothing before', async () => {
+    const view = roads([goal('a', { finished: [done('a1', 90), done('a2', 60)] })], [dropped('1', 'a', 60, { kind: 'chose', items: [{ id: 'a2', title: 'Step a2' }], after: 'Semicolons', back: null })]);
+    let recent: object = { at: ago(0), from: ago(168), commits: [] };
+    showBoard(view, undefined, () => recent);
+    await expect.element(panel).toMatchTextContent('Semicolons');
+    await expect.element(panel).not.toMatchTextContent('main branch');
+    recent = { ...recent, commits: [{ repo: 'app', commits: [], more: 0 }], merged: ['a2'] };
+    await client.invalidateQueries({ queryKey: ['recent-commits', 'demo'] });
+    await expect.element(panel).toMatchTextContent('It is in the main branch');
+    await expect.element(page.getByRole('list', { name: 'What the marks mean' })).toMatchTextContent('Merged');
   });
 
   it('opens a goal and comes back to it, also one that nothing happened to', async () => {
@@ -156,16 +170,16 @@ describe('a question on the road', () => {
 
   it('stands for the step it is about, and behind the step an agent is on', async () => {
     draw(roads([goal('a', { next, loose: 3 })], [], about('a8')), 1100);
-    await expect.element(lane).toHaveTextContent('Drop “Doubtful step”?');
-    await expect.element(lane).not.toHaveTextContent('Write it');
-    await expect.element(lane).toHaveTextContent('Send it');
-    await expect.element(lane).toHaveTextContent('3 more');
+    await expect.element(lane).toMatchTextContent('Drop “Doubtful step”?');
+    await expect.element(lane).not.toMatchTextContent('Write it');
+    await expect.element(lane).toMatchTextContent('Send it');
+    await expect.element(lane).toMatchTextContent('3 more');
   });
 
   it('keeps the step in sight while an agent works on it', async () => {
     draw(roads([goal('a', { next: [{ ...next[0]!, agents: ['codex'] }, next[1]!], loose: 3 })], [], about('a8')), 1100);
-    await expect.element(lane).toHaveTextContent('Write it');
-    await expect.element(lane).toHaveTextContent('4 more');
+    await expect.element(lane).toMatchTextContent('Write it');
+    await expect.element(lane).toMatchTextContent('4 more');
   });
 
   it('keeps every answer within reach on a narrow Board', async () => {
@@ -182,7 +196,7 @@ describe('a crowd on the roads', () => {
   for (const width of [340, 560, 900, 1200]) {
     it(`has no words over each other and nothing cut off at ${width}`, async () => {
       draw(crowd, width);
-      await expect.element(headline).toHaveTextContent('240 steps finished, 30 surprises');
+      await expect.element(headline).toMatchTextContent('240 steps finished, 30 surprises');
       const view = page.getByTestId('roads').element();
       const scroller = view.querySelector('ul')!.parentElement!;
       expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
@@ -246,37 +260,37 @@ describe('playing the roads', () => {
 
   it('goes back moment by moment with the keyboard, and says only what was so by then', async () => {
     draw(told, 1100);
-    await expect.element(headline).toHaveTextContent('3 steps finished, 1 surprise');
+    await expect.element(headline).toMatchTextContent('3 steps finished, 1 surprise');
     await expect.element(next('a')).toBeVisible();
     slider.element().focus();
     await userEvent.keyboard('{ArrowLeft}');
-    await expect.element(headline).toHaveTextContent('3 steps finished, 2 surprises');
+    await expect.element(headline).toMatchTextContent('3 steps finished, 2 surprises');
     await expect.element(page.getByText('Finished: Step a2')).toBeVisible();
     await userEvent.keyboard('{ArrowLeft}');
-    await expect.element(headline).toHaveTextContent('2 steps finished, 2 surprises');
+    await expect.element(headline).toMatchTextContent('2 steps finished, 2 surprises');
     await expect.element(page.getByText('Claude dropped a step from your plan: Lost step late')).toBeVisible();
-    await expect.element(lane('a')).toHaveTextContent('1 finished');
+    await expect.element(lane('a')).toMatchTextContent('1 finished');
     await expect.element(next('a')).not.toBeVisible();
-    await expect.element(panel).toHaveTextContent('Lost step late');
+    await expect.element(panel).toMatchTextContent('Lost step late');
     // A page is a surprise further, here the one the person has answered: it is told and not asked about again.
     await userEvent.keyboard('{PageUp}');
-    await expect.element(panel).toHaveTextContent('Lost step early');
-    await expect.element(panel).toHaveTextContent('You answered this');
+    await expect.element(panel).toMatchTextContent('Lost step early');
+    await expect.element(panel).toMatchTextContent('You answered this');
     expect(panel.getByRole('button', { name: 'Put it back' }).query()).toBeNull();
     expect(lane('b').element().textContent).not.toContain('surprise');
     await userEvent.keyboard('{Home}');
-    await expect.element(headline).toHaveTextContent('The plan as you knew it');
+    await expect.element(headline).toMatchTextContent('The plan as you knew it');
     expect(panel.query()).toBeNull();
     await userEvent.keyboard('{End}');
-    await expect.element(headline).toHaveTextContent('3 steps finished, 1 surprise');
+    await expect.element(headline).toMatchTextContent('3 steps finished, 1 surprise');
     await expect.element(slider).toHaveAttribute('aria-valuetext', 'Now');
     await expect.element(next('a')).toBeVisible();
-    await expect.element(panel).toHaveTextContent('Lost step late');
+    await expect.element(panel).toMatchTextContent('Lost step late');
   });
 
   it('plays from the plan they knew to now, waits at each surprise, and draws a road only when something happened on it', async () => {
     draw(told, 1100);
-    await expect.element(headline).toHaveTextContent('3 steps finished');
+    await expect.element(headline).toMatchTextContent('3 steps finished');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
     const frames = async (ms: number) => { for (let at = 0; at < ms; at += 16) await vi.advanceTimersByTimeAsync(16); };
     (page.getByRole('button', { name: 'Replay' }).element() as HTMLElement).click();
@@ -319,7 +333,7 @@ describe('playing the roads', () => {
     await expect.element(page.getByRole('button', { name: 'Replay' })).toBeVisible();
     for (const past of document.querySelectorAll<HTMLElement>('[data-replay] .road-past')) expect(past.style.getPropertyValue('--play')).toBe('400.0');
     await page.getByRole('button', { name: 'Now', exact: true }).click();
-    await expect.element(headline).toHaveTextContent('3 steps finished');
+    await expect.element(headline).toMatchTextContent('3 steps finished');
     expect(document.querySelector('[data-replay]')).toBeNull();
   });
 });
