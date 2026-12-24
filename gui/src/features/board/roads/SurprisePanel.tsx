@@ -65,6 +65,8 @@ export interface SurpriseCardProps {
   onWalk: (by: 1 | -1) => void;
   onKnow?: () => void;
   onBack?: () => void;
+  /** The person answered it earlier; it is shown again because the roads are played. */
+  answered?: boolean;
   onAsk?: (text: string) => void;
   onOpenGoal: (goal: string, from: HTMLElement) => void;
   onClose: () => void;
@@ -73,7 +75,7 @@ export interface SurpriseCardProps {
   knowRef?: Ref<HTMLButtonElement>;
 }
 
-export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, onAsk, onOpenGoal, onClose, busy, error, knowRef }: SurpriseCardProps) {
+export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, onOpenGoal, onClose, busy, error, knowRef }: SurpriseCardProps) {
   const who = whoName(s.by);
   const title = goalTitle(s.goal);
   const many = s.items.length > 1;
@@ -93,6 +95,7 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
           {place + 1} of {of}
           <IconButton label="Next surprise" size="sm" icon={<ChevronRight />} onClick={() => onWalk(1)} />
         </span>}
+        {answered && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3.5" />You answered this</span>}
         {s.back && onBack && <Button variant="outline" size="sm" disabled={busy} onClick={onBack}><Undo2 aria-hidden="true" />{many ? 'Put them back' : 'Put it back'}</Button>}
         {s.kind === 'chose' && onAsk && <Button variant="outline" size="sm" onClick={() => onAsk(askOtherway(s))}>Ask for another way</Button>}
         {onKnow && <Button ref={knowRef} size="sm" disabled={busy} onClick={onKnow}><Check aria-hidden="true" />Fine by me</Button>}

@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { RoadGoal, RoadStep, RoadSurprise, RoadsView as Roads } from '../../../../../src/shared/roads.js';
 import { checkpoint, planFile, step as planStep } from '../../../../e2e/planData.ts';
 import { answerRequests, Refusal, show, type ScreenRequest } from '../../../test-support/screen.js';
 import { BoardSection } from '../BoardSection.js';
+import { roadsKey } from './roadsKey.js';
 import { RoadsView } from './RoadsView.js';
 
 const NOW = new Date(2026, 11, 24, 12).getTime();
@@ -130,31 +131,23 @@ describe('a refresh', () => {
   /** Every road that was written to after `change`. */
   async function touched(first: Roads, second: Roads) {
     let now = first;
-    let reads = 0;
     answerRequests({
       '/api/workspace/demo/plan': { ...planFile({ checkpoints: [checkpoint('a'), checkpoint('b')] }), store: 'database', dbId: 'db', revision: 1 },
-      '/api/workspace/demo/roads': () => { reads += 1; return { roads: now }; },
+      '/api/workspace/demo/roads': () => ({ roads: now }),
       '/api/workspace/demo/plan/drafts': { drafts: [], identical: 0 },
     });
-    show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');
+    const client = show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');
     await expect.element(page.getByRole('button', { name: 'Goal b', exact: true })).toBeVisible();
     const lanes = [...document.querySelectorAll('[data-testid=road-lane]')];
     const written = new Set<string>();
     const observer = new MutationObserver((list) => { for (const { target } of list) for (const lane of lanes) if (lane.contains(target)) written.add(lane.getAttribute('data-id')!); });
     for (const lane of lanes) observer.observe(lane, { subtree: true, childList: true, attributes: true, characterData: true });
     now = second;
-    const before = reads;
-    // The app reads again when its window gets the focus and what it has is old
-    const later = Date.now() + 60_000;
-    const { now: realNow } = Date;
-    Date.now = () => later;
-    window.dispatchEvent(new Event('visibilitychange'));
-    document.dispatchEvent(new Event('visibilitychange'));
-    await expect.poll(() => reads).toBeGreaterThan(before);
-    await expect.poll(() => (second.revision === first.revision ? true : headline.element().textContent)).toBeTruthy();
+    // As the live feed does when the plan changed
+    await client.invalidateQueries({ queryKey: roadsKey('demo') });
+    expect(client.getQueryData(roadsKey('demo'))).toEqual(second);
     await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
     observer.disconnect();
-    Date.now = realNow;
     return [...written];
   }
 
@@ -166,5 +159,96 @@ describe('a refresh', () => {
   it('with one more step to come in one goal draws that goal alone', async () => {
     const first = roads([goal('a'), goal('b')]);
     expect(await touched(first, { ...first, revision: 2, goals: [goal('a'), goal('b', { loose: 4, next: [{ id: 'b8', title: 'Another one first' }] })] })).toEqual(['checkpoint:b']);
+  });
+});
+
+describe('playing the roads', () => {
+  const told = roads(
+    [goal('a', { finished: [done('a1', 150), done('a2', 30)] }), goal('b', { finished: [done('b1', 100)] })],
+    [dropped('late', 'b', 60)],
+    { known: [dropped('early', 'a', 120)] },
+  );
+  const slider = page.getByRole('slider', { name: 'Go back in time' });
+  const lane = (id: string) => page.css(`[data-id="checkpoint:${id}"]`);
+  const next = (id: string) => page.getByText(`Next in ${id}`);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('goes back moment by moment with the keyboard, and says only what was so by then', async () => {
+    draw(told, 1100);
+    await expect.element(headline).toHaveTextContent('3 steps finished, 1 surprise');
+    await expect.element(next('a')).toBeVisible();
+    slider.element().focus();
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect.element(headline).toHaveTextContent('3 steps finished, 2 surprises');
+    await expect.element(page.getByText('Finished: Step a2')).toBeVisible();
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect.element(headline).toHaveTextContent('2 steps finished, 2 surprises');
+    await expect.element(page.getByText('Claude dropped a step from your plan: Lost step late')).toBeVisible();
+    await expect.element(lane('a')).toHaveTextContent('1 finished');
+    await expect.element(next('a')).not.toBeVisible();
+    await expect.element(panel).toHaveTextContent('Lost step late');
+    // A page is a surprise further, here the one the person has answered: it is told and not asked about again.
+    await userEvent.keyboard('{PageUp}');
+    await expect.element(panel).toHaveTextContent('Lost step early');
+    await expect.element(panel).toHaveTextContent('You answered this');
+    expect(panel.getByRole('button', { name: 'Put it back' }).query()).toBeNull();
+    expect(lane('b').element().textContent).not.toContain('surprise');
+    await userEvent.keyboard('{Home}');
+    await expect.element(headline).toHaveTextContent('The plan as you knew it');
+    expect(panel.query()).toBeNull();
+    await userEvent.keyboard('{End}');
+    await expect.element(headline).toHaveTextContent('3 steps finished, 1 surprise');
+    await expect.element(slider).toHaveAttribute('aria-valuetext', 'Now');
+    await expect.element(next('a')).toBeVisible();
+    await expect.element(panel).toHaveTextContent('Lost step late');
+  });
+
+  it('plays from the plan they knew to now, waits at each surprise, and draws a road only when something happened on it', async () => {
+    draw(told, 1100);
+    await expect.element(headline).toHaveTextContent('3 steps finished');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    const frames = async (ms: number) => { for (let at = 0; at < ms; at += 16) await vi.advanceTimersByTimeAsync(16); };
+    (page.getByRole('button', { name: 'Replay' }).element() as HTMLElement).click();
+    await frames(320);
+    expect(headline.element().textContent).toBe('The plan as you knew it');
+    const drawn: string[] = [];
+    const observer = new MutationObserver((list) => {
+      // The parts that follow the line move on every frame; that is not drawing.
+      const written = list.filter(({ target, attributeName }) => !(attributeName === 'style' && (target as Element).classList.contains('road-moves')));
+      if (!written.length) return;
+      const ids = new Set(written.flatMap(({ target }) => (target instanceof Element ? target : target.parentElement)?.closest('[data-testid=road-lane]')?.getAttribute('data-id') ?? []));
+      drawn.push([...ids].sort().join('+'));
+    });
+    for (const one of document.querySelectorAll('[data-testid=road-lane]')) observer.observe(one, { subtree: true, childList: true, attributes: true, characterData: true });
+    const place = () => document.querySelector<HTMLElement>('[data-replay] .road-past')!.style.getPropertyValue('--play');
+    let stoppedAt = 0;
+    const seen = new Set<string>();
+    for (let i = 0; i < 700 && document.querySelector('[data-replay]'); i += 1) {
+      const before = place();
+      await frames(16);
+      if (document.querySelector('[data-replay]') && place() === before) stoppedAt += 1;
+      const said = panel.query()?.textContent;
+      if (said) seen.add(said.includes('Lost step early') ? 'early' : 'late');
+    }
+    observer.disconnect();
+    expect([...seen]).toEqual(['early', 'late']);
+    expect(stoppedAt * 16).toBeGreaterThan(3000);
+    expect(headline.element().textContent).toBe('3 steps finished, 1 surprise');
+    expect(page.getByRole('button', { name: 'Replay' }).query()).not.toBeNull();
+    // Five moments, and the way back to now, over some hundreds of frames
+    expect(drawn.length).toBeLessThanOrEqual(7);
+    expect(drawn.slice(0, 1)).toEqual(['checkpoint:a']);
+  });
+
+  it('stops where the person takes the handle, and goes on from there', async () => {
+    draw(told, 900);
+    await page.getByRole('button', { name: 'Replay' }).click();
+    await expect.element(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+    await slider.fill('400');
+    await expect.element(page.getByRole('button', { name: 'Replay' })).toBeVisible();
+    for (const past of document.querySelectorAll<HTMLElement>('[data-replay] .road-past')) expect(past.style.getPropertyValue('--play')).toBe('400.0');
+    await page.getByRole('button', { name: 'Now', exact: true }).click();
+    await expect.element(headline).toHaveTextContent('3 steps finished');
+    expect(document.querySelector('[data-replay]')).toBeNull();
   });
 });

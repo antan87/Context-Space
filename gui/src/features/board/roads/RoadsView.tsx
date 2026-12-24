@@ -3,16 +3,19 @@
  * the work went as they knew it and bends where an agent left that plan, so what needs a look is what is bent, however much was finished.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { ChevronRight, Pause, Play } from 'lucide-react';
+import { IconButton } from '../../../design/index.js';
 import type { RoadSurprise, RoadsView as Roads } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { useLayoutElementSize } from '../useLayoutElementSize.js';
 import { RoadLane, type OpenStep, type RoadRoom } from './RoadLane.js';
-import { roadScale } from './roadScale.js';
-import { bigOf, headline, plural, shortTitle, smallOf, subline } from './roadWords.js';
+import { bigAt, passedAt, roadMoments } from './roadReplay.js';
+import { roadScale, type RoadScale } from './roadScale.js';
+import { bigOf, headline, momentText, plural, shortTitle, smallOf, storyLines, subline } from './roadWords.js';
 import { FinishedSteps, SmallSurprises, SurpriseCard } from './SurprisePanel.js';
 import { useAnswerRoads } from './roadsRequests.js';
+import { useReplay, type Replay } from './useReplay.js';
 
 /** From here on the names stand left of the roads and what comes next stands right of them. */
 const WIDE = 820;
@@ -44,34 +47,53 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
   const answer = useAnswerRoads(workspaceId);
   const now = Date.parse(roads.to);
 
-  const big = useMemo(() => bigOf(roads.surprises), [roads.surprises]);
-  const small = useMemo(() => smallOf(roads.surprises), [roads.surprises]);
+  const story = useMemo(() => [...roads.surprises, ...roads.known].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), [roads.surprises, roads.known]);
+  const until = Math.ceil(now / TEN_MINUTES) * TEN_MINUTES;
+  const room = useMemo<RoadRoom>(() => ({ width, wide, names: wide ? NAMES : 0 }), [width, wide]);
+  const scale = useMemo(() => {
+    const left = wide ? NAMES : 4;
+    const events = [...roads.goals.flatMap((g) => g.finished.map((s) => Date.parse(s.at))), ...story.map((s) => Date.parse(s.at))];
+    return roadScale({ from: Date.parse(roads.from), to: until, events, left, right: Math.round(left + (width - left) * (wide ? 0.62 : 0.86)) });
+  }, [roads.goals, story, roads.from, until, width, wide]);
+
+  // Played, the roads also show the bends the person has straightened: that is how it went.
+  const moments = useMemo(() => roadMoments(roads.goals, story, scale), [roads.goals, story, scale]);
+  const timeText = useCallback((at: number) => momentText(new Date(at).toISOString(), until), [until]);
+  const pane = useRef<HTMLDivElement>(null);
+  const replay = useReplay(pane, moments, scale, timeText);
+  const { passed, pause, moveTo } = replay;
+  const played = passed !== null;
+  const untilOf = useMemo(() => new Map(moments.slice(0, passed ?? 0).map((m) => [m.goal, m.x])), [moments, passed]);
+  const settled = useMemo(() => (played ? new Set(roads.known.map((s) => s.id)) : null), [played, roads.known]);
+  const seen = played ? story : roads.surprises;
+
+  const big = useMemo(() => bigOf(seen), [seen]);
+  const reach = passed ? moments[passed - 1]!.x : 0;
+  const small = useMemo(() => smallOf(seen).filter((s) => !played || scale.x(Date.parse(s.at)) <= reach), [seen, played, scale, reach]);
   const byGoal = useMemo(() => {
     const map = new Map<string, { big: RoadSurprise[]; small: RoadSurprise[] }>();
-    for (const s of roads.surprises) {
+    for (const s of seen) {
       const one = map.get(s.goal) ?? { big: [], small: [] };
       one[s.size].push(s);
       map.set(s.goal, one);
     }
     return map;
-  }, [roads.surprises]);
-
-  const until = Math.ceil(now / TEN_MINUTES) * TEN_MINUTES;
-  const room = useMemo<RoadRoom>(() => ({ width, wide, names: wide ? NAMES : 0 }), [width, wide]);
-  const scale = useMemo(() => {
-    const left = wide ? NAMES : 4;
-    const events = [...roads.goals.flatMap((g) => g.finished.map((s) => Date.parse(s.at))), ...roads.surprises.map((s) => Date.parse(s.at))];
-    return roadScale({ from: Date.parse(roads.from), to: until, events, left, right: Math.round(left + (width - left) * (wide ? 0.62 : 0.86)) });
-  }, [roads.goals, roads.surprises, roads.from, until, width, wide]);
+  }, [seen]);
 
   const titles = useMemo(() => new Map([...goals.map((g) => [g.id, g.title] as const), ...roads.goals.map((g) => [g.id, g.title] as const)]), [goals, roads.goals]);
   const goalTitle = useCallback((id: string) => titles.get(id) ?? '', [titles]);
 
-  // Undefined: nobody chose, so the first big surprise shows. Null: the person closed the panel.
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
-  const selected = selectedOf(chosen, big, small, roads);
+  // Nothing chosen shows the first big surprise, or the one the line came to last; null is a panel the person closed. A choice made while
+  // the roads are played holds until the line passes something else.
+  const [choice, setChoice] = useState<{ what: string | null; when: number | null } | null>(null);
+  const chosen = choice?.when === passed ? choice.what : undefined;
+  const first = played ? moments.slice(0, passed).reverse().find(bigAt)?.surprise?.id : big[0]?.id;
+  const selected = selectedOf(chosen, big, small, roads) ?? (chosen === null ? null : first ?? null);
   const surprise = big.find((s) => s.id === selected);
-  const finishedGoal = selected?.startsWith('done:') ? roads.goals.find((g) => `done:${g.id}` === selected) : undefined;
+  const finishedGoal = useMemo(() => {
+    const goal = selected?.startsWith('done:') ? roads.goals.find((g) => `done:${g.id}` === selected) : undefined;
+    return goal && played ? { ...goal, finished: goal.finished.filter((s) => scale.x(Date.parse(s.at)) <= reach) } : goal;
+  }, [selected, roads.goals, played, scale, reach]);
 
   const titleRef = useRef<HTMLHeadingElement>(null);
   const knowRef = useRef<HTMLButtonElement>(null);
@@ -79,12 +101,17 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
   const answered = useRef<string[] | null>(null);
   const { mutate, isPending, variables, error, reset } = answer;
   const leaving = useMemo(() => (isPending && variables ? new Set(variables.ids) : null), [isPending, variables]);
-  const select = useCallback((what: string | null) => { reset(); setChosen(what); }, [reset]);
+  const moment = useRef(passed);
+  useLayoutEffect(() => { moment.current = passed; }, [passed]);
+  const choose = useCallback((what: string | null) => setChoice({ what, when: moment.current }), []);
+  const select = useCallback((what: string | null) => { reset(); pause(); choose(what); }, [reset, pause, choose]);
   const say = (kind: 'known' | 'back', ids: string[]) => {
-    const next = big.find((s) => !ids.includes(s.id));
+    // While the roads are played the story stays where it is; otherwise the next one is shown.
+    const next = played ? undefined : big.find((s) => !ids.includes(s.id));
+    pause();
     answered.current = ids;
     mutate(kind === 'back' ? { say: kind, dbId: roads.dbId, ids: [ids[0]!] } : { say: kind, dbId: roads.dbId, ids }, {
-      onSuccess: () => setChosen(next?.id),
+      onSuccess: () => { if (!played) setChoice(next ? { what: next.id, when: null } : null); },
     });
   };
   // The button that was pressed is gone, or was off meanwhile: the keyboard goes to the next answer, or to what is said now.
@@ -101,24 +128,33 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
   };
   const walk = (by: 1 | -1) => {
     const at = big.findIndex((s) => s.id === surprise?.id);
-    select(big[(at + by + big.length) % big.length]!.id);
+    const to = big[(at + by + big.length) % big.length]!.id;
+    if (!played) { select(to); return; }
+    const { x } = moments.find((m) => m.surprise?.id === to)!;
+    moveTo(x);
+    setChoice({ what: to, when: passedAt(moments, x) });
   };
   // In a low window the panel takes the room the bend stood in, so the roads move to it.
   const about = surprise?.id;
   useEffect(() => {
     if (about && width > 0) container?.querySelector<HTMLElement>(`[aria-pressed="true"][data-surprise]`)?.scrollIntoView({ block: 'nearest' });
   }, [about, container, width, size.height]);
+  const [title, line] = played ? storyLines(moments, passed) : [headline(roads), subline(roads, now)];
   const shared = { now, goalTitle, onClose: close, busy: isPending, error: error instanceof Error ? error.message : undefined, knowRef };
 
   return (
     <div ref={setContainer} data-testid="roads" className="@container/roads flex h-full min-h-0 flex-col">
       <header className="px-4 pt-2.5 @min-[51.25rem]/roads:px-6">
-        <h2 ref={titleRef} tabIndex={-1} aria-live="polite" className="pr-32 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg @min-[44rem]/roads:pr-56">{headline(roads)}</h2>
-        <p className="mt-0.5 text-sm leading-5 text-muted-foreground">{subline(roads, now)}</p>
+        <h2 ref={titleRef} tabIndex={-1} aria-live={replay.playing ? 'off' : 'polite'} className={cn('pr-24 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg @min-[44rem]/roads:pr-56', played && 'truncate')}>{title}</h2>
+        <div className="mt-0.5 flex items-start gap-1.5">
+          {moments.length > 0 && <IconButton label={replay.playing ? 'Pause' : 'Replay'} size="xs" icon={replay.playing ? <Pause /> : <Play />} onClick={replay.toggle} className="-ml-1" />}
+          {/* The words change while the roads are played, and their height does not. */}
+          <p className={cn('min-h-11 min-w-0 py-0.5 text-sm leading-5 text-muted-foreground @min-[30rem]/roads:min-h-6', played && 'line-clamp-2 @min-[30rem]/roads:line-clamp-1')}>{line}</p>
+        </div>
       </header>
       {width > 0 && (
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 @min-[51.25rem]/roads:px-6">
-          {roads.goals.length > 0 && <Axis scale={scale} small={!small.length ? '' : big.length ? plural(small.length, 'small one', 'small ones') : small.length > 1 ? 'See them' : 'See it'} on={selected === 'small'} onSmall={() => select('small')} />}
+        <div ref={pane} data-replay={played || undefined} style={{ '--now': scale.right } as CSSProperties} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 @min-[51.25rem]/roads:px-6">
+          {roads.goals.length > 0 && <Axis scale={scale} replay={replay} small={!small.length ? '' : big.length ? plural(small.length, 'small one', 'small ones') : small.length > 1 ? 'See them' : 'See it'} on={selected === 'small'} onSmall={() => select('small')} />}
           <ul aria-label="The goals and how they went">
             {roads.goals.map((goal) => {
               const own = byGoal.get(goal.id);
@@ -134,6 +170,8 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
                   merged={merged}
                   selected={mine ? selected : null}
                   leaving={own ? leaving : null}
+                  until={played ? untilOf.get(goal.id) ?? 0 : null}
+                  settled={own ? settled : null}
                   onSelect={select}
                   onOpenGoal={onOpenGoal}
                   onOpenStep={onOpenStep}
@@ -154,8 +192,9 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
           place={big.indexOf(surprise)}
           of={big.length}
           onWalk={walk}
-          onKnow={readOnly ? undefined : () => say('known', [surprise.id])}
-          onBack={readOnly ? undefined : () => say('back', [surprise.id])}
+          answered={settled?.has(surprise.id)}
+          onKnow={readOnly || settled?.has(surprise.id) ? undefined : () => say('known', [surprise.id])}
+          onBack={readOnly || settled?.has(surprise.id) ? undefined : () => say('back', [surprise.id])}
           onAsk={readOnly ? undefined : onAsk}
           onOpenGoal={onOpenGoal}
         />
@@ -168,22 +207,49 @@ export function RoadsView({ workspaceId, roads, merged, goals, readOnly, onOpenG
   );
 }
 
+/** What the person chose, while it is still there to look at. */
 function selectedOf(chosen: string | null | undefined, big: readonly RoadSurprise[], small: readonly RoadSurprise[], roads: Roads): string | null {
-  if (chosen === null) return null;
-  if (chosen === 'small' && small.length) return chosen;
-  if (chosen && (big.some((s) => s.id === chosen) || roads.goals.some((g) => `done:${g.id}` === chosen && g.finished.length))) return chosen;
-  return big[0]?.id ?? null;
+  if (!chosen) return null;
+  const there = chosen === 'small' ? small.length > 0 : big.some((s) => s.id === chosen) || roads.goals.some((g) => `done:${g.id}` === chosen && g.finished.length);
+  return there ? chosen : null;
 }
 
-function Axis({ scale, small, on, onSmall }: { scale: ReturnType<typeof roadScale>; small: string; on: boolean; onSmall: () => void }): ReactNode {
+/** Half the handle's width. The slider reaches this much further on both sides, so the handle's middle is the time it stands at. */
+const HANDLE = 8;
+
+/** The days, and the handle that takes the roads back in time. */
+function Axis({ scale, replay, small, on, onSmall }: { scale: RoadScale; replay: Replay; small: string; on: boolean; onSmall: () => void }): ReactNode {
+  const { passed, walk, moveTo } = replay;
+  const onKeyDown = (event: KeyboardEvent) => {
+    const by = event.key === 'ArrowLeft' || event.key === 'ArrowDown' || event.key === 'PageUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'PageDown' ? 1 : 0;
+    if (!by || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    walk(by, event.key.startsWith('Page'));
+  };
   return (
-    <div className="sticky top-0 z-10 -mx-1 h-8 bg-background px-1 text-xs text-muted-foreground">
+    <div className="sticky top-0 z-10 -mx-1 h-11 bg-background px-1 text-xs text-muted-foreground">
       <div className="relative h-full">
         {small && <button type="button" aria-pressed={on} onClick={onSmall} className="absolute left-0 bottom-0.5 min-h-6 rounded-sm underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground">{small}</button>}
         {scale.ticks.filter((tick) => !small || tick.x > scale.left + 60 || scale.left > 100).map((tick) => (
-          <span key={tick.at} className="absolute bottom-1 -translate-x-1/2 whitespace-nowrap tabular-nums" style={{ left: tick.x }}>{tick.label}</span>
+          <span key={tick.at} className="road-moves road-day absolute bottom-1 -translate-x-1/2 whitespace-nowrap tabular-nums" style={{ left: tick.x, '--x': tick.x } as CSSProperties}>{tick.label}</span>
         ))}
-        <span className="absolute bottom-1 -translate-x-1/2 font-medium text-state-ai" style={{ left: scale.right }}>Now</span>
+        {passed === null
+          ? <span className="absolute bottom-1 -translate-x-1/2 font-medium text-state-ai" style={{ left: scale.right }}>Now</span>
+          : <button type="button" onClick={() => moveTo(scale.right)} className="absolute bottom-0 min-h-6 -translate-x-1/2 rounded-sm px-1 underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" style={{ left: scale.right }}>Now</button>}
+        <span aria-hidden="true" hidden={passed === null} className="road-moves road-time pointer-events-none absolute bottom-1 left-0 w-32 text-center"><span className="road-time-words font-medium whitespace-nowrap text-state-ai tabular-nums" /></span>
+        <input
+          type="range"
+          aria-label="Go back in time"
+          title="Drag to go back in time"
+          min={scale.left}
+          max={scale.right}
+          step="any"
+          defaultValue={scale.right}
+          onInput={(event) => moveTo(event.currentTarget.valueAsNumber)}
+          onKeyDown={onKeyDown}
+          className="road-handle absolute -top-0.5 h-6"
+          style={{ left: scale.left - HANDLE, width: scale.right - scale.left + 2 * HANDLE }}
+        />
       </div>
     </div>
   );

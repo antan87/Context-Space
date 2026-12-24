@@ -92,17 +92,19 @@ export function answerRequests(routes: Record<string, Answer>): void {
   };
 }
 
-/** Draws a screen as the app does, at an address of the app. */
-export function show(screen: ReactNode, address = '/'): void {
+/** Draws a screen as the app does, at an address of the app, and gives back what the app remembers of the server's answers. */
+export function show(screen: ReactNode, address = '/'): QueryClient {
   const place = document.body.appendChild(document.createElement('div'));
   place.style.cssText = 'height: 100vh; display: flex; flex-direction: column';
   const root = createRoot(place);
   shown = { root, place };
+  const client = new QueryClient();
   root.render(
     <StrictMode>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[address]}>{screen}</MemoryRouter>
       </QueryClientProvider>
     </StrictMode>,
   );
+  return client;
 }

@@ -249,3 +249,21 @@ body:has([data-board-reader-fullscreen]) [data-slot="menu-positioner"] {
 .road-mark { transition: opacity 160ms ease-out; }
 .road-bend[data-flat] .road-mark { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .road-bend, .road-mark { transition: none; } }
+
+/* Playing the roads (roads/useReplay): one number moves the line, uncovers what had happened by then and hides what comes after now.
+   It is not inherited: it is written to the few things that move, so a frame leaves the style of everything else alone. */
+@property --play { syntax: '<number>'; inherits: false; initial-value: 0; }
+[data-replay] .road-past { clip-path: inset(0 calc(100% - var(--play) * 1px) 0 0); }
+[data-replay] .road-now { transform: translateX(calc((var(--play) - var(--now)) * 1px)); }
+[data-replay] .road-ahead { visibility: hidden; }
+.road-time { transform: translateX(max(0px, calc(var(--play) * 1px - 50%))); }
+/* A day's name goes when the time comes over it: opacity ends at 0 and 1 by itself. */
+[data-replay] .road-day { opacity: calc((max(var(--play) - var(--x), var(--x) - var(--play)) - 82) / 10); }
+.road-handle { appearance: none; background: none; cursor: ew-resize; outline: none; }
+.road-handle::-webkit-slider-runnable-track { height: 2px; background: var(--border-hover); }
+.road-handle::-moz-range-track { height: 2px; background: var(--border-hover); }
+.road-handle::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 16px; height: 16px; margin-top: -7px; border: 3px solid var(--state-ai); border-radius: 50%; background: var(--background); }
+.road-handle::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border: 3px solid var(--state-ai); border-radius: 50%; background: var(--background); }
+.road-handle:hover::-webkit-slider-thumb, [data-replay] .road-handle::-webkit-slider-thumb { background: var(--state-ai); }
+.road-handle:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--ring); outline-offset: 2px; }
+.road-handle:focus-visible::-moz-range-thumb { outline: 2px solid var(--ring); outline-offset: 2px; }

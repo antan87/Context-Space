@@ -40,6 +40,10 @@ export interface RoadShapeInput {
 }
 
 const ms = (iso: string) => Date.parse(iso);
+/** Keeps a mark of this half width on the road between its ends. */
+const within = (x: number, half: number, { left, right }: RoadScale) => Math.min(Math.max(x, left + half + 4), right - half - 6);
+/** Where a big surprise of this time is told in full: the far foot of its bend. */
+export const bendEnd = (at: number, scale: RoadScale) => within(scale.x(at), BEND.half, scale) + BEND.half;
 
 function cluster(items: ReadonlyArray<{ x: number; surprise: RoadSurprise }>, apart: number): Bend[] {
   const out: Array<Bend & { last: number }> = [];
@@ -54,9 +58,8 @@ function cluster(items: ReadonlyArray<{ x: number; surprise: RoadSurprise }>, ap
 export function roadShape({ goal, surprises, scale, merged }: RoadShapeInput): RoadShape {
   const { left, right } = scale;
   const at = (iso: string) => scale.x(ms(iso));
-  const within = (x: number, half: number) => Math.min(Math.max(x, left + half + 4), right - half - 6);
 
-  const bends = cluster(surprises.filter((s) => s.size === 'big').map((surprise) => ({ x: within(at(surprise.at), BEND.half), surprise })), BEND_APART);
+  const bends = cluster(surprises.filter((s) => s.size === 'big').map((surprise) => ({ x: within(at(surprise.at), BEND.half, scale), surprise })), BEND_APART);
   /** A small mark never stands on a bend: it goes to the foot it is nearest to. */
   const beside = (x: number, room: number) => {
     const over = bends.find((b) => Math.abs(b.x - x) < BEND.half + room);
@@ -64,7 +67,7 @@ export function roadShape({ goal, surprises, scale, merged }: RoadShapeInput): R
     const before = over.x - BEND.half - room;
     return before > left + 2 && x <= over.x ? before : Math.min(over.x + BEND.half + room, right - 4);
   };
-  const bumps = cluster(surprises.filter((s) => s.size === 'small').map((surprise) => ({ x: beside(within(at(surprise.at), BUMP.half), BUMP.half + 2), surprise })), BUMP_APART);
+  const bumps = cluster(surprises.filter((s) => s.size === 'small').map((surprise) => ({ x: beside(within(at(surprise.at), BUMP.half, scale), BUMP.half + 2), surprise })), BUMP_APART);
 
   const dots: RoadDot[] = [];
   for (const step of goal.finished) {

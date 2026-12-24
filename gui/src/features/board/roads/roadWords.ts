@@ -3,6 +3,7 @@
 import type { RoadGoal, RoadSurprise, RoadsView } from '../../../../../src/shared/roads.js';
 import { whoName } from '../../plan/planView.js';
 import { stepLabel, storyHeading } from '../areaStory.js';
+import { bigAt, type Moment } from './roadReplay.js';
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 export const fullTitle = (title: string) => stepLabel(title).title;
@@ -39,6 +40,19 @@ export function headline(roads: RoadsView): string {
   const left = big ? `${plural(big, 'surprise', 'surprises')}` : small ? `${plural(small, 'small surprise', 'small surprises')}` : 'no surprises';
   if (!finished) return big || small ? `${left[0]!.toUpperCase()}${left.slice(1)}` : 'Nothing finished yet';
   return `${plural(finished, 'step', 'steps')} finished, ${left}`;
+}
+
+/** The two lines at the top while the roads are played: what was so by then, and what the line passed last. The time stands at the line. */
+export function storyLines(moments: readonly Moment[], passed: number): [string, string] {
+  const last = moments[passed - 1];
+  if (!last) return ['The plan as you knew it', 'Nothing has happened yet, so every road is straight.'];
+  const so = moments.slice(0, passed);
+  const surprises = so.filter(bigAt).length;
+  const finished = so.filter((m) => m.step).length;
+  return [
+    `${finished ? `${plural(finished, 'step', 'steps')} finished` : 'Nothing finished yet'}, ${surprises ? plural(surprises, 'surprise', 'surprises') : 'no surprises'}`,
+    last.step ? `Finished: ${shortTitle(last.step.title)}` : last.surprise ? `${surpriseTitle(last.surprise)}${last.surprise.items[0] ? `: ${shortTitle(last.surprise.items[0].title)}` : ''}` : '',
+  ];
 }
 
 export function subline(roads: RoadsView, now: number): string {
@@ -94,10 +108,10 @@ export function surpriseTitle(s: RoadSurprise): string {
 }
 
 /** Beside the goal's name, only what the road itself does not show at a glance. */
-export function goalStatus(goal: RoadGoal, big: number): string {
+export function goalStatus(goal: RoadGoal, big: number, finished = goal.finished.length): string {
   if (goal.gone) return 'No longer in the plan';
   if (big) return plural(big, 'surprise', 'surprises');
-  return goal.finished.length || goal.finishedBefore ? '' : 'Nothing finished yet';
+  return finished || goal.finishedBefore ? '' : 'Nothing finished yet';
 }
 
 /** What the flags and the end of the road show, in words, for those who cannot see them. */
