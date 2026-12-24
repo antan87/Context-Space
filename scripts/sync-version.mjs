@@ -2,8 +2,8 @@
 // Single source of truth for the ContextSpace version.
 //
 // The version in the root package.json is authoritative. This script propagates
-// it to every other version-bearing file so all release channels (npm, VS Code
-// extension, Electron desktop app) ship in lockstep.
+// it to every other version-bearing file so all release channels (npm and
+// the desktop app) ship in lockstep.
 //
 //   node scripts/sync-version.mjs           # write root version into all targets
 //   node scripts/sync-version.mjs --check   # verify every target matches (exit 1 on drift)
@@ -23,10 +23,8 @@ const repoRoot = path.resolve(__dirname, '..');
 // targets the first "version" key, which is the top-level package version.
 const TARGETS = [
   'package-lock.json',
-  'extension/package.json',
   'desktop/package.json',
   'gui/package.json',
-  'extension/package-lock.json',
   'desktop/package-lock.json',
   'gui/package-lock.json',
 ];

@@ -56,7 +56,7 @@ or `ctxspace data`.
 
 ### Desktop installers & standalone binaries (recommended)
 
-Download the first-class Windows NSIS installer, Linux AppImage standalone binary, or VS Code extension from the
+Download the first-class Windows NSIS installer or Linux AppImage standalone binary from the
 [ContextSpace GitHub Releases](https://github.com/antan87/Context-Space/releases). Each
 release includes `latest.yml`/`latest-linux.yml` update metadata and a required
 SHA-256 sidecar. The desktop app is the primary distribution and includes the
@@ -64,7 +64,6 @@ full GUI plus optional, user-controlled native updates.
 
 - **Windows:** Run `ContextSpaceSetup.exe` to install and launch ContextSpace Desktop.
 - **Linux:** Download `ContextSpace-<version>.AppImage` (standalone portable executable), make it executable (`chmod +x ContextSpace-*.AppImage`), and run it directly (`./ContextSpace-*.AppImage`), or place it under `~/.local/share/contextspace/ContextSpace.AppImage`.
-- **VS Code Extension:** Download `ContextSpace.vsix` and install with `code --install-extension ContextSpace.vsix`.
 - **Application Menu (Linux):** Open Activities / App Grid (press `Super` / Windows key), search for **ContextSpace**, and launch.
 - **Terminal (Linux):** Run `gtk-launch contextspace` or execute `~/.local/share/contextspace/ContextSpace.AppImage`.
 - **CLI Shortcut:** Run `ctxspace desktop` anytime.
@@ -72,15 +71,15 @@ full GUI plus optional, user-controlled native updates.
 ### npm package (deprecated)
 
 > [!WARNING]
-> The `@mrpatronz/nexusflow` npm package is deprecated in favor of [ContextSpace GitHub Releases](https://github.com/antan87/Context-Space/releases). ContextSpace is distributed solely through GitHub Releases (desktop installers, standalone binaries, and installable VSIX). Do not install via `npm install -g @mrpatronz/nexusflow`.
+> The `@mrpatronz/nexusflow` npm package is deprecated in favor of [ContextSpace GitHub Releases](https://github.com/antan87/Context-Space/releases). ContextSpace is distributed solely through GitHub Releases (desktop installers and standalone binaries). Do not install via `npm install -g @mrpatronz/nexusflow`.
 
-### Install from source (CLI, GUI, desktop, and extension development)
+### Install from source (CLI, GUI and desktop development)
 
 ```bash
 git clone https://github.com/antan87/Context-Space.git
 cd Context-Space
 
-# Install root dependencies, then GUI/desktop/extension dependencies
+# Install root dependencies, then GUI/desktop dependencies
 npm install
 npm run setup              # includes the Electron runtime for source desktop start
 

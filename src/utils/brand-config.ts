@@ -66,12 +66,6 @@ export interface BrandConfigSchema {
     readonly packageName: string;
     readonly legacyPackageName: string;
   };
-  readonly extension: {
-    readonly id: string;
-    readonly legacyId: string;
-    readonly commandPrefix: string;
-    readonly legacyCommandPrefix: string;
-  };
   readonly desktop: {
     readonly appId: string;
     readonly productName: string;
@@ -291,12 +285,6 @@ export const BRAND_CONFIG: BrandConfigSchema = {
     legacyAdapterServerName: 'nexusflow',
     packageName: '@mrpatronz/nexusflow',
     legacyPackageName: '@mrpatronz/nexusflow',
-  },
-  extension: {
-    id: 'contextspace.contextspace-vscode',
-    legacyId: 'nexusflow.nexusflow-vscode',
-    commandPrefix: 'contextspace',
-    legacyCommandPrefix: 'nexusflow',
   },
   desktop: {
     appId: 'se.hogia.nexusflow',

@@ -31,7 +31,6 @@ export function expectedAssets(version) {
     `ContextSpace-${version}.AppImage.sha256`,
     'ContextSpaceSetup.exe',
     'ContextSpaceSetup.exe.sha256',
-    'ContextSpace.vsix',
     'latest.yml',
     'latest-linux.yml',
   ];
