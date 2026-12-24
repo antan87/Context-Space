@@ -93,7 +93,7 @@ export function submitPush(wsId: string, repos: string[]) {
 }
 
 /** A blocked finish (409) is a result, not a transport error: it explains itself. */
-export function submitFinish(wsId: string, request: { message?: string; createPrs: boolean; overrideReason?: string; dryRun?: boolean }) {
+export function submitFinish(wsId: string, request: { message?: string; createPrs: boolean; overrideReason?: string; dryRun?: boolean; reviewed?: Record<string, string> }) {
   return postJson(workspacePath(wsId, 'finish'), request, isFinishReport, (status) => status === 200 || status === 409);
 }
 
