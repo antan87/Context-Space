@@ -318,6 +318,11 @@ export class ConversationRecords {
     return join(this.recordsDir!(), 'rooms', createHash('sha256').update(cwd).digest('hex'));
   }
 
+  /** Where the output of a workspace's steps is, for all its chats: it goes when they do. */
+  outputDir(cwd: string): string | undefined {
+    return this.recordsDir && join(this.otherRoomsDir(cwd), 'output');
+  }
+
   /** The files of every saved chat of a workspace, the shown one first. */
   savedRoomFiles(cwd: string): string[] {
     const shown = this.roomRecordPath(cwd);

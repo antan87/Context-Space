@@ -2,8 +2,8 @@
 import type * as acp from '@agentclientprotocol/sdk/unstable';
 import { getAdapterHooks } from './catalogue.js';
 import type { NormalizedRemainingQuota } from '../../types.js';
-import { pictureFromContentBlock, picturesFromTool, upsertActivity } from './content.js';
-import type { AcpActivity } from './content.js';
+import { isOnlyMeta, pictureFromContentBlock, picturesFromTool, stepOutput, upsertActivity } from './content.js';
+import type { AcpActivity, AcpStepOutput } from './content.js';
 import { Subagents } from './subagents.js';
 
 /** MCP servers the agent reported as not working, with the words of its message. */
@@ -16,7 +16,11 @@ export interface AcpMcpStatus {
 export type AcpHistoryEntry =
   | { role: 'user' | 'agent' | 'thought'; text: string }
   | { role: 'user' | 'agent'; picture: string }
-  | { role: 'activity'; activity: AcpActivity };
+  | { role: 'activity'; activity: AcpActivity }
+  | { role: 'output'; output: AcpStepOutput };
+
+/** Steps whose output is worth reading: what a file holds is in the file. */
+const SHOWS_OUTPUT: ReadonlySet<string> = new Set(['execute', 'search']);
 
 /** What the updates need from the connection to their agent. */
 export interface UpdateHost {
@@ -70,10 +74,12 @@ export class SessionUpdates {
       return;
     }
 
+    const onlyMeta = update.sessionUpdate === 'tool_call_update' && isOnlyMeta(update);
+
     // Isolate child-session (and any foreign-session) updates before parent handlers run.
     const expectedRoot = this.host.ownSession();
     if (expectedRoot && params.sessionId !== expectedRoot) {
-      if (this.replaying || this.listening) this.subagents.ownUpdate(params.sessionId, update, rawUpdate);
+      if (!onlyMeta && (this.replaying || this.listening)) this.subagents.ownUpdate(params.sessionId, update, rawUpdate);
       return;
     }
 
@@ -134,6 +140,13 @@ export class SessionUpdates {
       (this.replaying || this.listening)
       && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
     ) {
+      const output = stepOutput(update);
+      const tellOutput = () => {
+        if (!output || !SHOWS_OUTPUT.has(this.activities.get(output.id)?.kind ?? '')) return;
+        if (this.replaying) this.host.emit('history', { role: 'output', output } satisfies AcpHistoryEntry);
+        else this.host.emit('step_output', output);
+      };
+      if (onlyMeta) return tellOutput();
       const activity = upsertActivity(this.activities, update);
       if (!activity) return;
       const pictures = picturesFromTool(activity.kind, (update as { content?: unknown }).content);
@@ -144,6 +157,7 @@ export class SessionUpdates {
         this.turnProducedMessage = true;
         this.host.emit('activity', snapshot);
       }
+      tellOutput();
       return;
     }
 

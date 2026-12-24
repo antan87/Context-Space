@@ -256,8 +256,17 @@ export interface ConversationActivity {
   /** When it began and ended, in milliseconds since 1970. Absent for steps replayed from a saved session or kept by an older version. */
   startedAt?: number;
   endedAt?: number;
+  /** Counts what the step wrote, so it changes when there is more to read. Absent without output; the text is asked for by itself. */
+  output?: number;
   /** Pictures the tool made, such as a screenshot or a generated image. */
   files?: ConversationFile[];
+}
+
+/** What a step wrote, as text to read. */
+export interface StepOutput {
+  text: string;
+  /** The beginning was left out. */
+  cut: boolean;
 }
 
 export interface ConversationModel {

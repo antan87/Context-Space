@@ -1647,11 +1647,48 @@ test('a turn is one quiet line, and its steps, with the failed one and its comma
   await expect(steps.getByText('cd app && npm test 2>&1 | tail -40', { exact: true })).toHaveCount(0);
   await steps.getByRole('button', { name: /Run the tests/ }).click();
   await expect(steps.getByText('cd app && npm test 2>&1 | tail -40', { exact: true })).toBeVisible();
+  await expect(steps.getByRole('region', { name: 'Output', exact: true })).toHaveText('✗ keeps the draft\nTests  1 failed | 11 passed (12)');
+  await expect(conversation.getByText(/11 passed/)).toHaveCount(0);
   // Pressing the line again closes the steps. The chat was alone before, so it is again.
   await line.click();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
   await expect(steps).toHaveCount(0);
   await expect(messageFor(page)).toHaveValue('Half a thought');
+});
+
+test('the output of a running command shows while it runs, follows its end until someone scrolls up, and is still there after a reload', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
+  const output = steps.getByRole('region', { name: 'Output', exact: true });
+  const running = steps.getByRole('img', { name: 'Running', exact: true });
+  const fromEnd = () => output.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
+  // The scripted command goes on when it is allowed to.
+  const goOn = () => conversation.getByRole('button', { name: 'Allow once' }).click();
+  await send(page, 'Run the slow tests');
+  await conversation.getByRole('button', { name: '1 step', exact: true }).click();
+  await steps.getByRole('button', { name: /Run the slow tests/ }).click();
+  await expect(steps.getByText('No output yet.', { exact: true })).toBeVisible();
+  await goOn();
+  await expect(output).toContainText('✓ test 40');
+  await expect(running).toBeVisible();
+  expect(await output.evaluate((box) => box.scrollHeight > box.clientHeight)).toBe(true);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await goOn();
+  await expect(output).toContainText('✓ test 60');
+  await expect.poll(fromEnd).toBeLessThan(2);
+  // Someone who reads further up is left there.
+  await output.hover();
+  await page.mouse.wheel(0, -10_000);
+  await expect.poll(() => output.evaluate((box) => box.scrollTop)).toBe(0);
+  await goOn();
+  await expect(output).toContainText('✓ test 80');
+  await expect(steps.getByRole('img', { name: 'Done', exact: true })).toBeVisible();
+  expect(await output.evaluate((box) => box.scrollTop)).toBe(0);
+  await expect(steps.getByRole('listitem')).toHaveCount(1);
+  await page.reload();
+  await steps.getByRole('button', { name: /Run the slow tests/ }).click();
+  await expect(output).toContainText('✓ test 80');
 });
 
 test('steps opened over Review give Review back when they close, from the line and from the panel', async ({ page }) => {

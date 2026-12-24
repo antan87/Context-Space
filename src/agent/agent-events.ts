@@ -6,7 +6,7 @@
  */
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
-import type { AcpActivity } from './acp/content.js';
+import type { AcpActivity, AcpStepOutput } from './acp/content.js';
 import type { AcpApprovalRequest, AcpQuestionRequest, AcpSignInRequest } from './acp/pending-requests.js';
 import type { AcpHistoryEntry, AcpMcpStatus } from './acp/session-updates.js';
 import type { AcpSubagentSnapshot } from './acp/subagents.js';
@@ -25,6 +25,7 @@ import {
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
 
+const TELL_OUTPUT_EVERY_MS = 500;
 const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
 
 /** One agent in one chat, as its listeners see it. */
@@ -39,12 +40,27 @@ export interface AgentInRoom {
   ignoreReplayedHistory: boolean;
   /** Tells everyone who watches this chat that it changed. */
   changed: () => void;
+  /** Keeps what a step wrote. */
+  writeOutput: (entryId: string, text: string, replaces: boolean) => void;
   /** The agent named its models and efforts. */
   learnedConfig: () => void;
 }
 
 function filesOf(entry: ConversationEntry | undefined): ConversationFile[] | undefined {
   return entry?.kind === 'activity' ? entry.files : undefined;
+}
+
+function outputOf(entry: ConversationEntry | undefined): { output?: number } {
+  return entry?.kind === 'activity' && entry.output ? { output: entry.output } : {};
+}
+
+/** Keeps what a step wrote, and marks the step as having more to read. False when the chat has no such step. */
+function takeOutput({ room, writeOutput }: AgentInRoom, entryId: string | undefined, { text, replaces }: AcpStepOutput): boolean {
+  const entry = entryId ? room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)] : undefined;
+  if (entry?.kind !== 'activity') return false;
+  writeOutput(entryId!, text, replaces);
+  entry.output = (entry.output ?? 0) + 1;
+  return true;
 }
 
 /**
@@ -347,6 +363,8 @@ function listenForReplies(agent: AgentInRoom): void {
     changed();
   });
   const activities = new Map<string, string>();
+  /** Every step by the agent's id for it, also of earlier turns: a command in the background can still write. */
+  const steps = new Map<string, string>();
   adapter.on('activity', ({ title, id, status, paths, kind, description, pictures = [] }: AcpActivity) => {
     if (!participant.canReceive || participant.status !== 'working') return;
     const saved = savePictures(agent, pictures);
@@ -359,6 +377,7 @@ function listenForReplies(agent: AgentInRoom): void {
       kind: 'activity', id, title, status, paths, tool: kind,
       ...(description ? { description } : {}),
       ...stepTimes(room.entries[existingIndex], status),
+      ...outputOf(room.entries[existingIndex]),
       ...(files.length ? { files } : {}),
     };
     if (existingIndex >= 0) {
@@ -375,9 +394,23 @@ function listenForReplies(agent: AgentInRoom): void {
         },
       );
       activities.set(id, meta.entryId);
+      steps.set(id, meta.entryId);
     }
     if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) noteChangedFiles(cwd, room, participant, paths);
     changed();
+  });
+  let telling: ReturnType<typeof setTimeout> | undefined;
+  adapter.on('step_output', (output: AcpStepOutput) => {
+    const entryId = steps.get(output.id);
+    if (!participant.canReceive || !takeOutput(agent, entryId, output)) return;
+    // Claude leaves a command at pending until it ends, but one that writes is running.
+    const entry = room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)];
+    if (participant.status === 'working' && entry?.kind === 'activity' && entry.status === 'pending') entry.status = 'in_progress';
+    // A command can write many times a second, and nobody reads that fast.
+    telling ??= setTimeout(() => {
+      telling = undefined;
+      changed();
+    }, TELL_OUTPUT_EVERY_MS).unref();
   });
   adapter.on('subagent_update', (update: AcpSubagentSnapshot) => {
     if (!participant.canReceive || (ignoreReplayedHistory && update.replayed)) return;
@@ -408,7 +441,9 @@ function listenForHistory(agent: AgentInRoom): void {
   const replayedUser = new Map<string, string>();
   adapter.on('history', (entry: AcpHistoryEntry) => {
     if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
-    if (entry.role === 'activity') {
+    if (entry.role === 'output') {
+      takeOutput(agent, replayed.get(entry.output.id), entry.output);
+    } else if (entry.role === 'activity') {
       const { title, id, status, paths, kind, description, pictures = [] } = entry.activity;
       const saved = savePictures(agent, pictures);
       const trackedEntryId = replayed.get(id);
@@ -419,6 +454,7 @@ function listenForHistory(agent: AgentInRoom): void {
       const nextEntry: ConversationEntry = {
         kind: 'activity', id, title, status, paths, tool: kind,
         ...(description ? { description } : {}),
+        ...outputOf(room.entries[existingIndex]),
         ...(files.length ? { files } : {}),
       };
       if (existingIndex >= 0) {
