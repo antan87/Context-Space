@@ -23,6 +23,8 @@ import type {
   ConversationResume, ConversationRoom, JoinParticipantOptions, ParticipantSession, SendMessageOptions,
 } from './conversation-room.js';
 import { ConversationRecords } from './conversation-record.js';
+import { StepOutputs } from './step-output.js';
+import type { StepOutput } from './conversation-types.js';
 import { OpenRooms } from './open-rooms.js';
 import { ConversationTurns } from './conversation-turns.js';
 import type { OpenQuestion } from './conversation-turns.js';
@@ -66,6 +68,7 @@ function isIdle(room: ConversationRoom): boolean {
 export class Conversations {
   private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
+  private readonly outputs: StepOutputs;
   private readonly tokens: RoomTokens;
   private readonly queue: ConversationQueue;
   private readonly agentMessages: AgentMessages;
@@ -126,6 +129,7 @@ export class Conversations {
     alwaysContinue?: () => Promise<boolean>,
   ) {
     this.records = new ConversationRecords(recordsDir);
+    this.outputs = new StepOutputs((cwd) => this.records.outputDir(cwd));
     this.tokens = new RoomTokens((cwd, id) => this.ending.has(cwd) ? undefined : this.rooms.find(cwd, id), recordsDir);
     const chat: ChatHost = {
       isOpen: (cwd, room) => this.rooms.has(cwd, room),
@@ -168,6 +172,11 @@ export class Conversations {
   get(cwd: string, id?: string): ConversationSnapshot | null {
     const live = id === undefined ? this.rooms.get(cwd) : this.rooms.find(cwd, id);
     return live?.snapshot ?? this.records.getRoomSnapshotFromRecord(cwd, id);
+  }
+
+  /** What a step of any of the workspace's conversations wrote; null when nothing is kept. */
+  stepOutput(cwd: string, entryId: string): StepOutput | null {
+    return this.outputs.read(cwd, entryId);
   }
 
   /** What a list says about the conversation the workspace shows. */
@@ -655,6 +664,7 @@ export class Conversations {
       });
       listenToAgent({
         cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
+        writeOutput: (entryId, text, replaces) => this.outputs.write(cwd, entryId, text, replaces),
         learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });
       adapter.on('session', (sessionId: string) => {
@@ -990,6 +1000,7 @@ export class Conversations {
     }
     await Promise.all([...this.closing].filter(([, closing]) => closing.cwd === cwd).map(([close]) => close));
     if (forget) {
+      this.outputs.forget(cwd);
       this.records.forget(cwd);
       this.rooms.forget(cwd);
       this.notify(cwd);
@@ -1045,5 +1056,6 @@ export class Conversations {
       ...this.rooms.all().map(([cwd, room]) => this.closeRoom(cwd, room)),
       ...this.closing.keys(),
     ]);
+    this.outputs.saveAll();
   }
 }

@@ -65,6 +65,27 @@ function commandDescription(kind: acp.ToolKind, rawInput: unknown): string | und
   return text.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_LENGTH) || undefined;
 }
 
+/** What a command wrote since the last update, or all of it when it `replaces` what came before. */
+export interface AcpStepOutput {
+  id: string;
+  text: string;
+  replaces: boolean;
+}
+
+/** The command output on an update. The bridges put it in `_meta` for a client that asked for it (see `clientCapabilities`). */
+export function stepOutput(update: { toolCallId?: unknown; _meta?: unknown }): AcpStepOutput | undefined {
+  const meta = update._meta as { terminal_output?: { data?: unknown }; terminal_output_delta?: { data?: unknown } } | null | undefined;
+  if (!meta || typeof meta !== 'object' || typeof update.toolCallId !== 'string') return undefined;
+  const whole = meta.terminal_output?.data;
+  const text = typeof whole === 'string' ? whole : meta.terminal_output_delta?.data;
+  return typeof text === 'string' && text ? { id: update.toolCallId, text, replaces: text === whole } : undefined;
+}
+
+/** An update that says nothing about the step itself, such as more output of a command, also one that ended turns ago. */
+export function isOnlyMeta(update: object): boolean {
+  return Object.entries(update).every(([key, value]) => value === undefined || ['sessionUpdate', 'toolCallId', '_meta'].includes(key));
+}
+
 export function normalizeToolStatus(raw: unknown): AcpActivityStatus | undefined {
   return typeof raw === 'string' && ACP_TOOL_STATUSES.has(raw as AcpActivityStatus)
     ? (raw as AcpActivityStatus)

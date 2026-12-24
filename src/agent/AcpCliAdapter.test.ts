@@ -1698,6 +1698,39 @@ describe('AcpCliAdapter activity events', () => {
     ]);
   });
 
+  it('hands on what a command writes, and never takes more output for a step', async () => {
+    let client: AcpAdapterClient;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
+        const wrote = (toolCallId: string, _meta: object, rest = {}) => send({ sessionUpdate: 'tool_call_update', toolCallId, _meta, ...rest });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        await wrote('cmd', { terminal_output_delta: { terminal_id: 'cmd', data: 'one\n' } });
+        await wrote('cmd', { terminal_output: { terminal_id: 'cmd', data: 'one\ntwo\n' } });
+        await wrote('cmd', { terminal_output_delta: { terminal_id: 'cmd', data: 'three\n' }, terminal_exit: { exit_code: 0 } }, { status: 'completed' });
+        await wrote('cmd', { terminal_exit: { terminal_id: 'cmd', exit_code: null } });
+        await wrote('unknown', { terminal_output_delta: { data: 'whose?' } });
+        await wrote('cmd', { terminal_output_delta: { data: 7 } });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'file', title: 'Read a.ts', kind: 'read', status: 'in_progress' });
+        await wrote('file', { terminal_output_delta: { data: 'the whole file' } });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+    const fixture = makeHarness(connection);
+    const seen: unknown[] = [];
+    fixture.harness.on('activity', ({ id, status }: AcpActivity) => seen.push([id, status]));
+    fixture.harness.on('step_output', ({ id, text, replaces }) => seen.push([id, text, replaces]));
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Test it');
+
+    expect(seen).toEqual([
+      ['cmd', 'in_progress'], ['cmd', 'one\n', false], ['cmd', 'one\ntwo\n', true],
+      ['cmd', 'completed'], ['cmd', 'three\n', false], ['file', 'in_progress'],
+    ]);
+  });
+
   it('ignores tool_call_update for an unknown id when it has no title, and accepts one with a title', async () => {
     let client: AcpAdapterClient;
     const connection = makeConnection({
@@ -2452,7 +2485,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     defaultFixture.child.endsWithItsInput();
     await defaultFixture.harness.start('C:\\workspace');
     expect(defaultConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
-      clientCapabilities: {},
+      clientCapabilities: { _meta: { terminal_output_delta: true } },
     }));
     await defaultFixture.harness.stop();
 
@@ -2471,7 +2504,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     });
     await formHarness.start('C:\\workspace');
     expect(formConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
-      clientCapabilities: { elicitation: { form: {} } },
+      clientCapabilities: { elicitation: { form: {} }, _meta: { terminal_output_delta: true } },
     }));
     // URL mode is never advertised and always declined, even when listening.
     formHarness.on('question_request', () => {});
@@ -2533,7 +2566,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     });
     await harness.start('C:\\workspace');
     expect(connection.initialize).toHaveBeenCalledWith(expect.objectContaining({
-      clientCapabilities: { elicitation: { form: {}, url: {} } },
+      clientCapabilities: { elicitation: { form: {}, url: {} }, _meta: { terminal_output_delta: true } },
     }));
     const page = (url: string, elicitationId = 'e1'): acp.CreateElicitationRequest => ({
       mode: 'url', sessionId: SESSION_ID, elicitationId, url, message: 'Authenticate with MCP server tracker',

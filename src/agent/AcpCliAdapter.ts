@@ -296,6 +296,8 @@ export class AcpCliAdapter extends EventEmitter {
         },
       } : {}),
       ...(hooks?.subagentsReported ? { subagents: {} } : {}),
+      // Not in the protocol yet: the bridges send a command's output, also while it runs, to a client that says this.
+      _meta: { terminal_output_delta: true },
     } as acp.ClientCapabilities;
     const initialized = await withTimeout(transport.connection.initialize({
       protocolVersion: acp.PROTOCOL_VERSION,
