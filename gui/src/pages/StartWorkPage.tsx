@@ -61,6 +61,9 @@ import {
 import { HarnessPicker } from '../features/workspace-launch/HarnessPicker.js';
 import { MoreOptions, OptionGroup } from '../features/workspace-launch/MoreOptions.js';
 import { SelectedRepos } from '../features/workspace-launch/SelectedRepos.js';
+import { StartArtifactsField } from '../features/workspace-launch/StartArtifactsField.js';
+import { parseLink, withLink, type StartArtifact } from '../features/workspace-launch/startArtifacts.js';
+import { addArtifactsWhenCreated } from '../features/workspace-launch/startArtifactsStore.js';
 import { SkillPicker } from '../features/workspace-launch/SkillPicker.js';
 import { isLibrarySkill, skillStatus, toggleSkill, type SkillChoice } from '../features/skills/skillSelection.js';
 
@@ -190,6 +193,8 @@ export function StartWorkPage() {
   const [workspaceName, setWorkspaceName] = useState('');
   const { state } = useLocation();
   const [description, setDescription] = useState(() => typeof state?.initialGoal === 'string' ? state.initialGoal : '');
+  const [artifacts, setArtifacts] = useState<StartArtifact[]>([]);
+  const [artifactLink, setArtifactLink] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   // Setup hands over the repositories picked for the first task as ?repo=…
   const routeProjectParam = searchParams.get('project') ?? AD_HOC;
@@ -681,6 +686,13 @@ export function StartWorkPage() {
       return;
     }
     if (problem) return;
+    // A link that was typed but not added is still meant to come along.
+    const lastLink = artifactLink.trim() ? parseLink(artifactLink) : undefined;
+    if (lastLink === null) {
+      setSubmitError('The link under Artifacts does not look like a web link. Correct it or clear it.');
+      return;
+    }
+    const startArtifacts = lastLink ? withLink(artifacts, lastLink) : artifacts;
     const submitHash = window.location.hash;
     submittingRef.current = true;
     setSubmittedHere(true);
@@ -708,10 +720,11 @@ export function StartWorkPage() {
     };
     try {
       const { jobId } = await createWorkspace.mutateAsync(payload);
+      if (startArtifacts.length) addArtifactsWhenCreated(jobId, startArtifacts, queryClient);
       if (!isMountedRef.current || window.location.hash !== submitHash) {
         // User left while creation was in flight: don't hijack navigation back to /new,
         // but watch the creation SSE stream until completion so Home refreshes automatically.
-        watchWorkspaceCreationCompletion(jobId, queryClient);
+        if (!startArtifacts.length) watchWorkspaceCreationCompletion(jobId, queryClient);
         return;
       }
       start(jobId);
@@ -899,7 +912,10 @@ export function StartWorkPage() {
           </div>
         </div>
 
-        {/* 2. Optional Repositories */}
+        {/* 2. What to start from */}
+        <StartArtifactsField className={FORM_CARD} artifacts={artifacts} onChange={setArtifacts} link={artifactLink} onLinkChange={setArtifactLink} />
+
+        {/* 3. Optional Repositories */}
         <section aria-labelledby="new-workspace-repos" className={FORM_CARD}>
           <div className="flex items-center justify-between gap-2">
             <h2 id="new-workspace-repos" className="text-sm font-semibold">

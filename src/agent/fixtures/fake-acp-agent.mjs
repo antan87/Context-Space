@@ -329,6 +329,41 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'Subagent audit finished.');
         return { stopReason: 'end_turn' };
       }
+      if (prompt === 'Ask three helpers') {
+        // One is done, one fails, and one asks the person something and then works until the turn is stopped.
+        const helper = (sessionId, fields) => update(client, { sessionUpdate: 'subagent_update', sessionId, ...fields });
+        const child = (sessionId, fields) => client.notify(acp.methods.client.session.update, { sessionId, update: fields });
+        const step = (sessionId, toolCallId, fields) => child(sessionId, { sessionUpdate: 'tool_call', toolCallId, status: 'completed', ...fields });
+        const start = async (sessionId, title, description, model, task) => {
+          await helper(sessionId, { title, description, state: { state: 'running' } });
+          await child(sessionId, { sessionUpdate: 'session_message', messageId: `${sessionId}-task`, senderSessionId: activeSession, recipientSessionId: sessionId, content: [{ type: 'text', text: task }] });
+          await child(sessionId, { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: model.toLowerCase(), options: [{ value: model.toLowerCase(), name: model }] }] });
+        };
+        await update(client, { sessionUpdate: 'tool_call', toolCallId: 'find-check', kind: 'search', title: 'Search for verifyToken', status: 'completed' });
+        await update(client, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Three helpers look at the parts at the same time.' } });
+        await start('sub-ends', 'Look up how sessions end', 'Explore', 'Haiku 5.5', 'Find out when a session ends. Change nothing.');
+        await start('sub-expiry', 'Check token expiry', 'general-purpose', 'Sonnet 5.6', 'Check that an expired token is refused everywhere, also when a clock is a little off.\n\nChange nothing, and say what you find.');
+        await start('sub-other', 'Look for other ways in', 'Explore', 'Haiku 5.5', 'Look for a way in that needs no token.');
+        await step('sub-ends', 'ends-read', { kind: 'read', title: 'Read src/auth/session.ts', locations: [{ path: 'src/auth/session.ts' }] });
+        await child('sub-ends', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thirty days, it seems.' } });
+        await child('sub-ends', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '**Sessions end after 30 days.**\n\nNothing ends them earlier: `endSession` is never called.' } });
+        await helper('sub-ends', { state: { state: 'idle', stopReason: 'end_turn' } });
+        await step('sub-other', 'other-search', { kind: 'search', title: 'Search for skipAuth' });
+        await helper('sub-other', { state: { state: 'idle', stopReason: 'error', error: { code: -32603, message: 'the account reached its limit' } } });
+        await step('sub-expiry', 'expiry-read', { kind: 'read', title: 'Read src/auth/token.ts', locations: [{ path: 'src/auth/token.ts' }] });
+        await step('sub-expiry', 'expiry-test', { kind: 'execute', title: 'cd app && npx vitest run src/auth', status: 'pending', rawInput: { command: 'cd app && npx vitest run src/auth', description: 'Run the sign-in tests' } });
+        await client.request(acp.methods.client.session.requestPermission, {
+          sessionId: 'sub-expiry',
+          toolCall: { toolCallId: 'expiry-test', kind: 'execute', title: 'Bash', rawInput: { command: 'cd app && npx vitest run src/auth' } },
+          options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }, { optionId: 'deny', kind: 'reject_once', name: 'Deny' }],
+        });
+        for (const line of ['refuses a missing token', 'accepts a fresh token']) {
+          await child('sub-expiry', { sessionUpdate: 'tool_call_update', toolCallId: 'expiry-test', _meta: { terminal_output_delta: { terminal_id: 'expiry-test', data: `✓ ${line}\n` } } });
+        }
+        while (!cancelled) await wait(25);
+        await helper('sub-expiry', { state: { state: 'idle', stopReason: 'cancelled' } });
+        return { stopReason: 'cancelled' };
+      }
       if (prompt === 'Run subagent approval') {
         if (!hasSubagentsCap()) {
           await reply(client, 'Client did not advertise subagents capability.');

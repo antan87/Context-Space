@@ -134,9 +134,9 @@ export function goToWorkspace(navigate: NavigateFunction, branchName: string, se
   navigate(workspacePath(branchName, section), { replace: options.replace ?? false, state: dockNavigationState() });
 }
 
-/** Opens one turn's steps beside the chat, and remembers what was there, so closing them brings it back. */
-export function goToSteps(navigate: NavigateFunction, branchName: string, turnKey: string, returnTo: string, returnToReview = false): void {
-  navigate(`${workspacePath(branchName, 'steps')}?${new URLSearchParams({ turn: turnKey })}`, { state: { ...dockNavigationState(), stepsReturnTo: returnTo, stepsReturnToReview: returnToReview } });
+/** Opens one turn's steps beside the chat, or those of one of its helpers, and remembers what was there, so closing them brings it back. */
+export function goToSteps(navigate: NavigateFunction, branchName: string, turnKey: string, returnTo: string, returnToReview = false, helper?: string): void {
+  navigate(`${workspacePath(branchName, 'steps')}?${new URLSearchParams({ turn: turnKey, ...(helper ? { helper } : {}) })}`, { state: { ...dockNavigationState(), stepsReturnTo: returnTo, stepsReturnToReview: returnToReview } });
 }
 
 /** What closing the steps goes back to: the chat alone when the address was opened directly. */

@@ -1,4 +1,7 @@
-import type { ConversationActivity, ConversationEntry, RoomEntryMeta } from '../../../../src/agent/conversation-types.js';
+import type {
+  ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta,
+} from '../../../../src/agent/conversation-types.js';
+import { plainText } from '../../lib/plainText.js';
 
 /** A conversation as the chat draws it: the agent's words and cards, with each run of tool calls folded into one item. */
 export type ChatItem =
@@ -26,6 +29,10 @@ export interface TurnWork {
   participantId?: string;
   agentLabel?: string;
   steps: ConversationActivity[];
+  /** The helpers the agent started in this turn. */
+  helpers: ConversationSubagent[];
+  /** Its steps and helpers together, in the order they began. */
+  parts: (ConversationActivity | ConversationSubagent)[];
   /** The agent's last entry in the turn: the line goes under it. */
   lastIndex: number;
   /** No message came after it, so an agent at work is still on it. */
@@ -34,20 +41,38 @@ export interface TurnWork {
   seconds?: number;
 }
 
-export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntryMeta[]): TurnWork[] {
-  const turns: TurnWork[] = [];
-  const open = new Map<string, TurnWork & { from?: number; to: number; timed: boolean; cutOff?: boolean }>();
+export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntryMeta[], helpers: readonly ConversationSubagent[] = []): TurnWork[] {
+  type OpenTurn = TurnWork & { began: number; from?: number; to: number; timed: boolean; cutOff?: boolean };
+  const turns: { began: number; turn: TurnWork }[] = [];
+  const open = new Map<string, OpenTurn>();
   const messages: { at?: number; to?: string[]; inTurns: boolean }[] = [];
   // With several agents, a message starts a turn of the ones it is for; the others go on with the turn they are in.
   const isFor = (to: string[] | undefined, who: string | undefined) => !to || !who || to.includes(who);
   const close = (latest: boolean, to?: string[]) => {
-    for (const [who, { from: began, to: ended, timed, cutOff, ...turn }] of [...open]) {
+    for (const [who, { began, from, to: ended, timed, cutOff, ...turn }] of [...open]) {
       if (!isFor(to, who)) continue;
       open.delete(who);
-      turns.push({ ...turn, latest, ...(timed && !cutOff && began !== undefined ? { seconds: Math.max(1, Math.round((ended - began) / 1000)) } : {}) });
+      turns.push({ began, turn: { ...turn, latest, ...(timed && !cutOff && from !== undefined ? { seconds: Math.max(1, Math.round((ended - from) / 1000)) } : {}) } });
     }
   };
-  entries.forEach((entry, index) => {
+  /** The turn this agent is in, which begins with its first step or helper. */
+  const turnOf = (index: number, first: { key: string; startedAt?: number; participantId?: string; agentLabel?: string }): OpenTurn => {
+    const { key, startedAt, participantId, agentLabel } = first;
+    const known = open.get(participantId ?? '');
+    if (known) return known;
+    const message = messages.findLast((candidate) => isFor(candidate.to, participantId));
+    // Agents that answer in turns share one message, and only the first starts when it is sent.
+    const waited = message?.inTurns && message.to?.[0] !== participantId;
+    const turn: OpenTurn = {
+      key, steps: [], helpers: [], parts: [], lastIndex: index, latest: false, timed: false, began: index,
+      ...(participantId ? { participantId } : {}),
+      ...(agentLabel ? { agentLabel } : {}),
+      from: (waited ? undefined : message?.at) ?? startedAt, to: 0,
+    };
+    open.set(participantId ?? '', turn);
+    return turn;
+  };
+  const takeEntry = (entry: ConversationEntry, index: number) => {
     const about = meta?.[index];
     const to = about?.targetParticipantIds;
     if (entry.kind === 'user' || to) {
@@ -56,22 +81,11 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
       // A message from one agent to another is also among the sender's own words.
       if (entry.kind === 'user') return;
     }
-    const who = about?.participantId ?? '';
-    let turn = open.get(who);
+    let turn = open.get(about?.participantId ?? '');
     if (entry.kind === 'activity') {
-      if (!turn) {
-        const message = messages.findLast((candidate) => isFor(candidate.to, about?.participantId));
-        // Agents that answer in turns share one message, and only the first starts when it is sent.
-        const waited = message?.inTurns && message.to?.[0] !== about?.participantId;
-        turn = {
-          key: about?.entryId ?? entry.id, steps: [], lastIndex: index, latest: false, timed: false,
-          ...(about?.participantId ? { participantId: about.participantId } : {}),
-          ...(about?.authorLabel ? { agentLabel: about.authorLabel } : {}),
-          from: (waited ? undefined : message?.at) ?? entry.startedAt, to: about?.createdAt ?? 0,
-        };
-        open.set(who, turn);
-      }
+      turn = turnOf(index, { key: about?.entryId ?? entry.id, startedAt: entry.startedAt, participantId: about?.participantId, agentLabel: about?.authorLabel });
       turn.steps.push(entry);
+      turn.parts.push(entry);
       if (entry.startedAt !== undefined) {
         turn.timed = true;
         turn.to = Math.max(turn.to, entry.endedAt ?? entry.startedAt);
@@ -81,14 +95,42 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
     turn.lastIndex = index;
     // A message to another agent is dated when that agent took it, which can be long after.
     if (!to) turn.to = Math.max(turn.to, about?.updatedAt ?? about?.createdAt ?? 0);
+  };
+  const takeHelper = (helper: ConversationSubagent, index: number) => {
+    const turn = turnOf(index, {
+      key: helper.sessionId, startedAt: helper.startedAt, ...(meta ? { participantId: helper.participantId, agentLabel: helper.participantLabel } : {}),
+    });
+    turn.helpers.push(helper);
+    turn.parts.push(helper);
+    turn.lastIndex = index;
+    if (helper.startedAt === undefined) return;
+    turn.timed = true;
+    turn.to = Math.max(turn.to, helper.endedAt ?? helper.startedAt);
+  };
+  // A helper is kept with the entry that was the last one when it started.
+  const startedAfter = new Map<number, ConversationSubagent[]>();
+  for (const helper of helpers) {
+    const index = Math.min(Math.max(0, helper.anchorEntryIndex), entries.length - 1);
+    startedAfter.set(index, [...startedAfter.get(index) ?? [], helper]);
+  }
+  entries.forEach((entry, index) => {
+    takeEntry(entry, index);
+    for (const helper of startedAfter.get(index) ?? []) takeHelper(helper, index);
   });
   close(true);
   // In the order they began: the newest is the last.
-  const began = (turn: TurnWork) => entries.indexOf(turn.steps[0]!);
-  return turns.sort((a, b) => began(a) - began(b));
+  return turns.sort((a, b) => a.began - b.began).map(({ turn }) => turn);
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** "4 steps · 3 helpers": how much there is to see of a turn. */
+export function workCount({ steps, helpers }: Pick<TurnWork, 'steps' | 'helpers'>): string {
+  return [
+    ...(steps.length > 0 || helpers.length === 0 ? [plural(steps.length, 'step', 'steps')] : []),
+    ...(helpers.length > 0 ? [plural(helpers.length, 'helper', 'helpers')] : []),
+  ].join(' · ');
+}
 
 /** The adapter keeps at most this many paths per step (MAX_ACTIVITY_PATHS), so a full list is a lower bound. */
 export const ACTIVITY_PATH_CAP = 50;
@@ -190,18 +232,83 @@ export function stepSeconds(step: ConversationActivity, now: number): number | u
   return end === undefined ? undefined : Math.max(0, Math.floor((end - step.startedAt) / 1000));
 }
 
-/** The Steps pane's rows: one per step, with a run of finished reads as one row. */
-export type StepRow = { key: string; steps: ConversationActivity[] };
+/** The Steps pane's rows: one per step or helper, with a run of finished reads as one row. */
+export type StepRow<S = ConversationActivity> = { key: string; steps: [S, ...S[]] };
+export type WorkRow = StepRow | { key: string; helper: ConversationSubagent };
 
-export function stepRows(steps: ConversationActivity[]): StepRow[] {
-  const rows: StepRow[] = [];
-  const isRead = (step: ConversationActivity | undefined) => step?.tool === 'read' && step.status === 'completed' && step.paths.length > 0;
-  for (const step of steps) {
+export function stepRows<S extends ConversationActivity>(steps: readonly S[]): StepRow<S>[];
+export function stepRows(parts: readonly (ConversationActivity | ConversationSubagent)[]): WorkRow[];
+export function stepRows(parts: readonly (ConversationActivity | ConversationSubagent)[]): WorkRow[] {
+  const rows: WorkRow[] = [];
+  const isRead = (step: ConversationActivity) => step.tool === 'read' && step.status === 'completed' && step.paths.length > 0;
+  for (const part of parts) {
+    if (!('kind' in part)) {
+      rows.push({ key: part.sessionId, helper: part });
+      continue;
+    }
     const last = rows.at(-1);
-    if (last && isRead(step) && isRead(last.steps[0])) last.steps.push(step);
-    else rows.push({ key: step.id, steps: [step] });
+    if (last && 'steps' in last && isRead(part) && isRead(last.steps[0])) last.steps.push(part);
+    else rows.push({ key: part.id, steps: [part] });
   }
   return rows;
+}
+
+/** A row in a few words: "Read 3 files" for a run of reads, else what its step is for. */
+export function rowLabel({ steps }: StepRow): string {
+  if (steps.length === 1) return stepLabel(steps[0]);
+  return `Read ${plural(new Set(steps.flatMap(({ paths }) => paths)).size, 'file', 'files')}`;
+}
+
+/** The helper is still busy, or waits for the person to go on. */
+export const isAtWork = ({ status }: ConversationSubagent) => status === 'running' || status === 'needs-input';
+
+/** Claude can answer while its helpers go on in the background: what they are at then, when the agent itself is done. */
+export function helpersStillAtWork({ helpers }: Pick<TurnWork, 'helpers'>): string | undefined {
+  const busy = helpers.filter(isAtWork);
+  if (busy.some(({ status }) => status === 'needs-input')) return 'A helper is waiting for your answer';
+  return busy.length ? `${plural(busy.length, 'helper is', 'helpers are')} still working` : undefined;
+}
+
+export const helperName = ({ title }: ConversationSubagent) => title.trim() || 'Helper';
+
+/** What a helper did, said and was asked, taken apart. */
+export function helperWork({ trace, status }: ConversationSubagent) {
+  const steps = trace.filter((entry) => entry.kind === 'activity');
+  const words = (...kinds: string[]) => trace.findLast((entry): entry is Extract<typeof entry, { text: string }> => kinds.includes(entry.kind))?.text.trim() || undefined;
+  return {
+    steps,
+    task: words('task'),
+    /** What it says between its steps is no answer yet. */
+    answer: status === 'done' || status === 'idle' ? words('agent', 'finding') : undefined,
+  };
+}
+
+/** What a helper is doing now or came to, in one line. */
+export function helperNow(helper: ConversationSubagent): string {
+  const { steps, answer } = helperWork(helper);
+  // Codex names a helper before it says that it runs.
+  const begins = helper.status === 'unknown' && helper.startedAt !== undefined && helper.endedAt === undefined;
+  switch (begins ? 'running' : helper.status) {
+    case 'running': {
+      const running = currentStep(steps)?.step;
+      const last = stepRows(steps).at(-1);
+      return running ? stepLabel(running) : last ? rowLabel(last) : 'Starting';
+    }
+    case 'needs-input': return 'Waiting for your answer in the chat';
+    case 'done': case 'idle': {
+      const first = answer?.split('\n').find((line) => /[\p{L}\p{N}]/u.test(line));
+      return first ? plainText(first.replace(/^[\s>#*+-]+(?=\s)/, '')) : 'Done';
+    }
+    case 'failed': return helper.error ? `Failed: ${helper.error}` : 'Failed';
+    case 'stopped': return 'Stopped';
+    case 'unknown': return 'Not known how it ended';
+  }
+}
+
+/** How long a helper has worked. Nothing for one of an earlier session. */
+export function helperSeconds(helper: ConversationSubagent, now: number): number | undefined {
+  const end = helper.endedAt ?? (isAtWork(helper) ? now : undefined);
+  return helper.startedAt === undefined || end === undefined ? undefined : Math.max(0, Math.floor((end - helper.startedAt) / 1000));
 }
 
 /** "12s", "1m 05s": how long the turn has run. */

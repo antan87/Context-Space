@@ -1,0 +1,6 @@
+/* Only transform moves, so the browser turns the ring without drawing the page again. */
+.running-ring-turn { animation: running-ring-turn 1.6s linear infinite; }
+@keyframes running-ring-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .running-ring-turn { animation: none; }
+}

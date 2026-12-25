@@ -2,7 +2,7 @@
 import type * as acp from '@agentclientprotocol/sdk/unstable';
 import { getAdapterHooks } from './catalogue.js';
 import type { NormalizedRemainingQuota } from '../../types.js';
-import { isOnlyMeta, pictureFromContentBlock, picturesFromTool, stepOutput, upsertActivity } from './content.js';
+import { isOnlyMeta, pictureFromContentBlock, picturesFromTool, SHOWS_OUTPUT, stepOutput, upsertActivity } from './content.js';
 import type { AcpActivity, AcpStepOutput } from './content.js';
 import { Subagents } from './subagents.js';
 
@@ -18,9 +18,6 @@ export type AcpHistoryEntry =
   | { role: 'user' | 'agent'; picture: string }
   | { role: 'activity'; activity: AcpActivity }
   | { role: 'output'; output: AcpStepOutput };
-
-/** Steps whose output is worth reading: what a file holds is in the file. */
-const SHOWS_OUTPUT: ReadonlySet<string> = new Set(['execute', 'search']);
 
 /** What the updates need from the connection to their agent. */
 export interface UpdateHost {
@@ -79,7 +76,7 @@ export class SessionUpdates {
     // Isolate child-session (and any foreign-session) updates before parent handlers run.
     const expectedRoot = this.host.ownSession();
     if (expectedRoot && params.sessionId !== expectedRoot) {
-      if (!onlyMeta && (this.replaying || this.listening)) this.subagents.ownUpdate(params.sessionId, update, rawUpdate);
+      if (this.replaying || this.listening) this.subagents.ownUpdate(params.sessionId, update);
       return;
     }
 

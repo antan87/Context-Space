@@ -15,6 +15,7 @@ import type {
   RoomExchangeState, RoomLeftParticipant, RoomParticipantSnapshot, RoomTurnMode,
 } from './conversation-types.js';
 import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
+import { stopStep } from './step-clock.js';
 
 const SHORT_CONTEXT_ENTRY_COUNT = 5;
 const MAX_SETTLED_HOPS = 20;
@@ -273,7 +274,7 @@ function participantSnapshot(participant: ParticipantSession): RoomParticipantSn
   const edits = participant.mode ? editingModeId(participant.agent, participant.mode.options) : undefined;
   const accessModes = { ...(asks ? { asks } : {}), ...(edits ? { edits } : {}) };
   const participantSubagents = [...participant.subagents.values()]
-    .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt)
+    .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || (a.startedAt ?? 0) - (b.startedAt ?? 0))
     .map((sub) => ({
       ...sub,
       trace: sub.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
@@ -361,7 +362,7 @@ export function syncSnapshot(room: ConversationRoom): ConversationSnapshot & { a
   const roomSnapshot = buildRoomSnapshot(room);
   const allSubagents = roomSnapshot.participants
     .flatMap((item) => item.subagents ?? [])
-    .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt);
+    .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || (a.startedAt ?? 0) - (b.startedAt ?? 0));
   const snapshot: ConversationSnapshot & { agent: ConversationAgent } = {
     id: room.id,
     agent: focused?.agent ?? room.lastAgent,
@@ -616,14 +617,10 @@ export function finishSubagents(participant: ParticipantSession): void {
   for (const sub of participant.subagents.values()) {
     if (sub.status === 'running' || sub.status === 'needs-input') {
       sub.status = 'unknown';
-      sub.endedAt = now;
+      if (sub.startedAt !== undefined) sub.endedAt = now;
       sub.updatedAt = now;
     }
-    for (const entry of sub.trace) {
-      if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
-        entry.status = 'stopped';
-      }
-    }
+    for (const entry of sub.trace) if (entry.kind === 'activity') stopStep(entry, now);
   }
 }
 
@@ -632,11 +629,6 @@ export function finishEntries(room: ConversationRoom, participantId?: string, in
   for (let i = 0; i < room.entries.length; i += 1) {
     if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
     const entry = room.entries[i]!;
-    if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
-      // A step that never got its turn ran for no time; replayed steps have no clock to stop.
-      if (entry.status === 'pending') delete entry.startedAt;
-      else if (entry.startedAt !== undefined) entry.endedAt = Date.now();
-      entry.status = 'stopped';
-    }
+    if (entry.kind === 'activity') stopStep(entry);
   }
 }

@@ -65,6 +65,13 @@ export function matchesJumpQuery(text: string, query: string): boolean {
   return query.toLowerCase().trim().split(/\s+/).every((word) => searchable.includes(word));
 }
 
+/** The workspace with exactly this name comes first, so a long list that is cut short never leaves it out. */
+export function exactFirst<T extends { title: string; branchName: string; workspace: { name?: string } }>(targets: readonly T[], query: string): T[] {
+  const name = query.trim().toLowerCase();
+  const exact = ({ title, branchName, workspace }: T) => [title, branchName, workspace.name].some((known) => known?.toLowerCase() === name);
+  return name ? [...targets.filter(exact), ...targets.filter((target) => !exact(target))] : [...targets];
+}
+
 /**
  * The workspaces the sidebar lists. Without a search it is the active list or the archived list. A search looks
  * through both: someone who types a name wants that workspace, and should not have to know which list holds it.
