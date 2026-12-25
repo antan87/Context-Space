@@ -7,6 +7,7 @@
 import { Command, Option } from 'commander';
 import type { PlanCommandContext, PlanCommonOptions } from './plan.js';
 import { PLAN_FILE, PlanFileError } from '../core/plan/plan-file.js';
+import { PLAN_OP_SHAPES } from '../core/plan/plan-file-text.js';
 import { OP_FIELDS, REF_KEYS } from '../core/workspace-db/ops.js';
 import { lazy } from '../utils/lazy.js';
 
@@ -108,7 +109,7 @@ export function registerPlanCommand(program: Command, fail: (error: unknown) => 
 
   common(plan.command('apply').description('Apply a JSON batch on a moved workspace. Pass a requestId and resend it with the same batch to retry safely.').argument('[json]')
     .option('--file <path>', 'Read the batch from a file or use - for stdin')
-    .addHelpText('after', `\nThe batch is {"ifRevision":<n>,"dbId":"<id>","requestId":"<unique>","ops":[...]}. Each op is {"op":"<name>", ...fields}; these are the fields it accepts ("answer" takes text or answer):\n${Object.entries(OP_FIELDS).map(([op, fields]) => `  ${op}: ${fields.join(', ')}`).join('\n')}\n\nAn add's "as" names what it adds for later ops in the same batch: refer to it as "$<name>" in ${REF_KEYS.join(', ')}. For example:\n  {"ops":[{"op":"add","kind":"checkpoint","text":"Export works","as":"cp"},{"op":"add","kind":"step","text":"Write the writer","under":"$cp"}]}`))
+    .addHelpText('after', `\nCommon changes (replace what is in <>; "rev" is the item's rev from "ctxspace plan <id>"):\n${PLAN_OP_SHAPES.map((shape) => `  ${shape}`).join('\n')}\n\nLink a picture or document you made to its item with card.add instead of writing its path in the item's text.\nIf a change is refused, read the item again and keep the other person's edits.\n\nThe batch is {"ifRevision":<n>,"dbId":"<id>","requestId":"<unique>","ops":[...]}. Each op is {"op":"<name>", ...fields}; these are the fields it accepts ("answer" takes text or answer):\n${Object.entries(OP_FIELDS).map(([op, fields]) => `  ${op}: ${fields.join(', ')}`).join('\n')}\n\nAn add's "as" names what it adds for later ops in the same batch: refer to it as "$<name>" in ${REF_KEYS.join(', ')}. For example:\n  {"ops":[{"op":"add","kind":"checkpoint","text":"Export works","as":"cp"},{"op":"add","kind":"step","text":"Write the writer","under":"$cp"}]}`))
     .action(action<PlanCommonOptions & { file?: string }, [string | undefined]>((context, options, arg) => planApply(context, arg, options.file)));
 
   common(plan.command('drafts').description('List pending plan drafts'))

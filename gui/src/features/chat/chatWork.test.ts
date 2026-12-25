@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ConversationActivity, ConversationEntry, RoomEntryMeta } from '../../../../src/agent/conversation-types.js';
-import { currentStep, formatElapsed, groupWork, stepLabel, stepRows, stepSeconds, summarizeWork, turnWork } from './chatWork.js';
+import type { ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta } from '../../../../src/agent/conversation-types.js';
+import { currentStep, formatElapsed, groupWork, helperNow, helperSeconds, helpersStillAtWork, helperWork, stepLabel, stepRows, stepSeconds, summarizeWork, turnWork, workCount, type TurnWork } from './chatWork.js';
 
 const step = (id: string, tool: string | undefined, paths: string[] = [], status: ConversationActivity['status'] = 'completed'): ConversationActivity =>
   ({ kind: 'activity', id, title: id, status, paths, ...(tool ? { tool } : {}) });
@@ -162,6 +162,92 @@ describe('turnWork times', () => {
   it('gives no time when the app closed during a step', () => {
     const turns = turnWork([{ kind: 'user', text: 'Go' }, timed('a', 2_000, 3_000), timed('b', 4_000, undefined, 'stopped')], [by(undefined, 1_000), by('claude', 2_000), by('claude', 4_000)]);
     expect(turns[0]).not.toHaveProperty('seconds');
+  });
+});
+
+const helper = (sessionId: string, anchorEntryIndex: number, more: Partial<ConversationSubagent> = {}): ConversationSubagent => ({
+  sessionId, anchorEntryIndex, parentSessionId: 'root', participantId: 'claude', participantLabel: 'claude', participantHarness: 'claude',
+  title: sessionId, status: 'running', updatedAt: 0, trace: [], ...more,
+});
+
+describe('helpers in a turn', () => {
+  const by = (participantId: string | undefined, createdAt: number): RoomEntryMeta =>
+    ({ entryId: `e${createdAt}`, authorLabel: participantId ?? 'You', createdAt, ...(participantId ? { participantId } : {}) });
+  const names = (turn: TurnWork | undefined) => turn?.parts.map((part) => 'kind' in part ? part.id : part.sessionId).join('+');
+
+  it('puts each helper among the steps of its own agent, where it was started', () => {
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Both' }, step('a', 'read'), step('b', 'read'), step('c', 'execute'), { kind: 'user', text: 'Again' }, step('d', 'read')],
+      [by(undefined, 0), by('claude', 1), by('codex', 2), by('claude', 3), by(undefined, 4), by('claude', 5)],
+      [helper('first', 2), helper('second', 2), helper('last', 5)],
+    );
+    expect(turns.map((turn) => [turn.participantId, names(turn), workCount(turn)])).toEqual([
+      ['claude', 'a+first+second+c', '2 steps · 2 helpers'], ['codex', 'b', '1 step'], ['claude', 'd+last', '1 step · 1 helper'],
+    ]);
+  });
+
+  it('is a turn of its own when the agent starts with a helper, and stays the same one when steps follow', () => {
+    const only = turnWork([{ kind: 'user', text: 'Go' }], [by(undefined, 1)], [helper('first', 0)]);
+    expect(only).toMatchObject([{ key: 'first', latest: true, lastIndex: 0, steps: [] }]);
+    expect(workCount(only[0]!)).toBe('1 helper');
+    const later = turnWork([{ kind: 'user', text: 'Go' }, step('a', 'read'), { kind: 'agent', text: 'Done' }], [by(undefined, 1), by('claude', 2), by('claude', 3)], [helper('first', 0)]);
+    expect(later).toMatchObject([{ key: 'first', lastIndex: 2 }]);
+    expect(names(later[0])).toBe('first+a');
+  });
+
+  it('counts the time of its helpers, and not of one from an earlier session', () => {
+    const work = (more: Partial<ConversationSubagent>) => turnWork([{ kind: 'user', text: 'Go' }], [by(undefined, 1_000)], [helper('first', 0, { status: 'done', ...more })])[0]!;
+    expect(work({ startedAt: 2_000, endedAt: 62_000 }).seconds).toBe(61);
+    expect(work({})).not.toHaveProperty('seconds');
+  });
+
+  it('says which helpers go on when the agent itself is done', () => {
+    const still = (...statuses: ConversationSubagent['status'][]) => helpersStillAtWork({ helpers: statuses.map((status, index) => helper(`${index}`, 0, { status })) });
+    expect(still('running', 'done')).toBe('1 helper is still working');
+    expect(still('running', 'running')).toBe('2 helpers are still working');
+    expect(still('running', 'needs-input')).toBe('A helper is waiting for your answer');
+    expect(still('done', 'unknown')).toBeUndefined();
+  });
+
+  it('keeps reads before and after a helper apart', () => {
+    const read = (id: string) => step(id, 'read', [`${id}.ts`]);
+    expect(stepRows([read('a'), read('b'), helper('first', 0), read('c')]).map(({ key }) => key)).toEqual(['a', 'first', 'c']);
+  });
+});
+
+describe('what a helper says in its row', () => {
+  const did = (...steps: ConversationActivity[]) => steps.map((entry) => ({ ...entry, createdAt: 0, outputId: entry.id }));
+  const said = (kind: 'task' | 'agent' | 'finding', text: string) => ({ kind, text, createdAt: 0 });
+
+  it('says what it is doing now, or did last', () => {
+    expect(helperNow(helper('h', 0))).toBe('Starting');
+    expect(helperNow(helper('h', 0, { trace: did(step('a', 'read', ['a.ts']), step('b', 'read', ['b.ts'])) }))).toBe('Read 2 files');
+    expect(helperNow(helper('h', 0, { trace: did({ ...step('a', 'execute', [], 'in_progress'), description: 'Run the tests' }, step('b', 'read', ['b.ts'])) }))).toBe('Run the tests');
+  });
+
+  it('says how it ended, with the first words of its answer', () => {
+    const trace = [said('task', 'Look'), said('agent', 'I look first.'), ...did(step('a', 'read')), said('agent', '\n---\n## **Sessions** end `never`:\n\nMore.')];
+    expect(helperNow(helper('h', 0, { status: 'done', trace }))).toBe('Sessions end never');
+    expect(helperNow(helper('h', 0, { status: 'done' }))).toBe('Done');
+    expect(helperNow(helper('h', 0, { status: 'failed', error: 'no quota' }))).toBe('Failed: no quota');
+    expect(helperNow(helper('h', 0, { status: 'needs-input' }))).toBe('Waiting for your answer in the chat');
+    // Without a status it either only just began, or was lost on the way.
+    expect(helperNow(helper('h', 0, { status: 'unknown', startedAt: 1 }))).toBe('Starting');
+    expect(helperNow(helper('h', 0, { status: 'unknown', startedAt: 1, endedAt: 2 }))).toBe('Not known how it ended');
+    expect(helperNow(helper('h', 0, { status: 'unknown' }))).toBe('Not known how it ended');
+  });
+
+  it('has an answer only once it is done', () => {
+    const trace = [said('task', 'Look'), said('agent', 'I look first.')];
+    expect(helperWork(helper('h', 0, { trace }))).toEqual({ steps: [], task: 'Look', answer: undefined });
+    expect(helperWork(helper('h', 0, { trace, status: 'done' })).answer).toBe('I look first.');
+  });
+
+  it('counts its time only while it works, and never guesses it', () => {
+    expect(helperSeconds(helper('h', 0, { startedAt: 1_000 }), 9_000)).toBe(8);
+    expect(helperSeconds(helper('h', 0, { startedAt: 1_000, endedAt: 3_000, status: 'done' }), 9_000)).toBe(2);
+    expect(helperSeconds(helper('h', 0, { startedAt: 1_000, status: 'unknown' }), 9_000)).toBeUndefined();
+    expect(helperSeconds(helper('h', 0), 9_000)).toBeUndefined();
   });
 });
 

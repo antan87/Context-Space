@@ -30,7 +30,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             gui/package-lock.json
-            extension/package-lock.json
 
       - name: Check version consistency
         run: node scripts/sync-version.mjs --check
@@ -40,9 +39,6 @@ jobs:
 
       - name: Install GUI Dependencies
         run: npm ci --prefix gui
-
-      - name: Install Extension Dependencies
-        run: npm ci --prefix extension
 
       - name: Build Project
         run: npm run build
@@ -66,14 +62,6 @@ jobs:
 
       - name: Validate development skills and documented commands
         run: npm run check:skills
-
-      - name: Compile VS Code Extension
-        run: npm run extension:compile
-
-      - name: Verify VS Code release package
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: extension
-        run: npx vsce package --no-dependencies --out "${{ runner.temp }}/contextspace-ci.vsix"
 
       # The temporary folder of a Mac is reached through a link, so its path is not the one Git gives. GitHub rarely has a
       # Mac for us, so Linux tests that too.
@@ -126,16 +114,12 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             gui/package-lock.json
-            extension/package-lock.json
 
       - name: Install Dependencies
         run: npm ci
 
       - name: Install GUI Dependencies
         run: npm ci --prefix gui
-
-      - name: Install Extension Dependencies
-        run: npm ci --prefix extension
 
       - name: Build Project
         run: npm run build

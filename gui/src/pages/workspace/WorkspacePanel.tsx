@@ -98,7 +98,7 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
             {section === 'overview' && (archived ? <ArchivedWorkspaceView workspace={workspace} /> : overview)}
             {section === 'sessions' && <SavedSessions ws={workspace} showToast={showToast} onOpenChat={() => floatingChatStore.openCli(id)} />}
             {section === 'skills' && <WorkspaceSkillsTab ws={workspace} showToast={showToast} />}
-            {section === 'steps' && <StepsView key={id} workspaceId={id} turnKey={new URLSearchParams(search).get('turn')} />}
+            {section === 'steps' && <StepsView key={id} workspaceId={id} turnKey={new URLSearchParams(search).get('turn')} helperId={new URLSearchParams(search).get('helper')} />}
             {section === 'pulls' && (
               <PullRequestsView
                 key={id}

@@ -22,6 +22,7 @@ import {
   WorkroomValidationError,
   type PortableFeatureBundleV1,
   type WorkroomDocumentName,
+  type WorkflowStepProgressV1,
 } from './contracts.js';
 import { decryptExport, encryptExport, normalizeFingerprint, tokenDigest, verifyPassword, type EncryptedExportV1 } from './crypto.js';
 import { createInitialWorkroomState, WorkroomService } from './service.js';
@@ -236,7 +237,7 @@ export function createWorkroomApp(service: WorkroomService): Hono {
     activeJoinRequests += 1;
     activeJoinRequestsBySource.set(sourceKey, sourceRequests + 1);
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const result = await service.requestJoin({
         roomId: String(body.roomId ?? ''),
         inviteToken: String(body.inviteToken ?? ''),
@@ -277,7 +278,7 @@ export function createWorkroomApp(service: WorkroomService): Hono {
     try {
       const token = bearerToken(c.req.header('authorization'));
       await service.authorizeHuman(token);
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const document = await service.updateDocument(
         token,
         c.req.param('name'),
@@ -294,7 +295,7 @@ export function createWorkroomApp(service: WorkroomService): Hono {
     try {
       const token = bearerToken(c.req.header('authorization'));
       await service.authorizeHuman(token);
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const document = await service.publishHandoff(
         token,
         String(body.content ?? ''),
@@ -336,7 +337,7 @@ export function createWorkroomApp(service: WorkroomService): Hono {
     try {
       const token = bearerToken(c.req.header('authorization'));
       await service.authorizeHuman(token, ['host']);
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       await service.selectWorkflow(token, body.workflow, Number(body.expectedRevision));
       return c.json({ success: true });
     } catch (error) {
@@ -348,7 +349,8 @@ export function createWorkroomApp(service: WorkroomService): Hono {
     try {
       const token = bearerToken(c.req.header('authorization'));
       await service.authorizeHuman(token);
-      const body = await c.req.json();
+      // The service checks the status
+      const body = await c.req.json<Record<string, unknown> & { status: WorkflowStepProgressV1['status'] }>();
       const step = await service.transitionWorkflowStep(
         token,
         c.req.param('stepId'),
@@ -366,7 +368,7 @@ export function createWorkroomApp(service: WorkroomService): Hono {
     try {
       const token = bearerToken(c.req.header('authorization'));
       await service.authorizeAgent(token);
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const step = await service.proposeWorkflowStep(
         token,
         c.req.param('stepId'),

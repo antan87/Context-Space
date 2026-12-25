@@ -35,16 +35,12 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             gui/package-lock.json
-            extension/package-lock.json
 
       - name: Install Dependencies
         run: npm ci
 
       - name: Install GUI Dependencies
         run: npm ci --prefix gui
-
-      - name: Install Extension Dependencies
-        run: npm ci --prefix extension
 
       - name: Build Project
         run: npm run build
@@ -57,9 +53,6 @@ jobs:
 
       - name: Validate development skills and documented commands
         run: npm run check:skills
-
-      - name: Compile VS Code Extension
-        run: npm run extension:compile
 
       - name: Run Tests
         run: npm test

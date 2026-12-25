@@ -57,18 +57,18 @@ describe('renderLessonsSection', () => {
   });
 
   it('shares one cap of 25 between the workspace\'s own lessons and the repos\'', () => {
-    const own = Array.from({ length: 20 }, (_, i) => lesson(`Own ${i + 1}`));
+    const own = Array.from({ length: 8 }, (_, i) => lesson(`Own ${i + 1}`));
     const repo = Array.from({ length: 10 }, (_, i): KnowledgeLesson => ({ title: `Repo ${i + 1}`, type: 'gotcha', repo: 'api' }));
 
     const section = renderLessonsSection([...own, ...repo]);
 
-    expect(section.split('\n').filter((line) => line.startsWith('- gotcha'))).toHaveLength(25);
-    expect(section).toContain('- gotcha (api): Repo 5\n');
-    expect(section).not.toContain('Repo 6');
-    expect(section).toContain('- …and 5 older ones.');
+    expect(section.split('\n').filter((line) => line.startsWith('- gotcha'))).toHaveLength(LESSONS_MAX);
+    expect(section).toContain('- gotcha (api): Repo 4\n');
+    expect(section).not.toContain('Repo 5');
+    expect(section).toContain('- …and 6 older ones.');
   });
 
-  it('lists at most the newest 25 and counts the older ones', () => {
+  it('lists at most the newest ones and counts the older ones', () => {
     const lessons = Array.from({ length: LESSONS_MAX + 1 }, (_, i) => lesson(`Entry ${i + 1}`));
 
     const section = renderLessonsSection(lessons);

@@ -51,7 +51,6 @@ ctxspace --version
 | :--- | :--- |
 | **Desktop app** | The full dashboard in a native window, with the backend embedded and optional native updates. |
 | **CLI (`ctxspace`)** | Creating and finishing workspaces, services, verification, knowledge and scripting. `ctxspace ui` serves the same dashboard to a browser. |
-| **VS Code extension** | A sidebar dashboard, plus shortcuts to create, sync, commit and diagnose workspaces, and to open the web dashboard or TUI. |
 
 ### 1. Initialize ContextSpace
 First, initialize the default configuration on your machine:

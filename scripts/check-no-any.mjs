@@ -3,7 +3,7 @@
  * Mechanical CI check to enforce no dynamic `any` types in production code.
  *
  * Verifies:
- * 1. Zero `catch (...: any)` error handlers across all source trees (src/, gui/src/, extension/src/).
+ * 1. Zero `catch (...: any)` error handlers across all source trees (src/, gui/src/).
  * 2. Zero `null as any` bypasses across all source trees.
  * 3. Zero untyped `any` annotations or casts in frontend production files (gui/src/).
  * 4. Zero dynamic `any` regressions in migrated backend modules.
@@ -155,7 +155,6 @@ export function runChecks(rootDir = repoRoot) {
   const allSourceFiles = [
     ...collectSourceFiles(path.join(rootDir, 'src')),
     ...collectSourceFiles(path.join(rootDir, 'gui/src')),
-    ...collectSourceFiles(path.join(rootDir, 'extension/src')),
   ];
 
   const guiSourceFiles = collectSourceFiles(path.join(rootDir, 'gui/src'));

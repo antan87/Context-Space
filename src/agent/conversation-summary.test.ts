@@ -20,6 +20,19 @@ describe('summarizeConversation', () => {
   });
 });
 
+describe('when a chat was last active', () => {
+  it('is the time of its last words, also when a reply was written in parts', () => {
+    const said = (...entryMeta: object[]) => summarizeConversation({
+      id: 'one', agent: 'codex', status: 'ready', entries: [{ kind: 'user', text: 'Go' }], room: { entryMeta },
+    } as unknown as ConversationSnapshot).lastAt;
+    expect(said({ createdAt: 10 }, { createdAt: 20 })).toBe(20);
+    expect(said({ createdAt: 10 }, { createdAt: 20, updatedAt: 45 })).toBe(45);
+    expect(said({ createdAt: 10, updatedAt: 45 }, { createdAt: 20 })).toBe(45);
+    expect(said({ createdAt: 10 }, { createdAt: 0 })).toBe(10);
+    expect(said()).toBeUndefined();
+  });
+});
+
 describe('conversationTitle', () => {
   it('extracts the topic from Ask prompts without showing boilerplate or internal commands', () => {
     expect(conversationTitle('About the plan step "Store the draft" in Drafts: ', 'Claude')).toBe('Store the draft');

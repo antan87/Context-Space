@@ -318,7 +318,7 @@ export class ConversationRecords {
     return join(this.recordsDir!(), 'rooms', createHash('sha256').update(cwd).digest('hex'));
   }
 
-  /** Where the output of a workspace's steps is, for all its chats: it goes when they do. */
+  /** Where the output of a workspace's steps is, for all its chats: it goes when they do. That of a helper's steps is kept as long, although the helper itself is not saved. */
   outputDir(cwd: string): string | undefined {
     return this.recordsDir && join(this.otherRoomsDir(cwd), 'output');
   }

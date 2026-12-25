@@ -6,14 +6,21 @@ export async function renderFrameDiagram(source: string, theme: DiagramTheme, id
   const refused = diagramResourceReason(source);
   if (refused) throw new Error(refused);
   if (source.length > 50_000) throw new Error('This diagram is too large to draw.');
-  let module: typeof import('mermaid');
-  try { module = await import('mermaid'); } catch { return null; }
-  const mermaid = module.default;
+  let mermaid: typeof import('mermaid').default;
+  let settings: string[];
+  try {
+    mermaid = (await import('mermaid')).default;
+    settings = Object.keys((await import('@mermaid-js/core/config')).KEY_TREE);
+  } catch { return null; }
   mermaid.initialize({
     startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-    htmlLabels: false, flowchart: { htmlLabels: false },
     theme: theme === 'dark' ? 'dark' : 'default',
-    secure: [...Object.keys(mermaid.mermaidAPI.defaultConfig), 'htmlLabels'],
+    // Bigger text lets a wide diagram shrink further before it has to scroll: text never goes below 12 px on screen.
+    themeVariables: { fontSize: '16px' },
+    // Closer columns keep a wide sequence diagram within a laptop screen.
+    sequence: { actorMargin: 25 },
+    // Every setting is locked, so a diagram's own text can change none of them.
+    secure: settings,
   });
   const host = document.createElement('div');
   host.dataset.diagramRenderHost = '';

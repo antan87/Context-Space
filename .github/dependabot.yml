@@ -34,24 +34,7 @@ updates:
           - "minor"
           - "patch"
 
-  # 3. VS Code Extension npm dependencies
-  - package-ecosystem: "npm"
-    directory: "/extension"
-    schedule:
-      interval: "weekly"
-      time: "03:00"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "antan87"
-    groups:
-      extension-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
-  # 4. Desktop npm dependencies
+  # 3. Desktop npm dependencies
   - package-ecosystem: "npm"
     directory: "/desktop"
     schedule:

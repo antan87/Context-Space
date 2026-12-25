@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'r
 import { ALL_WORK_PATH, isAllWorkPath } from './app/allWorkPath.js';
 import { AppSidebar } from './app/AppSidebar.js';
 import { StartupScreen } from './app/StartupScreen.js';
+import { StartArtifactsNotice } from './features/workspace-launch/StartArtifactsNotice.js';
 import { ToastStack } from './app/ToastStack.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { useAppConfig } from './app/useAppConfig.js';
@@ -13,7 +14,6 @@ import { useToasts } from './app/useToasts.js';
 import { useWorkspaceList } from './app/useWorkspaceList.js';
 import { useWorkspaceRemoval } from './app/useWorkspaceRemoval.js';
 import { useWorkspaceRoute } from './app/useWorkspaceRoute.js';
-import { VsCodeShell } from './app/VsCodeShell.js';
 import { defaultWorkspaceTarget } from './app/workspaceList.js';
 import { BRAND_NAME, GITHUB_RELEASE_URL } from './brand.js';
 import { Spinner } from './design/index.js';
@@ -28,7 +28,6 @@ import { HOME_LABEL } from './features/workspace-shell/destinations.js';
 import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlaces.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
 import { useWorktreeNavigationState } from './features/worktrees/worktreeStore.js';
-import { apiFetch } from './lib/api/client.js';
 import { loadWhenShown } from './lib/loadWhenShown.js';
 import { perfMarkOnce } from './lib/perfMarks.js';
 import { cn } from './lib/utils.js';
@@ -59,8 +58,6 @@ const StrategiesPage = page(() => import('./pages/StrategiesPage.js').then((m) =
 const WorkspacesPage = page(() => import('./pages/WorkspacesPage.js').then((m) => m.WorkspacesPage));
 const GettingStartedPage = page(() => import('./features/guide/GettingStartedPage.js').then((m) => m.GettingStartedPage));
 
-const isVsCode = new URLSearchParams(window.location.search).get('env') === 'vscode';
-
 function AppInner() {
   useEffect(() => { appShown = true; }, []);
   const navigate = useNavigate();
@@ -88,30 +85,8 @@ function AppInner() {
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspaces);
-  const { activeWsId, setActiveWsId, subTab } = useWorkspaceRoute();
+  const { activeWsId, subTab } = useWorkspaceRoute();
   const removal = useWorkspaceRemoval({ workspaces, activeWsId, refresh, showToast });
-
-  const executeTerminal = async (command: string) => {
-    if (!activeWsId) return;
-    const ws = workspaces.find(w => w.branchName === activeWsId);
-    if (!ws) return;
-    if (isVsCode) {
-      window.parent.postMessage({
-        type: 'executeTerminalCommand',
-        command,
-        cwd: ws.workspacePath
-      }, '*');
-      return;
-    }
-    try {
-      await apiFetch(`/api/workspace/${encodeURIComponent(ws.branchName)}/terminal`, {
-        method: 'POST',
-        body: JSON.stringify({ command }),
-      });
-    } catch (e) {
-      showToast(`Terminal error: ${e instanceof Error ? e.message : String(e)}`, 'error');
-    }
-  };
 
   if (!configExists && config) {
     return (
@@ -124,18 +99,6 @@ function AppInner() {
           settings.completeSetup(saved);
           void refresh();
         }}
-      />
-    );
-  }
-
-  if (isVsCode) {
-    return (
-      <VsCodeShell
-        activeWsId={activeWsId}
-        setActiveWsId={setActiveWsId}
-        appVersion={update.appVersion}
-        workspaces={activeWorkspaces}
-        executeTerminal={executeTerminal}
       />
     );
   }
@@ -256,6 +219,10 @@ function AppInner() {
             </button>
           </div>
         )}
+        <StartArtifactsNotice card={!isWorkspaceRoute} workspace={currentWorkspace} titleOf={(id) => {
+          const created = workspaces.find((workspace) => workspace.id === id || workspace.branchName === id);
+          return created ? workspaceTitle(created, customTitles[created.branchName]?.title) : id;
+        }} />
         <Suspense fallback={pageSpinner}>
           <Routes>
             <Route path="/" element={<ChatHome workspaces={activeWorkspaces} loading={workspacesLoading} ready={Boolean(config)} fallback={dashboardPage} />} />

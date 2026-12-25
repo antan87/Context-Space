@@ -9,11 +9,11 @@ import * as os from 'node:os';
 
 import { loadConfig } from '../core/workspace/config.js';
 import { WORKROOM_BOOTSTRAP_HEADERS, WORKROOM_BOOTSTRAP_COOKIES } from '../utils/constants.js';
-import { documentNameSchema, workflowStepSchema } from '../workrooms/contracts.js';
+import { documentNameSchema, workflowStepProgressSchema, workflowStepSchema } from '../workrooms/contracts.js';
 import { listWorkroomNetworkInterfaces } from '../workrooms/host.js';
 import { workroomManager } from '../workrooms/manager.js';
 import { buildPortableWorkroomPreview, digestPortableWorkroomContext } from '../workrooms/portable.js';
-import { randomToken, tokenDigest } from '../workrooms/crypto.js';
+import { randomToken, tokenDigest, type EncryptedExportV1 } from '../workrooms/crypto.js';
 import { errorResponse, hasExactDashboardOrigin, resolveExactWorkspaceById } from './request.js';
 
 const WORKROOM_HUMAN_SESSION_COOKIES = [
@@ -134,7 +134,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/session/reclaim', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (!workroomManager.hasActiveRoom()) return c.json({ error: 'No active Workroom can be reconnected.' }, 409);
       const token = await workroomManager.reclaimHostHumanSession(String(body.password ?? ''));
       establishWorkroomHumanSession(c, token);
@@ -146,7 +146,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/session/abandon', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (body.confirm !== true) return c.json({ error: 'Confirm leaving this locked guest connection.' }, 400);
       await workroomManager.abandonLockedGuest();
       clearWorkroomHumanSession(c);
@@ -191,7 +191,7 @@ export function registerWorkroomRoutes(app: Hono): void {
   app.post('/api/workrooms/quarantined/:roomId/discard', async (c) => {
     try {
       const roomId = c.req.param('roomId');
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (body.confirmRoomId !== roomId) {
         return c.json({ error: 'Confirm the exact quarantined Workroom ID before discarding it.' }, 400);
       }
@@ -204,7 +204,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/:roomId/resume', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const status = await workroomManager.resumeHost(c.req.param('roomId'), String(body.password ?? ''));
       establishWorkroomHumanSession(c);
       return c.json({ status });
@@ -227,7 +227,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/start', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : '';
       const config = await loadConfig();
       const workspacePath = await resolveExactWorkspaceById(config.workspacesDir, workspaceId);
@@ -283,7 +283,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/join', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       let localWorkspaceId: string | undefined;
       if (typeof body.workspaceId === 'string' && body.workspaceId) {
         const config = await loadConfig();
@@ -323,8 +323,8 @@ export function registerWorkroomRoutes(app: Hono): void {
   app.put('/api/workrooms/documents/:name', async (c) => {
     try {
       const name = documentNameSchema.parse(c.req.param('name'));
-      const body = await c.req.json();
-      if (typeof body.content !== 'string' || !Number.isInteger(body.expectedRevision)) {
+      const body = await c.req.json<Record<string, unknown>>();
+      if (typeof body.content !== 'string' || typeof body.expectedRevision !== 'number' || !Number.isInteger(body.expectedRevision)) {
         return c.json({ error: 'content and an integer expectedRevision are required.' }, 400);
       }
       return c.json({ document: await workroomManager.updateDocument(name, body.content, body.expectedRevision) });
@@ -335,7 +335,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/handoff', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : '';
       const config = await loadConfig();
       const workspacePath = await resolveExactWorkspaceById(config.workspacesDir, workspaceId);
@@ -348,7 +348,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/members/:requestId/decision', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (typeof body.accept !== 'boolean') return c.json({ error: 'accept must be a boolean.' }, 400);
       await workroomManager.decideJoin(c.req.param('requestId'), body.accept);
       return c.json({ success: true });
@@ -359,7 +359,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.put('/api/workrooms/members/:memberId/role', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (body.role !== 'publisher' && body.role !== 'member') return c.json({ error: 'role must be publisher or member.' }, 400);
       await workroomManager.setRole(c.req.param('memberId'), body.role);
       return c.json({ success: true });
@@ -379,7 +379,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/password/rotate', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       await workroomManager.rotatePassword(String(body.password ?? ''), body.revokeDevices !== false);
       return c.json({ success: true });
     } catch (error) {
@@ -397,8 +397,8 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/resources/publish', async (c) => {
     try {
-      const body = await c.req.json();
-      if (!['skill', 'agent', 'workflow'].includes(body.kind) || typeof body.id !== 'string' || typeof body.version !== 'string') {
+      const body = await c.req.json<Record<string, unknown>>();
+      if ((body.kind !== 'skill' && body.kind !== 'agent' && body.kind !== 'workflow') || typeof body.id !== 'string' || typeof body.version !== 'string') {
         return c.json({ error: 'kind, id, and semantic version are required.' }, 400);
       }
       return c.json({ package: await workroomManager.publishLocalResource(body.kind, body.id, body.version) }, 201);
@@ -417,7 +417,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/resources/:digest/apply', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       return c.json({ applied: await workroomManager.applyResource(
         c.req.param('digest'),
         String(body.approvedDigest ?? ''),
@@ -439,7 +439,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/resources/:digest/purge', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (body.confirmDigest !== c.req.param('digest')) {
         return c.json({ error: 'Confirm the exact quarantined resource digest before purging it.' }, 400);
       }
@@ -452,12 +452,12 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/workflow/select', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       const steps = Array.isArray(body.steps)
         ? body.steps.map((step: unknown) => workflowStepSchema.parse(step))
         : undefined;
       if (typeof body.workflowId !== 'string' || typeof body.version !== 'string' || !steps
-        || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
+        || typeof body.expectedRevision !== 'number' || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
         return c.json({ error: 'workflowId, version, steps, and a nonnegative integer expectedRevision are required.' }, 400);
       }
       await workroomManager.selectLocalWorkflow(body.workflowId, body.version, steps, body.expectedRevision);
@@ -469,14 +469,14 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/workflow/steps/:stepId/transition', async (c) => {
     try {
-      const body = await c.req.json();
-      const allowed = ['pending', 'in_progress', 'completion_proposed', 'completed', 'skipped'];
-      if (!allowed.includes(body.status) || !Number.isInteger(body.expectedRevision)) {
+      const body = await c.req.json<Record<string, unknown>>();
+      const status = workflowStepProgressSchema.shape.status.safeParse(body.status);
+      if (!status.success || typeof body.expectedRevision !== 'number' || !Number.isInteger(body.expectedRevision)) {
         return c.json({ error: 'A valid status and integer expectedRevision are required.' }, 400);
       }
       return c.json({ step: await workroomManager.transitionWorkflowStep(
         c.req.param('stepId'),
-        body.status,
+        status.data,
         body.expectedRevision,
         typeof body.evidence === 'string' ? body.evidence : undefined,
       ) });
@@ -487,7 +487,7 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/export', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       return c.json({ export: await workroomManager.exportRoom(String(body.passphrase ?? '')) });
     } catch (error) {
       return errorResponse(c, error);
@@ -496,7 +496,8 @@ export function registerWorkroomRoutes(app: Hono): void {
 
   app.post('/api/workrooms/import', async (c) => {
     try {
-      const body = await c.req.json();
+      // importRoom checks the export itself
+      const body = await c.req.json<Record<string, unknown> & { export: EncryptedExportV1 }>();
       const status = await workroomManager.importRoom(body.export, String(body.exportPassphrase ?? ''), {
         name: typeof body.name === 'string' ? body.name : undefined,
         address: String(body.address ?? ''),

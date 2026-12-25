@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useCallback, useRef, useState, type ReactNode } from 'react';
 import { Copy } from 'lucide-react';
-import { drawDiagram, diagramAlt, diagramCardLayout, diagramReaderLayout, diagramProblem, diagramScrollHint, type DiagramDrawing } from '../lib/diagram.js';
+import { drawDiagram, diagramAlt, diagramCardLayout, diagramReaderLayout, diagramProblem, diagramErrorLine, diagramScrollHint, type DiagramDrawing } from '../lib/diagram.js';
 import { DIAGRAM_RESOURCE_REASON } from '../lib/diagramSafety.js';
 import { copyPictureToClipboard } from '../lib/clipboard.js';
 import { Button } from '../design/index.js';
@@ -174,7 +174,7 @@ export function Diagram({ source, card = false, cardZoom = 1, code, cut = false 
   // Keep the previous themed image while its replacement draws, preserving Source and its focus.
   const result = drawing?.source === source ? drawing.result : null;
   const error = result && 'error' in result ? result.error : null;
-  const line = error?.match(/Parse error on line (\d+):/i)?.[1];
+  const line = diagramErrorLine(error);
   const problem = error ? diagramProblem(source, error) : null;
   const fallback = card
     ? <pre className="m-0 min-h-0 max-h-12 overflow-hidden whitespace-pre font-mono text-[12px] leading-4 text-foreground">{source.split('\n').slice(0, 3).join('\n')}</pre>

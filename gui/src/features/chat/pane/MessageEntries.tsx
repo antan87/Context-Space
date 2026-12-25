@@ -14,10 +14,8 @@ import { ConversationSignInCard } from '../ConversationSignInCard.js';
 import { MadeFiles, MessageFiles } from '../MessageFiles.js';
 import { messageHandoff } from '../messageHandoff.js';
 import { StepsLine } from '../StepsLine.js';
-import { SubagentHelpersBar } from '../SubagentHelpersBar.js';
 import type { RoomView } from './roomView.js';
 import type { ConversationActions } from './useConversationActions.js';
-import type { Helpers } from './useHelpers.js';
 
 export interface MessageEntriesProps {
   workspaceId: string;
@@ -30,8 +28,6 @@ export interface MessageEntriesProps {
   arrivedFrom: number;
   /** Pages, pictures and documents, by the step that made them or the reply that named them. */
   filesMade: ReadonlyMap<number, MadeFile[]>;
-  helpers: Helpers['byEntry'];
-  openHelpers: Helpers['open'];
   /** Turns that get a line under their last words. */
   turns: readonly TurnWork[];
   openTurnKey: string | undefined;
@@ -42,8 +38,6 @@ export interface MessageEntriesProps {
   links: MarkdownDocumentLinks;
   renderAfterParagraph: (hrefs: string[]) => ReactNode;
   onOpenFile: (path: string) => void;
-  onToggleHelpers: Helpers['toggle'];
-  onTrace: Helpers['trace'];
   onToggleSteps: (turn: TurnWork) => void;
   onPermission: ConversationActions['answerPermission'];
   onQuestion: ConversationActions['answerQuestion'];
@@ -57,15 +51,8 @@ export interface MessageEntriesProps {
  * box; this list runs again only when one of its parts changed. So give it functions that stay the same (useSteadyCallback).
  */
 export const MessageEntries = memo(function MessageEntries(props: MessageEntriesProps) {
-  const { workspaceId, snapshot, room, items, from, filesMade, helpers, openHelpers, turns, openTurnKey } = props;
+  const { workspaceId, room, items, from, filesMade, turns, openTurnKey } = props;
 
-  function helpersAt(first: number, last: number, key: string): ReactNode {
-    const started = [];
-    for (let index = first; index <= last; index += 1) started.push(...helpers.get(index) ?? []);
-    return started.length > 0 && (
-      <SubagentHelpersBar helpers={started} open={openHelpers.has(key)} onToggle={() => props.onToggleHelpers(key)} onOpenTrace={props.onTrace} />
-    );
-  }
   const turnLines = (first: number, last = first) => turns
     .filter((turn) => turn.lastIndex >= first && turn.lastIndex <= last)
     .map((turn) => (
@@ -83,7 +70,6 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
           {/* The steps themselves are in the turn's one line; what they made stays where it was made. */}
           {pictures.length > 0 && <MessageFiles workspaceId={workspaceId} files={pictures} />}
           {made.length > 0 && <MadeFiles workspaceId={workspaceId} files={made} onOpen={props.onOpenFile} />}
-          {helpersAt(item.index, last, `${snapshot.id}/helpers/${item.key}`)}
           {turnLines(item.index, last)}
         </Fragment>
       );
@@ -94,8 +80,7 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
       <Fragment key={asks ? entry.requestId : index}>
         <Entry {...props} item={item} />
         {filesMade.has(index) && <MadeFiles workspaceId={workspaceId} files={filesMade.get(index)!} onOpen={props.onOpenFile} />}
-        {helpersAt(index, index, `${snapshot.id}/helpers/${index}`)}
-        {(entry.kind === 'user' || entry.kind === 'agent') && turnLines(index)}
+        {turnLines(index)}
       </Fragment>
     );
   });
