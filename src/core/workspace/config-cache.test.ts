@@ -89,20 +89,20 @@ describe('loadConfig cache (real filesystem)', () => {
 
   it('invalidates when another process changes size or mtime', async () => {
     const file = primaryFile();
+    const baseTime = new Date('2025-01-01T00:00:00.000Z');
+    const bumpedTime = new Date(baseTime.getTime() + 2_000);
     await fs.writeFile(file, JSON.stringify({ devDir: '/dev/aaa' }), 'utf-8');
+    await fs.utimes(file, baseTime, baseTime);
     expect((await loadConfig()).devDir).toBe('/dev/aaa');
 
     // Different content length with identical mtime.
-    const oldStat = await fs.stat(file);
     await fs.writeFile(file, JSON.stringify({ devDir: '/dev/longer-path' }), 'utf-8');
-    await fs.utimes(file, oldStat.atime, oldStat.mtime);
+    await fs.utimes(file, baseTime, baseTime);
     expect((await loadConfig()).devDir).toBe('/dev/longer-path');
 
     // Identical content length with a bumped mtime.
-    const beforeSameSize = await fs.stat(file);
     await fs.writeFile(file, JSON.stringify({ devDir: '/dev/other--path' }), 'utf-8');
-    const bumped = new Date(beforeSameSize.mtimeMs + 2_000);
-    await fs.utimes(file, bumped, bumped);
+    await fs.utimes(file, bumpedTime, bumpedTime);
     expect((await loadConfig()).devDir).toBe('/dev/other--path');
   });
 

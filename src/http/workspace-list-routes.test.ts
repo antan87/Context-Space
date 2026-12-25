@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import * as path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '../types.js';
 
@@ -152,7 +153,7 @@ describe('GET /api/workspaces/status concurrency', () => {
     ]);
 
     getRepoStatusMock.mockImplementation(async (repoPath: string) => {
-      if (repoPath === '/repos/broken') throw new Error('git failed');
+      if (repoPath === path.resolve('/repos/broken')) throw new Error('git failed');
       return { repoPath, hasChanges: true, changedFiles: ['changed.ts'] };
     });
     loadRunningStateMock.mockImplementation(async (wsPath: string) => {
