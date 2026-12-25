@@ -27,17 +27,17 @@ const DESKTOP_HANDOFF_SCAN_LIMIT = 20;
  * Claude's documented `/desktop` transfer is narrower than its URI handler:
  * it requires macOS or x64 Windows, a subscription login, and a usable CLI.
  */
-export function canOfferClaudeDesktopTransfer(
+export async function canOfferClaudeDesktopTransfer(
   platform: NodeJS.Platform = process.platform,
   architecture: NodeJS.Architecture = process.arch,
   env: NodeJS.ProcessEnv = process.env,
-  isCliConfigured: () => boolean = () => {
+  isCliConfigured: () => boolean | Promise<boolean> = async () => {
     try {
-      if (isClaudeCliUsableForDesktopTransfer()) return true;
+      if (await isClaudeCliUsableForDesktopTransfer()) return true;
     } catch {}
     return resolveInstalledAgent('claude', { platform, env }).launch !== null;
   },
-): boolean {
+): Promise<boolean> {
   const supportedPlatform = platform === 'darwin' || (platform === 'win32' && architecture === 'x64');
   const usesUnsupportedAuth = Boolean(
     env.ANTHROPIC_API_KEY
@@ -48,7 +48,7 @@ export function canOfferClaudeDesktopTransfer(
   );
   if (!supportedPlatform || usesUnsupportedAuth) return false;
   try {
-    return isCliConfigured();
+    return await isCliConfigured();
   } catch {
     return false;
   }
@@ -130,7 +130,7 @@ export function registerSessionRoutes(app: Hono): void {
         .slice(0, DESKTOP_HANDOFF_SCAN_LIMIT);
       const sessions = [];
       const claudeTransferAvailable = candidates.some((session) => session.assistant === 'claude')
-        && canOfferClaudeDesktopTransfer();
+        && await canOfferClaudeDesktopTransfer();
       for (const session of candidates) {
         if (session.assistant === 'codex' && await canOpenCodexSessionInWorkspace(
           workspacePath,

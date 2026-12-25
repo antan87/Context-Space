@@ -4,7 +4,7 @@ import { delimiter, join, win32 } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resolveDirectExecutable } from '../../harnesses/cliAvailability.js';
 import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
-import { findBridged } from './launch.js';
+import { findBridged, runProbe } from './launch.js';
 
 let home: string;
 
@@ -146,3 +146,62 @@ it('can resolve a direct executable without widening the installed-agent resolve
   expect(isConversationAgent('antigravity')).toBe(true);
   expect(isConversationAgent('toString')).toBe(false);
 });
+
+it('coalesces concurrent runProbe calls into a single subprocess execution', async () => {
+  const counterFile = join(home, 'probe-count.log');
+  const script = join(home, 'slow-probe.js');
+  await writeFile(
+    script,
+    `const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(counterFile)}, '1\\n');
+setTimeout(() => { process.stdout.write('ok'); }, 150);
+`,
+  );
+  const launch = { command: process.execPath, args: [script], shell: false, env: { PATH: process.env.PATH ?? '' } };
+  const [first, second] = await Promise.all([runProbe(launch, ['--check']), runProbe(launch, ['--check'])]);
+  expect(first).toMatchObject({ exitCode: 0, stdout: 'ok' });
+  expect(second).toMatchObject({ exitCode: 0, stdout: 'ok' });
+  const { readFile } = await import('node:fs/promises');
+  const lines = (await readFile(counterFile, 'utf8')).split('\n').filter(Boolean);
+  expect(lines).toHaveLength(1);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'kills a hung runProbe subprocess tree on timeout',
+  async () => {
+    const pidFile = join(home, 'grandchild.pid');
+    const grandchildCode = `
+      const fs = require('node:fs');
+      process.on('SIGTERM', () => {});
+      fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      setInterval(() => {}, 1000);
+    `;
+    const parentCode = `
+      const { spawn } = require('node:child_process');
+      process.on('SIGTERM', () => {});
+      spawn(process.execPath, ['-e', ${JSON.stringify(grandchildCode)}], { stdio: ['ignore', 'inherit', 'inherit'] });
+      setInterval(() => {}, 1000);
+    `;
+    const result = await runProbe(
+      { command: process.execPath, args: ['-e', parentCode], shell: false, env: { PATH: process.env.PATH ?? '' } },
+      [],
+    );
+    expect(result.exitCode).toBeNull();
+    expect(result.error).toMatch(/timed out/i);
+
+    const { readFile } = await import('node:fs/promises');
+    const grandchildPid = Number((await readFile(pidFile, 'utf8')).trim());
+    const deadline = Date.now() + 1_000;
+    let alive = true;
+    while (alive && Date.now() < deadline) {
+      try {
+        process.kill(grandchildPid, 0);
+        await new Promise((r) => setTimeout(r, 20));
+      } catch (err) {
+        alive = (err as NodeJS.ErrnoException).code === 'EPERM';
+      }
+    }
+    expect(alive).toBe(false);
+  },
+  10_000,
+);

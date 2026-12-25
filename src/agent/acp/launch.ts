@@ -1,23 +1,46 @@
-import { execFile } from 'node:child_process';
+import { runProcessProbe } from '../../utils/process-probe.js';
 import type { CliStatus, InstalledAgent } from '../../harnesses/cliAvailability.js';
 import { resolveInstalledAgent, withCleanPathEnv } from '../../harnesses/cliAvailability.js';
 import type { Found, Launch, LookupContext, ProbeResult } from './types.js';
 
+const PROBE_ENV_KEYS = [
+  'PATH', 'Path', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME',
+  'CLAUDE_CODE_EXECUTABLE', 'CODEX_PATH',
+] as const;
+
+const inFlightProbes = new Map<string, Promise<ProbeResult>>();
+
+function probeKey(launch: Launch, args: string[]): string {
+  return JSON.stringify([
+    launch.command,
+    launch.args,
+    args,
+    Boolean(launch.shell),
+    ...PROBE_ENV_KEYS.map((key) => launch.env?.[key] ?? ''),
+  ]);
+}
+
 export function runProbe(launch: Launch, args: string[]): Promise<ProbeResult> {
-  const command = launch.shell ? `"${launch.command}"` : launch.command;
-  return new Promise((resolve) => {
-    execFile(command, [...launch.args, ...args], {
-      env: launch.env,
-      encoding: 'utf8',
-      timeout: 5_000,
-      killSignal: 'SIGKILL',
-      windowsHide: true,
-      shell: launch.shell,
-    }, (error, stdout, stderr) => {
-      const exitCode = error ? (typeof error.code === 'number' ? error.code : null) : 0;
-      resolve({ exitCode, stdout, stderr, error: error && exitCode === null ? error.message : undefined });
-    });
+  const key = probeKey(launch, args);
+  const existing = inFlightProbes.get(key);
+  if (existing) return existing;
+
+  const pending = runProcessProbe(launch.command, [...launch.args, ...args], {
+    env: launch.env,
+    shell: launch.shell,
+    timeoutMs: 5_000,
+  }).then(({ exitCode, stdout, stderr, error }) => ({
+    exitCode,
+    stdout,
+    stderr,
+    error,
+  })).finally(() => {
+    inFlightProbes.delete(key);
   });
+
+  inFlightProbes.set(key, pending);
+  return pending;
 }
 
 export function failed(status: CliStatus): Found {

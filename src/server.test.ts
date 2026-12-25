@@ -837,7 +837,7 @@ describe('Server API Endpoints Unit Tests', () => {
       vi.stubEnv('CLAUDE_CODE_USE_BEDROCK', '');
       vi.stubEnv('CLAUDE_CODE_USE_VERTEX', '');
       vi.stubEnv('CLAUDE_CODE_USE_FOUNDRY', '');
-      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockReturnValue(true);
+      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockResolvedValue(true);
 
       try {
         const response = await app.request(
@@ -939,31 +939,31 @@ describe('Server API Endpoints Unit Tests', () => {
       }
     });
 
-    it('gates Claude Desktop transfer to supported subscription CLI environments', () => {
+    it('gates Claude Desktop transfer to supported subscription CLI environments', async () => {
       const configured = () => true;
 
-      expect(canOfferClaudeDesktopTransfer('win32', 'x64', {}, configured)).toBe(true);
-      expect(canOfferClaudeDesktopTransfer('darwin', 'arm64', {}, configured)).toBe(true);
-      expect(canOfferClaudeDesktopTransfer('linux', 'x64', {}, configured)).toBe(false);
-      expect(canOfferClaudeDesktopTransfer('win32', 'arm64', {}, configured)).toBe(false);
-      expect(canOfferClaudeDesktopTransfer('win32', 'x64', { ANTHROPIC_API_KEY: 'configured' }, configured)).toBe(false);
-      expect(canOfferClaudeDesktopTransfer('win32', 'x64', {}, () => false)).toBe(false);
+      expect(await canOfferClaudeDesktopTransfer('win32', 'x64', {}, configured)).toBe(true);
+      expect(await canOfferClaudeDesktopTransfer('darwin', 'arm64', {}, configured)).toBe(true);
+      expect(await canOfferClaudeDesktopTransfer('linux', 'x64', {}, configured)).toBe(false);
+      expect(await canOfferClaudeDesktopTransfer('win32', 'arm64', {}, configured)).toBe(false);
+      expect(await canOfferClaudeDesktopTransfer('win32', 'x64', { ANTHROPIC_API_KEY: 'configured' }, configured)).toBe(false);
+      expect(await canOfferClaudeDesktopTransfer('win32', 'x64', {}, () => false)).toBe(false);
     });
 
-    it('falls back gracefully when the Claude CLI is unavailable', () => {
-      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockReturnValue(false);
+    it('falls back gracefully when the Claude CLI is unavailable', async () => {
+      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockResolvedValue(false);
       try {
-        expect(canOfferClaudeDesktopTransfer('win32', 'x64', {})).toBe(false);
+        expect(await canOfferClaudeDesktopTransfer('win32', 'x64', {})).toBe(false);
       } finally {
         cliUsable.mockRestore();
       }
     });
 
-    it('Astra 2 honors the Claude executable override for desktop transfer', () => {
-      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockReturnValue(false);
+    it('Astra 2 honors the Claude executable override for desktop transfer', async () => {
+      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockResolvedValue(false);
       try {
         const platform = process.platform === 'win32' ? 'win32' : 'darwin';
-        expect(canOfferClaudeDesktopTransfer(platform, 'x64', {
+        expect(await canOfferClaudeDesktopTransfer(platform, 'x64', {
           PATH: '', CLAUDE_CODE_EXECUTABLE: process.execPath,
         })).toBe(true);
       } finally {
