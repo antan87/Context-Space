@@ -3,6 +3,8 @@
  * Shared interfaces and types for NexusFlow.
  */
 
+import type { HarnessId } from './shared/harness-ids.js';
+
 export interface QuotaWindow {
   /** Unit of measurement for the quota window. */
   unit: 'tokens' | 'requests' | 'percent';
@@ -68,8 +70,8 @@ export type NormalizedUsage = {
   remainingQuota?: NormalizedRemainingQuota;
 };
 
-/** The AI assistants the app knows. Each has an entry in `HARNESSES` (`src/harnesses/registry.ts`). */
-export type HarnessId = 'claude' | 'antigravity' | 'codex' | 'copilot' | 'cursor' | 'pi';
+/** The AI assistants the app knows, listed in `src/shared/harness-ids.ts`. Each has an entry in `HARNESSES` (`src/harnesses/registry.ts`). */
+export type { HarnessId };
 export type AIAssistant = HarnessId;
 /** Kept for callers that predate Pi becoming a full assistant. */
 export type SessionAssistant = AIAssistant;
@@ -995,6 +997,8 @@ export interface FinishRepoRecord {
   compareUrl?: string;
   skipped?: string;
   error?: string;
+  pushUnknown?: boolean;
+  prError?: string;
 }
 
 /** Durable record of a finish run. Git effects are not atomic across repos. */

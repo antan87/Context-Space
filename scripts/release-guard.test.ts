@@ -365,12 +365,8 @@ describe('CI workflow wiring', () => {
     for (const name of names) expect(existsSync(path.join(ROOT, 'gui/e2e', `${name}.spec.ts`)), name).toBe(true);
   });
 
-  it('verifies the VSIX on Ubuntu with the single-axis build matrix', () => {
-    const job = jobs['build-and-test'];
-    expect(job.strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest'] });
-    const steps: { name?: string; if?: string }[] = job.steps;
-    const verify = steps.find((step) => step.name === 'Verify VS Code release package');
-    expect(verify?.if).toBe("matrix.os == 'ubuntu-latest'");
+  it('builds and tests on Linux and Windows', () => {
+    expect(jobs['build-and-test'].strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest'] });
   });
 });
 
@@ -387,17 +383,17 @@ describe('Node runtime baseline', () => {
     }
   });
 
-  it('requires Node 24.0.0 or later in package.json', () => {
+  it('requires Node 24.15.0 or later in package.json', () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    expect(pkg.engines.node).toBe('>=24.0.0');
+    expect(pkg.engines.node).toBe('>=24.15.0');
   });
 });
 
 describe('release workflow wiring', () => {
   const workflow = readYaml('.github/workflows/release.yml');
   const jobs = workflow.jobs;
-  const publishJobs = ['npm', 'vscode', 'desktop', 'github-release'];
-  const credentialJobs = ['npm', 'vscode', 'github-release'];
+  const publishJobs = ['npm', 'desktop', 'github-release'];
+  const credentialJobs = ['npm', 'github-release'];
   const guardRuns: string[] = jobs.guard.steps.map((step: any) => step.run ?? '');
   const indexOfRun = (needle: string) => guardRuns.findIndex((body) => body.includes(needle));
 
@@ -446,15 +442,6 @@ describe('release workflow wiring', () => {
 
   it.each(credentialJobs)('%s runs in the protected release environment', (name) => {
     expect(jobs[name].environment).toBe('release');
-  });
-
-  it('keeps publishing when the Marketplace fails but reports it as a failed channel', () => {
-    const vscode = jobs.vscode;
-    const publish = vscode.steps.find((step: any) => step.id === 'marketplace-publish');
-    expect(publish['continue-on-error']).toBe(true);
-    expect(vscode.outputs.marketplace).toBe('${{ steps.marketplace-status.outputs.status }}');
-    const report = jobs['github-release'].steps.find((step: any) => step.id === 'channel-status');
-    expect(report.run).toContain('exit 1');
   });
 
   it('publishes GitHub Releases regardless of whether npm runs, is skipped, or fails', () => {

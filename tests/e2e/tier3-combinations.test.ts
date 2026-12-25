@@ -115,10 +115,9 @@ describe('Tier 3: Cross-Feature Combinations (Pairwise)', () => {
     const materialized = await listMaterializedSkills(ws.workspacePath);
     expect(materialized).toContain('custom-vat-auditor');
 
-    // Generate AGENTS.md and verify rules and skills directory pointer
+    // Generate AGENTS.md and verify the domain rules
     const agentsMd = await generateAgentsMd(ws.feature, ws.repos);
     expect(agentsMd).toContain('Economy & Invoicing');
-    expect(agentsMd).toContain('.agents/skills/');
   });
 
   // C5: Mid-flight tag toggle (add then remove) + materializer reconciliation

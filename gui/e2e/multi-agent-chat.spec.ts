@@ -147,10 +147,8 @@ function createInitialSnapshot(): ConversationSnapshot {
       participantHarness: 'codex',
       anchorEntryIndex: 3,
       title: 'Audit auth middleware',
-      description: 'Check token expiry and signature verification paths.',
+      description: 'Explore',
       status: 'done',
-      latestAction: 'Read src/auth.ts',
-      finding: 'Auth middleware rejects expired tokens and checks issuer claims.',
       startedAt: createdAt + 20_000,
       updatedAt: createdAt + 34_000,
       endedAt: createdAt + 34_000,
@@ -164,6 +162,7 @@ function createInitialSnapshot(): ConversationSnapshot {
           paths: ['src/auth.ts'],
           tool: 'read',
           createdAt: createdAt + 24_000,
+          outputId: 'sub-act-1',
         },
         {
           kind: 'finding',
@@ -181,7 +180,6 @@ function createInitialSnapshot(): ConversationSnapshot {
       anchorEntryIndex: 3,
       title: 'Verify relay tests',
       status: 'running',
-      latestAction: 'Running conversation-room.test.ts',
       startedAt: createdAt + 42_000,
       updatedAt: createdAt + 55_000,
       trace: [
@@ -193,6 +191,7 @@ function createInitialSnapshot(): ConversationSnapshot {
           paths: ['src/agent/conversation-room.test.ts'],
           tool: 'execute',
           createdAt: createdAt + 44_000,
+          outputId: 'sub-act-2',
         },
       ],
     },
@@ -652,24 +651,25 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveText('AntigravityAsks first');
   await expect(toAdd).toHaveCount(0);
 
-  // Subagent helpers bar renders collapsed inline, expands to helper rows, and opens read-only trace dialog.
-  const helpersToggle = conversation.getByRole('button', { name: '2 helpers · 1 running' });
-  await expect(helpersToggle).toBeVisible();
-  await helpersToggle.click();
-  await expect(conversation.getByText('Audit auth middleware')).toBeVisible();
-  await expect(conversation.getByText('Verify relay tests')).toBeVisible();
+  // The helpers are behind the line of the agent that started them, and each opens to its own steps beside the chat.
+  const helpersLine = conversation.getByRole('button', { name: '2 helpers', exact: true });
+  await expect(conversation.locator('[data-steps-line]')).toHaveText('Codex · 1 helper is still working2 helpers');
+  await helpersLine.click();
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
+  const authRow = steps.getByRole('button', { name: /Audit auth middleware/ });
+  await expect(authRow).toContainText('Explore');
+  await expect(authRow).toContainText('Auth middleware rejects expired tokens and checks issuer claims.');
+  await expect(steps.getByRole('button', { name: /Verify relay tests/ }).getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await assertLayoutHygiene(page);
   await page.screenshot({ path: shotPath(testInfo, 'slice4-light.png'), animations: 'disabled' });
 
-  await conversation.getByRole('button', { name: 'Open trace for Audit auth middleware' }).click();
-  const traceDialog = page.getByRole('dialog');
-  await expect(traceDialog.getByText('Read-only helper trace. Questions and approvals stay in the main conversation.')).toBeVisible();
-  await expect(traceDialog.getByText('Inspect src/auth.ts for token expiry edge cases.')).toBeVisible();
-  await expect(traceDialog.getByText('src/auth.ts', { exact: true })).toBeVisible();
-  await expect(traceDialog.getByText('Auth middleware rejects expired tokens and checks issuer claims.')).toBeVisible();
-  await expect.poll(() => traceDialog.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
-  await page.screenshot({ path: shotPath(testInfo, 'slice4-trace-light.png'), animations: 'disabled' });
-  await page.keyboard.press('Escape');
-  await expect(traceDialog).toHaveCount(0);
+  await authRow.click();
+  await expect(steps.getByText('Task: Inspect src/auth.ts for token expiry edge cases.', { exact: true })).toBeVisible();
+  await expect(steps.getByRole('region', { name: 'Answer', exact: true })).toHaveText('AnswerAuth middleware rejects expired tokens and checks issuer claims.');
+  await expect(steps.getByRole('list', { name: 'Steps of Audit auth middleware', exact: true }).getByRole('listitem')).toHaveCount(1);
+  await page.screenshot({ path: shotPath(testInfo, 'slice4-helper-light.png'), animations: 'disabled' });
+  await helpersLine.click();
+  await expect(steps).toHaveCount(0);
 
   // Remove secondary agents then the last agent -> empty-room launcher appears.
   await activeAgents.locator('[data-agent-pill="Antigravity"]').click();
@@ -710,8 +710,8 @@ test('multi-agent chat UI renders cleanly in dark mode', async ({ page }, testIn
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(conversation.getByRole('group', { name: 'Active agents' })).toBeVisible();
   await expect(page.locator('html')).toHaveClass(/dark/);
-  await conversation.getByRole('button', { name: '2 helpers · 1 running' }).click();
-  await expect(conversation.getByText('Audit auth middleware')).toBeVisible();
+  await conversation.getByRole('button', { name: '2 helpers', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Steps', exact: true }).getByText('Audit auth middleware', { exact: true })).toBeVisible();
   await assertLayoutHygiene(page);
   await page.screenshot({ path: shotPath(testInfo, 'slice4-dark.png'), animations: 'disabled' });
 

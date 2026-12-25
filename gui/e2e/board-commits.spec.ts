@@ -1,5 +1,5 @@
 import { routeWorkspaceDocumentReferences, showStoryEntry } from './boardHelpers';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { test, expect } from './fixtures';
 import {
   boardFile,
@@ -689,6 +689,21 @@ test.describe('Commit cards open the Code window on that commit', () => {
   });
   const billingRepo = (fields: Record<string, unknown> = {}) => ({ name: 'billing', committed: true, commitHash: 'abc1234', pushed: true, branch: 'feat/x', remoteUrl: null, ...fields });
 
+  /** Finish opens after a preview, so the server answers that first. */
+  const finishAnswer = (report: Record<string, unknown>, status = 200) => (route: Route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    return route.request().postDataJSON().dryRun
+      ? route.fulfill({ json: finishReport({ dryRun: true, repos: [billingRepo({ committed: false, pushed: false, reviewed: 'seen' })] }) })
+      : route.fulfill({ status, json: report });
+  };
+  const previewAndFinish = async (page: Page) => {
+    await win(page).getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(win(page).getByTestId('finish-preview')).toBeVisible();
+    const answered = page.waitForResponse((r) => r.url().endsWith('/finish') && r.request().method() === 'POST');
+    await win(page).getByRole('button', { name: 'Finish', exact: true }).click();
+    await answered;
+  };
+
   for (const scenario of [
     { name: 'a refused finish (409, blocked)', status: 409, report: finishReport({ blocked: true, policy: { ready: false, repos: [], blockers: ['Verification failed.'] } }), kept: true },
     { name: 'a partial finish where a repository failed (200 with an error)', status: 200, report: finishReport({ repos: [billingRepo({ committed: false, pushed: false, error: 'commit failed' })] }), kept: true },
@@ -697,14 +712,12 @@ test.describe('Commit cards open the Code window on that commit', () => {
     test(`Finish text after ${scenario.name} is ${scenario.kept ? 'kept for the next try' : 'cleared'}`, async ({ page }) => {
       const { first, second } = rowOfThree();
       await setupCommitBoard(page, first, [second], undefined, { finish: true });
-      await page.route('**/api/workspace/demo/finish', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: scenario.status, json: scenario.report }) : route.fallback()));
+      await page.route('**/api/workspace/demo/finish', finishAnswer(scenario.report, scenario.status));
       await page.getByTestId('board-code-button').click();
       await win(page).getByRole('button', { name: 'Finish…' }).click();
       const message = win(page).locator('#finish-message');
       await message.fill('Ship the CSV export');
-      const answered = page.waitForResponse((r) => r.url().endsWith('/finish') && r.request().method() === 'POST');
-      await win(page).getByRole('button', { name: 'Finish', exact: true }).click();
-      await answered;
+      await previewAndFinish(page);
       await expect(win(page).getByRole('region', { name: 'Review commit' })).toHaveCount(0);
       await page.waitForTimeout(600);
       if (scenario.kept) await expect(message).toHaveValue('Ship the CSV export');
@@ -726,13 +739,11 @@ test.describe('Commit cards open the Code window on that commit', () => {
     // The commit gets pushed (a Finish elsewhere); the server now answers pushed
     const pushed = makeCommitDetail({ pushed: true, forge: 'github', webUrl: `https://github.com/org/billing/commit/${FULL_SHA}` });
     await page.route('**/api/workspace/demo/commits/billing/*', (route) => (route.request().url().includes('/diff') ? route.fallback() : route.fulfill({ json: pushed })));
-    await page.route('**/api/workspace/demo/finish', (route) => (route.request().method() === 'POST' ? route.fulfill({ json: finishReport({ repos: [billingRepo()] }) }) : route.fallback()));
+    await page.route('**/api/workspace/demo/finish', finishAnswer(finishReport({ repos: [billingRepo()] })));
     await modeButton(page, 'Not committed').click();
     await win(page).getByRole('button', { name: 'Finish…' }).click();
     await win(page).locator('#finish-message').fill('Ship it');
-    const answered = page.waitForResponse((r) => r.url().endsWith('/finish') && r.request().method() === 'POST');
-    await win(page).getByRole('button', { name: 'Finish', exact: true }).click();
-    await answered;
+    await previewAndFinish(page);
     await page.waitForTimeout(600);
     await modeButton(page, 'Commits').click();
     await expect(win(page)).toContainText('file 1 of 4');

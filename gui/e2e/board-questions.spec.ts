@@ -1151,14 +1151,14 @@ test('E4 fix1 Mermaid diagnostic goes to the terminal without submitting and foc
   const diagnostic = reader.locator('[data-diagram-error]');
   await expect(diagnostic).toHaveText("Can't draw this diagram: line 2 has a mistake");
   await expect(reader.locator('[data-diagram-error-line]')).toHaveText('A[Save (draft)] --> B[End]');
-  await expect(diagnostic).not.toContainText('Expecting');
+  await expect(diagnostic).not.toContainText('Expected');
   expect(await diagnostic.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
   const fix = reader.getByRole('button', { name: 'Ask the AI to fix it' });
   await fix.click();
   const prefix = `Regarding Fix the diagram in ${OTHER.path} ("${OTHER.question}"), part "Request path": Mermaid says: `;
   const suffix = '. Follow the diagram rules of the contextspace-explain skill.: ';
   const draft = page.getByRole('textbox', { name: 'Draft for a new conversation' });
-  await expect(draft).toHaveValue(/Mermaid says: Parse error on line 2: Expecting .*got 'PS'/);
+  await expect(draft).toHaveValue(/Mermaid says: Error at line 2, column \d+: Expected .*got `\(`/);
   const sent = await draft.inputValue();
   expect(sent.startsWith(prefix)).toBe(true);
   expect(sent.endsWith(suffix)).toBe(true);
@@ -1200,7 +1200,7 @@ test('Board Fix keeps focus while the chat draft and delayed agent choices arriv
 
     releaseSnapshot();
     const draft = conversation.getByRole('textbox', { name: 'Draft for a new conversation' });
-    await expect(draft).toHaveValue(/Mermaid says: Parse error on line 2/);
+    await expect(draft).toHaveValue(/Mermaid says: Error at line 2/);
     await expect(conversation.getByText('Checking installed agents…')).toBeVisible();
     releaseAgents();
     await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
@@ -1549,8 +1549,8 @@ test('D2 gantt chart scales up 1.2x so smallest labels measure at least 12 px on
   expect(stats.small).toEqual([]);
 });
 
-test('D2 flowchart classDef 75% scales up so smallest label measures at least 12 px on screen', async ({ page }) => {
-  const pctSource = 'flowchart LR\n  A[Alpha] --> B[Beta]\n  C[Gamma] --> D[Delta]\n  classDef small font-size:75%\n  class A small';
+test('D2 flowchart classDef 60% scales up so smallest label measures at least 12 px on screen', async ({ page }) => {
+  const pctSource = 'flowchart LR\n  A[Alpha] --> B[Beta]\n  C[Gamma] --> D[Delta]\n  classDef small font-size:60%\n  class A small';
   await diagramAnswer(page, pctSource);
   await boardWithChat(page);
   await readAnswer(page);
@@ -1560,7 +1560,7 @@ test('D2 flowchart classDef 75% scales up so smallest label measures at least 12
   await expect(reader.getByRole('region', { name: 'Diagram, scrolls sideways' })).toBeVisible();
   await expect(reader.locator('[data-diagram-fade="right"]')).toBeVisible();
   const stats = await measureSmallestSvgLabel(image);
-  expect(stats.drawnScale).toBeCloseTo(12 / 9, 2);
+  expect(stats.drawnScale).toBeCloseTo(12 / (16 * 0.6), 2);
   expect(stats.minPx).toBeGreaterThanOrEqual(11.95);
   expect(stats.small).toEqual([]);
 });

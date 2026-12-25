@@ -10,6 +10,8 @@ export default mergeConfig(app, defineConfig({
     browser: {
       enabled: true, headless: true, provider: playwright({ contextOptions: { reducedMotion: 'reduce' } }), instances: [{ browser: 'chromium' }],
       viewport: { width: 1280, height: 800 }, screenshotFailures: false,
+      // A name may be part of the whole one, as in the browser tests
+      locators: { exact: false },
     },
   },
 }));

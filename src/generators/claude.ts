@@ -7,8 +7,7 @@
  * prioritizes it over `AGENTS.md`.
  *
  * `CLAUDE.md` is maintained in the workspace to:
- * 1. Provide Claude-specific guidance (such as preferring `/plan` for multi-repo changes
- *    and recording durable findings via the CLI).
+ * 1. Provide Claude-specific guidance (preferring `/plan` for multi-repo changes).
  * 2. Use `@AGENTS.md` to import the canonical workspace context, ensuring `AGENTS.md`
  *    remains the single source of truth without duplicating instructions.
  * 3. Preserve compatibility with older Claude Code releases (< v2.1.277) that only
@@ -25,7 +24,6 @@
 import type { WorkspaceContext } from '../types.js';
 import { writeWorkspaceFile } from '../core/workspace/storage.js';
 import { GENERATED_VIEW_HEADER } from '../core/workspace/generation-lock.js';
-import { CLI_NAME } from '../utils/constants.js';
 
 /**
  * Writes a `CLAUDE.md` that imports `AGENTS.md`, plus anything Claude-specific.
@@ -50,7 +48,6 @@ export async function generateClaudeConfig(
 ## Claude Code
 
 - Prefer \`/plan\` before a change that spans more than one repository in this workspace.
-- Record durable findings with \`${CLI_NAME} knowledge add\` rather than in chat, so the next session inherits them.
 `;
 
   try {

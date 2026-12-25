@@ -210,7 +210,7 @@ export function registerWorkspaceRoutes(app: Hono, conversations: Conversations)
     try {
       const config = await loadConfig();
       const workspacePath = resolveWorkspacePath(config.workspacesDir, c.req.param('id'));
-      const body = await c.req.json().catch(() => ({}));
+      const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
       const report = await refreshWorkspace(workspacePath, { force: Boolean(body.force), check: Boolean(body.check) });
       return c.json({ report });
     } catch (error) {

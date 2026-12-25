@@ -3,16 +3,18 @@
  * Everything the app knows about an AI harness (Claude Code, Codex, Pi, ...), in one entry each.
  * The assistant ids, terminal targets, detection, skill folders and instruction files all derive from `HARNESSES`.
  *
- * To add a harness: add one entry below. A missing field is a compile error.
+ * To add a harness: add its id to ../shared/harness-ids.ts and one entry below (and the GUI's look in gui/src/harnesses/catalogue.ts).
+ * A missing entry or field is a compile error.
  * See docs/adding-a-harness.md for what each field means and the optional extras.
  *
- * Registry order is display order, and precedence when two harnesses ship a skill with the same id.
+ * The order of ../shared/harness-ids.ts (kept here too) is display order, and precedence when two harnesses ship a skill with the same id.
  */
 
-import type { HarnessId } from '../types.js';
 import { PRIMARY_CURSOR_RULE_FILE } from '../utils/constants.js';
 import type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
+import { HARNESS_IDS, isHarnessId, type HarnessId } from '../shared/harness-ids.js';
 export type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
+export { HARNESS_IDS, isHarnessId, type HarnessId };
 
 export interface HarnessDefinition {
   /** Name shown wherever the tool is named: "Built into Claude Code", terminal messages. */
@@ -157,15 +159,8 @@ export const HARNESSES = {
   },
 } as const satisfies Record<HarnessId, HarnessDefinition>;
 
-export type { HarnessId };
-/** Every harness id, in registry order. Typed as a tuple so it can feed `z.enum`. */
-export const HARNESS_IDS = Object.keys(HARNESSES) as [HarnessId, ...HarnessId[]];
-
 type Registry = Readonly<Record<string, HarnessDefinition>>;
 
-export function isHarnessId(id: string): id is HarnessId {
-  return Object.hasOwn(HARNESSES, id);
-}
 
 /** How a tool starts an interactive session with a first message, or null when it cannot. */
 export function harnessPromptArgs(id: HarnessId, text: string): string[] | null {

@@ -65,6 +65,8 @@ describe('finishWorkspace', () => {
     vi.mocked(pr.buildCompareUrl).mockReturnValue('https://github.com/o/api/compare/main...feat?expand=1');
     vi.mocked(pr.detectGh).mockResolvedValue({ installed: false, authenticated: false });
     vi.mocked(multiGit.pushRepo).mockResolvedValue({ success: true, message: 'pushed' });
+    vi.mocked(multiGit.pushDestinations).mockResolvedValue(['https://github.com/o/api.git']);
+    vi.mocked(multiGit.remoteBranchHead).mockResolvedValue(null);
     vi.mocked(policy.evaluateProgression).mockResolvedValue(READY);
     state = { workspacePath: '/ws', repos: {}, updatedAt: '' };
     vi.mocked(workspaceState.loadWorkspaceState).mockImplementation(async () => structuredClone(state));
@@ -97,7 +99,7 @@ describe('finishWorkspace', () => {
     const result = await finishWorkspace('/ws', { message: 'wip' });
 
     expect(commit.commitWorkspace).toHaveBeenCalledWith('/ws', 'wip', { noPush: true, repos: ['api'] });
-    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat');
+    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat', undefined);
     expect(result.repos[0]).toMatchObject({ committed: true, commitHash: 'abc1234', pushed: true });
     expect(result.safeToCleanup).toBe(true);
   });
@@ -130,7 +132,7 @@ describe('finishWorkspace', () => {
 
     const result = await finishWorkspace('/ws', {});
 
-    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat');
+    expect(multiGit.pushRepo).toHaveBeenCalledWith('/ws/api', 'feat', undefined);
     expect(result.repos[0].pushed).toBe(true);
   });
 

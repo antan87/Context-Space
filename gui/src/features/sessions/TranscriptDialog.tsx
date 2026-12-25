@@ -20,9 +20,10 @@ import { useWorkspaceLaunchTargets } from '../workspace-launch/launchRequests.js
 import { useLaunchTerminal } from '../chat/launchTerminal.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { AISession, Feature } from '../../types.js';
-import { openDesktopSession } from './openDesktopSession.js';
+import { openDesktopSession, resumeCommand } from './openDesktopSession.js';
 import { useTranscript } from './useTranscript.js';
 import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { harnessLook } from '../../harnesses/catalogue.js';
 
 interface TranscriptDialogProps {
   activeSession: AISession;
@@ -30,41 +31,6 @@ interface TranscriptDialogProps {
   onClose: () => void;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
-
-const assistantLabel = (assistant: string) =>
-  assistant === 'antigravity'
-    ? 'Antigravity'
-    : assistant === 'claude'
-      ? 'Claude Code'
-      : assistant === 'codex'
-        ? 'OpenAI Codex'
-        : assistant === 'pi'
-          ? 'Pi'
-          : assistant === 'cursor'
-            ? 'Cursor'
-            : 'GitHub Copilot';
-
-const assistantTone = (assistant: string) =>
-  assistant === 'claude' ? 'warning' : assistant === 'codex' ? 'success' : assistant === 'antigravity' ? 'accent' : 'info';
-
-const getResumeCommand = (assistant: string, sessionId: string): string => {
-  switch (assistant) {
-    case 'antigravity':
-      return `agy --conversation ${sessionId}`;
-    case 'claude':
-      return `claude --resume ${sessionId}`;
-    case 'codex':
-      return `codex resume ${sessionId}`;
-    case 'copilot':
-      return `copilot --resume ${sessionId}`;
-    case 'cursor':
-      return `cursor-agent --resume ${sessionId}`;
-    case 'pi':
-      return `pi --session ${sessionId}`;
-    default:
-      return `agy --conversation ${sessionId}`;
-  }
-};
 
 export function TranscriptDialog({
   activeSession,
@@ -76,13 +42,17 @@ export function TranscriptDialog({
   const launchTargets = useWorkspaceLaunchTargets();
   const launchTerminalMutation = useLaunchTerminal();
   const navigate = useNavigate();
-  const codexDesktop = launchTargets.data?.find((target) => target.id === 'codex-desktop');
-  const codexDesktopAvailable = codexDesktop?.available === true;
-  const codexDesktopReason = launchTargets.isLoading
-    ? 'Checking whether Codex Desktop is available…'
+  const look = harnessLook(activeSession.assistant);
+  const product = look?.product ?? 'GitHub Copilot';
+  // The harness's own app, when it can open this exact session (Codex Desktop).
+  const sessionApp = look?.app?.opensSessions ? { ...look.app, label: `${look.name} ${look.app.name}` } : undefined;
+  const desktop = sessionApp && launchTargets.data?.find((target) => target.id === sessionApp.targetId);
+  const desktopAvailable = desktop?.available === true;
+  const desktopReason = launchTargets.isLoading
+    ? `Checking whether ${sessionApp?.label} is available…`
     : launchTargets.isError
-      ? 'Could not check whether Codex Desktop is available.'
-      : codexDesktop?.unavailableReason ?? 'Codex Desktop is not available on this computer.';
+      ? `Could not check whether ${sessionApp?.label} is available.`
+      : desktop?.unavailableReason ?? `${sessionApp?.label} is not available on this computer.`;
   const openingDesktopRef = useRef(false);
   const resumingTerminalRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -108,8 +78,8 @@ export function TranscriptDialog({
     }
   }, [transcriptLoading, transcript]);
 
-  const openCodexDesktop = async () => {
-    if (!codexDesktopAvailable || openingDesktopRef.current) return;
+  const openDesktop = async () => {
+    if (!desktopAvailable || openingDesktopRef.current) return;
     openingDesktopRef.current = true;
     setOpeningDesktop(true);
     try {
@@ -123,7 +93,7 @@ export function TranscriptDialog({
   };
 
   // The chat can load past main sessions of these agents (checked live 17 Dec); a delegated task resumes from its main row.
-  const resumableInChat = ['claude', 'codex', 'antigravity'].includes(activeSession.assistant) && activeSession.threadKind !== 'subagent';
+  const resumableInChat = Boolean(look?.chat) && activeSession.threadKind !== 'subagent';
   const resumeInChat = () => {
     onClose();
     // The chat must be on screen, not the workspace's terminal, for the resume to run.
@@ -144,10 +114,10 @@ export function TranscriptDialog({
         sessionId: activeSession.id,
         cwd: activeSession.workspacePath,
       });
-      showToast(`Opened ${assistantLabel(activeSession.assistant)} inside ContextSpace.`, 'success');
+      showToast(`Opened ${product} inside ContextSpace.`, 'success');
       onClose();
     } catch {
-      const cmd = getResumeCommand(activeSession.assistant, activeSession.id);
+      const cmd = resumeCommand(activeSession.assistant, activeSession.id);
       const copied = await safeCopyToClipboard(cmd);
       if (copied) {
         showToast(`Could not open terminal automatically. Copied command to clipboard:\n\n${cmd}`, 'info');
@@ -166,8 +136,8 @@ export function TranscriptDialog({
         <DialogHeader>
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <StatusBadge tone={assistantTone(activeSession.assistant)}>
-                {assistantLabel(activeSession.assistant)}
+              <StatusBadge tone={look?.tone ?? 'info'}>
+                {product}
               </StatusBadge>
               <span className="text-[10px] font-mono bg-muted/60 text-muted-foreground px-1.5 py-0.5 rounded">
                 Read-Only Transcript · {transcript.length} turns{totalTokens > 0 ? ` · ${totalTokens.toLocaleString()} tokens` : ''}
@@ -198,7 +168,7 @@ export function TranscriptDialog({
             transcript.map((msg, idx) => (
               <div key={idx} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                 <div className="mb-1 px-1 text-[10px] text-muted-foreground">
-                  {msg.role === 'user' ? 'Developer' : activeSession.assistant === 'antigravity' ? 'Antigravity' : activeSession.assistant === 'claude' ? 'Claude' : activeSession.assistant === 'codex' ? 'Codex' : activeSession.assistant === 'pi' ? 'Pi' : activeSession.assistant === 'cursor' ? 'Cursor' : 'Copilot'}
+                  {msg.role === 'user' ? 'Developer' : look?.name ?? 'Copilot'}
                   {msg.timestamp && ` • ${new Date(msg.timestamp).toLocaleTimeString()}`}
                 </div>
                 <div className={`max-w-[85%] rounded-xl border px-4 py-3 text-xs leading-relaxed ${
@@ -240,7 +210,7 @@ export function TranscriptDialog({
               variant="outline"
               size="sm"
               onClick={async () => {
-                const cmd = getResumeCommand(activeSession.assistant, activeSession.id);
+                const cmd = resumeCommand(activeSession.assistant, activeSession.id);
                 await safeCopyToClipboard(cmd);
                 showToast(`Copied run command to clipboard:\n\n${cmd}`, 'success');
               }}
@@ -261,19 +231,19 @@ export function TranscriptDialog({
               {resumingTerminal ? <Spinner className="size-3" /> : <Terminal size={12} />}
               Resume in Terminal
             </Button>
-            {activeSession.assistant === 'codex' && (
+            {sessionApp && (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!codexDesktopAvailable || openingDesktop}
-                title={codexDesktopAvailable ? 'Open this exact thread in Codex Desktop' : codexDesktopReason}
-                aria-label={codexDesktopAvailable
-                  ? 'Open in Codex Desktop'
-                  : `Codex Desktop unavailable: ${codexDesktopReason}`}
-                onClick={() => void openCodexDesktop()}
+                disabled={!desktopAvailable || openingDesktop}
+                title={desktopAvailable ? `Open this exact thread in ${sessionApp.label}` : desktopReason}
+                aria-label={desktopAvailable
+                  ? `Open in ${sessionApp.label}`
+                  : `${sessionApp.label} unavailable: ${desktopReason}`}
+                onClick={() => void openDesktop()}
               >
                 {openingDesktop ? <Spinner className="size-3" /> : <ExternalLink size={12} />}
-                {openingDesktop ? 'Opening…' : 'Open in Codex Desktop'}
+                {openingDesktop ? 'Opening…' : `Open in ${sessionApp.label}`}
               </Button>
             )}
           </div>

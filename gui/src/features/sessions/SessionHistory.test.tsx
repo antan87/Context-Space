@@ -71,9 +71,9 @@ function renderHistory(props: Partial<Parameters<typeof SessionHistory>[0]> = {}
 describe('SessionHistory - Search and Filter', () => {
   it('renders default grouped view with collapsed harnesses when no search query is active', () => {
     const html = renderHistory();
-    expect(html).toContain('Google Antigravity');
+    expect(html).toContain('Antigravity');
     expect(html).toContain('Claude Code');
-    expect(html).toContain('OpenAI Codex');
+    expect(html).toContain('Codex');
     // In collapsed grouped view without search, session rows are not rendered
     expect(html).not.toContain('Fix auth login bug');
     expect(html).not.toContain('Refactor search components');

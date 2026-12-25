@@ -13,7 +13,10 @@ import type { ConversationSnapshot } from '../agent/conversation-types.js';
 import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
 import * as sessionFinder from '../core/sessions/session-finder.js';
+import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
 import { registerConversationRoutes } from './conversation-routes.js';
+
+vi.mock('../workspaces/refresh.js', () => ({ upgradeWorkspaceToRunningVersion: vi.fn(async () => false) }));
 
 const route = '/api/workspace/demo/conversation';
 let cwd: string;
@@ -211,7 +214,26 @@ describe('workspace conversation API', () => {
     expect((await post({ action: 'send', id, text: `Rename the first step\n${later}` })).status).toBe(202);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
     expect(JSON.stringify(conversations.get(cwd))).toContain(later);
-    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number) });
+    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number), lastAt: expect.any(Number) });
+  });
+
+  it('sums up the chats of many workspaces in one answer, and leaves out the ones without a chat', async () => {
+    const api = new Hono();
+    registerConversationRoutes(api, async (id) => {
+      if (id === 'broken') throw new Error('Unreadable');
+      return id === 'demo' ? cwd : id === 'empty' || id === 'damaged' ? `${cwd}-${id}` : null;
+    }, conversations, access);
+    const summary = conversations.summary.bind(conversations);
+    vi.spyOn(conversations, 'summary').mockImplementation((folder) => {
+      if (folder.endsWith('-damaged')) throw new Error('EACCES');
+      return summary(folder);
+    });
+    const url = '/api/conversations/summaries?' + ['demo', 'demo', 'empty', 'missing', 'broken', 'damaged'].map((id) => 'workspace=' + id).join('&');
+    expect((await api.request(url)).status).toBe(403);
+    const id = await start('claude');
+    const response = await api.request(url, { headers: sessionHeaders });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready' } });
   });
 
   it('guards catalogue reads with both the local dashboard origin and a session', async () => {
@@ -674,6 +696,35 @@ describe('resuming a past session from the start route', () => {
     expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: {} })).status).toBe(400);
     expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: other } })).status).toBe(400);
     expect((await postResume({ action: 'start', agent: 'codex', id: null, resume: { sessionId: past } })).status).toBe(400);
+    expect(conversations.get(cwd)).toBeNull();
+  });
+});
+
+describe('a workspace an older version wrote', () => {
+  const upgrade = vi.mocked(upgradeWorkspaceToRunningVersion);
+  afterEach(() => { upgrade.mockReset().mockResolvedValue(false); });
+  const agents = () => conversations.get(cwd)?.room?.participants.length ?? (conversations.get(cwd) ? 1 : 0);
+
+  it('is brought up to date before a conversation starts, and before an agent joins one', async () => {
+    const seen: number[] = [];
+    upgrade.mockImplementation(async (root) => { expect(root).toBe(cwd); seen.push(agents()); return true; });
+    const id = await start('claude');
+    expect(seen).toEqual([0]);
+    expect((await post({ action: 'join', id, agent: 'codex' })).status).toBe(202);
+    expect(seen).toEqual([0, 1]);
+    expect(agents()).toBe(2);
+    // Nothing else does it: the agents have read their instructions.
+    expect((await post({ action: 'show', id })).status).toBe(200);
+    expect(seen).toHaveLength(2);
+  });
+
+  it('starts nothing when it was archived meanwhile', async () => {
+    upgrade.mockImplementation(async (root) => {
+      await writeFile(join(root, 'contextspace.json'), JSON.stringify({ id: 'demo', branchName: 'demo', repos: [], assistants: [], archivedAt: '2026-12-24T00:00:00Z' }));
+      return false;
+    });
+    const response = await post({ action: 'start', agent: 'claude', id: null });
+    expect(response.status).toBeGreaterThanOrEqual(400);
     expect(conversations.get(cwd)).toBeNull();
   });
 });

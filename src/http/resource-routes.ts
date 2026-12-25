@@ -33,6 +33,7 @@ import {
   validateResourceSelections,
   withResourceAdministrationLock,
 } from '../resources/service.js';
+import type { SkillCategory, SkillItem, WorkspaceSkillsConfig } from '../types.js';
 import { errorResponse, resolveExactWorkspaceById } from './request.js';
 
 async function findResourceAssignments(
@@ -75,7 +76,7 @@ export function registerResourceRoutes(app: Hono): void {
   // Save or update a custom skill category
   app.post('/api/skills/categories', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Partial<SkillCategory> & { name: string }>();
       if (!body.name) {
         return c.json({ error: 'Category name is required.' }, 400);
       }
@@ -131,7 +132,7 @@ export function registerResourceRoutes(app: Hono): void {
   // Save or update a custom skill
   app.post('/api/skills', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Partial<SkillItem> & { name: string; content: string; workspaceId?: string; workspace?: string }>();
       if (!body.name || !body.content) {
         return c.json({ error: 'Skill name and content are required.' }, 400);
       }
@@ -172,7 +173,7 @@ export function registerResourceRoutes(app: Hono): void {
   // Adds a copy of a skill a harness ships to My library, so a workspace can turn it on for every tool.
   app.post('/api/skills/import', async (c) => {
     try {
-      const body = await c.req.json().catch(() => ({}));
+      const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
       if (typeof body.harness !== 'string' || !body.harness || typeof body.id !== 'string' || !body.id) {
         return c.json({ error: 'harness and id are required.' }, 400);
       }
@@ -190,7 +191,7 @@ export function registerResourceRoutes(app: Hono): void {
   // the client names the skill and, for a tool's skill, the tool's skills folder it was listed under.
   app.post('/api/skills/reveal', async (c) => {
     try {
-      const body = await c.req.json().catch(() => ({}));
+      const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
       const id = typeof body.id === 'string' ? body.id : '';
       const root = typeof body.root === 'string' ? body.root : undefined;
       const skill = (await getAllSkills()).find((s) => s.id === id && (root ? s.source?.root === root : !s.source));
@@ -281,7 +282,7 @@ export function registerResourceRoutes(app: Hono): void {
 
   app.post('/api/agents/import', async (c) => {
     try {
-      const body = await c.req.json();
+      const body = await c.req.json<Record<string, unknown>>();
       if (typeof body.toml !== 'string') {
         return c.json({ error: 'A TOML string is required.' }, 400);
       }
@@ -339,11 +340,12 @@ export function registerResourceRoutes(app: Hono): void {
   app.post('/api/skills/workspace/:id/assign', async (c) => {
     try {
       const id = c.req.param('id');
-      const body = await c.req.json();
+      const body = await c.req.json<Partial<WorkspaceSkillsConfig> & { expectedRevision?: unknown }>();
       if (!Array.isArray(body.enabledSkills) || !Array.isArray(body.enabledAgents)) {
         return c.json({ error: 'enabledSkills and enabledAgents arrays are required.' }, 400);
       }
-      if (!Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
+      const { enabledSkills: pickedSkills, enabledAgents, expectedRevision } = body;
+      if (typeof expectedRevision !== 'number' || !Number.isInteger(expectedRevision) || expectedRevision < 0) {
         return c.json({ error: 'A nonnegative integer expectedRevision is required.' }, 400);
       }
       for (const optional of [body.enabledCategories, body.disabledSkills]) {
@@ -357,17 +359,17 @@ export function registerResourceRoutes(app: Hono): void {
       const saved = await withResourceAdministrationLock(async () => {
         // A harness loads its own skills everywhere, so an old config's pick of one is dropped, not copied.
         const builtIn = new Set((await getAllSkills(wsPath)).filter((skill) => skill.source).map((skill) => skill.id));
-        const enabledSkills = (body.enabledSkills as string[]).filter((skillId) => !builtIn.has(skillId));
-        await validateResourceSelections(enabledSkills, body.enabledAgents, wsPath);
+        const enabledSkills = pickedSkills.filter((skillId) => !builtIn.has(skillId));
+        await validateResourceSelections(enabledSkills, enabledAgents, wsPath);
         return saveWorkspaceSkillsConfig(
           wsPath,
           {
             enabledSkills,
-            enabledAgents: body.enabledAgents,
+            enabledAgents,
             enabledCategories: body.enabledCategories ?? [],
             disabledSkills: body.disabledSkills ?? [],
           },
-          body.expectedRevision,
+          expectedRevision,
         );
       });
       return c.json({ success: true, config: saved });

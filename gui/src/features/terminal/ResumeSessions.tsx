@@ -7,6 +7,7 @@ import { SessionActivity } from '../sessions/SessionActivity.js';
 import { SessionKind, mainSessionFor } from '../sessions/SessionKind.js';
 import { SessionUsageDisclosure } from './SessionUsage.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
+import { harnessLook } from '../../harnesses/catalogue.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import type { AISession } from '../../types.js';
 import type { TerminalStatus } from './client.js';
@@ -17,16 +18,8 @@ import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 export function matchesResumeSession(s: AISession, search: string): boolean {
   const q = search.trim().toLowerCase();
   if (!q) return true;
-  const ast = s.assistant?.toLowerCase() ?? '';
-  const vendorAliases = ast === 'antigravity'
-    ? 'google antigravity agy'
-    : ast === 'claude'
-    ? 'claude code anthropic'
-    : ast === 'codex'
-    ? 'openai codex'
-    : ast === 'copilot'
-    ? 'github copilot microsoft'
-    : ast;
+  const look = harnessLook(s.assistant);
+  const vendorAliases = look ? `${look.product} ${look.aliases.join(' ')}` : '';
   const hay = `${s.title ?? ''} ${harnessName(s.assistant)} ${s.assistant} ${vendorAliases} ${s.id}`.toLowerCase();
   return hay.includes(q);
 }

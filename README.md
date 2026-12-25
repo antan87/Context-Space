@@ -56,7 +56,7 @@ or `ctxspace data`.
 
 ### Desktop installers & standalone binaries (recommended)
 
-Download the first-class Windows NSIS installer, Linux AppImage standalone binary, or VS Code extension from the
+Download the first-class Windows NSIS installer or Linux AppImage standalone binary from the
 [ContextSpace GitHub Releases](https://github.com/antan87/Context-Space/releases). Each
 release includes `latest.yml`/`latest-linux.yml` update metadata and a required
 SHA-256 sidecar. The desktop app is the primary distribution and includes the
@@ -64,7 +64,6 @@ full GUI plus optional, user-controlled native updates.
 
 - **Windows:** Run `ContextSpaceSetup.exe` to install and launch ContextSpace Desktop.
 - **Linux:** Download `ContextSpace-<version>.AppImage` (standalone portable executable), make it executable (`chmod +x ContextSpace-*.AppImage`), and run it directly (`./ContextSpace-*.AppImage`), or place it under `~/.local/share/contextspace/ContextSpace.AppImage`.
-- **VS Code Extension:** Download `ContextSpace.vsix` and install with `code --install-extension ContextSpace.vsix`.
 - **Application Menu (Linux):** Open Activities / App Grid (press `Super` / Windows key), search for **ContextSpace**, and launch.
 - **Terminal (Linux):** Run `gtk-launch contextspace` or execute `~/.local/share/contextspace/ContextSpace.AppImage`.
 - **CLI Shortcut:** Run `ctxspace desktop` anytime.
@@ -72,15 +71,15 @@ full GUI plus optional, user-controlled native updates.
 ### npm package (deprecated)
 
 > [!WARNING]
-> The `@mrpatronz/nexusflow` npm package is deprecated in favor of [ContextSpace GitHub Releases](https://github.com/antan87/Context-Space/releases). ContextSpace is distributed solely through GitHub Releases (desktop installers, standalone binaries, and installable VSIX). Do not install via `npm install -g @mrpatronz/nexusflow`.
+> The `@mrpatronz/nexusflow` npm package is deprecated in favor of [ContextSpace GitHub Releases](https://github.com/antan87/Context-Space/releases). ContextSpace is distributed solely through GitHub Releases (desktop installers and standalone binaries). Do not install via `npm install -g @mrpatronz/nexusflow`.
 
-### Install from source (CLI, GUI, desktop, and extension development)
+### Install from source (CLI, GUI and desktop development)
 
 ```bash
 git clone https://github.com/antan87/Context-Space.git
 cd Context-Space
 
-# Install root dependencies, then GUI/desktop/extension dependencies
+# Install root dependencies, then GUI/desktop dependencies
 npm install
 npm run setup              # includes the Electron runtime for source desktop start
 
@@ -262,12 +261,12 @@ ContextSpace is built around a single loop:
    ctxspace knowledge search "windows"    # prints the matching entries in full
    ctxspace progress
    ```
-   Entries land under dated headings in `contextspace-knowledge.md`, titled as you wrote them (older versions stored the title as a slug; those headings still work). `AGENTS.md` lists up to 25 titles under "Lessons from earlier sessions" — the workspace's own, newest first, then those in the base knowledge of its repos (what `finish` promotes), labelled with the repo — so every session starts knowing what was learned, including in a new workspace on the same repo; recording an entry updates that list right away, without a refresh. Identical retries are idempotent. If the storage write succeeds but Git auto-commit fails, ContextSpace reports "recorded but not committed" instead of inviting a duplicate retry. Git auto-commit applies to local workspace storage; custom adapters retain their own durability contract. The 300-character body cap remains enforced; implementation progress is never authored and is derived live instead.
+   Entries land under dated headings in `contextspace-knowledge.md`, titled as you wrote them (older versions stored the title as a slug; those headings still work). `AGENTS.md` lists up to 12 titles under "Lessons from earlier sessions" — the workspace's own, newest first, then those in the base knowledge of its repos (what `finish` promotes), labelled with the repo — so every session starts knowing what was learned, including in a new workspace on the same repo; recording an entry updates that list right away, without a refresh. Identical retries are idempotent. If the storage write succeeds but Git auto-commit fails, ContextSpace reports "recorded but not committed" instead of inviting a duplicate retry. Git auto-commit applies to local workspace storage; custom adapters retain their own durability contract. The 300-character body cap remains enforced; implementation progress is never authored and is derived live instead.
 3. **`ctxspace finish`** — close it out:
    - Shows a preflight status table (branch, dirty files, unpushed commits) per repo, and the verification evidence for each editable repo.
    - Refuses to finish while verification is missing, failed, timed out or stale for the current content — the same decision in the CLI, the app and MCP. Verify again, or pass `--override-verification "<reason>"`; the reason is recorded and returned. `--yes` never bypasses it.
    - Commits any remaining changes and pushes every editable branch; repos on the wrong branch or in a detached HEAD are skipped, and read-only reference repos are never touched.
-   - Records each repo's outcome as it goes. Git effects are not atomic across repos: if a push fails, running `finish` again resumes — committed repos are pushed, not committed again.
+   - Records each repo's outcome as it goes. Git effects are not atomic across repos: if a push fails, running `finish` again resumes — committed repos are pushed, not committed again. When a push or a pull request got no answer, it first asks the remote what arrived. In the app, Finish opens after a preview, and does nothing in any repo when one changed since.
    - Opens a PR per repo with the GitHub CLI when it's installed and authenticated; otherwise prints a ready-to-click **compare URL** for GitHub, GitLab, Azure DevOps, or Bitbucket.
    - Offers to **promote** reusable learnings into each repo's persistent base knowledge. Base knowledge lives in your ContextSpace home under `base/<repository>/`, keyed by the repository's origin URL, so every workspace with that repository shares it and it survives deleting or archiving the workspace. Older per-workspace copies are merged in once and kept.
    - With `--archive`, **archives** the workspace (see below). With `--cleanup`, deletes the workspace and its record once everything is confirmed pushed (never while you're `cd`'d inside it, and never touching source repositories for in-place workspaces).

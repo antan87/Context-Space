@@ -236,6 +236,7 @@ export const test = base.extend<MockDataOptions & { setupMocks: void }>({
       route.fulfill({ contentType: 'text/event-stream', body: 'data: null\n\n' }),
     );
     await page.route('**/api/workspace/*/conversation/summary', json(null));
+    await page.route('**/api/conversations/summaries?*', json({}));
     await page.route('**/api/workspace/*/conversation/list', json([]));
     await page.route('**/api/workspace/*/conversation/agents', json([
       { id: 'claude', name: 'Claude', installed: true },

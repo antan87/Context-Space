@@ -147,11 +147,11 @@ export interface CardFixture {
   reading: string | null;
 }
 
-function fx<TNode extends Node>(
+function fx<TProps>(
   key: string,
   kind: string,
-  Component: ComponentType<NodeProps<TNode>>,
-  props: NodeProps<TNode>,
+  Component: ComponentType<TProps>,
+  props: NoInfer<TProps>,
   reading: string | null = null,
 ): CardFixture {
   return { key, kind, Component: Component as unknown as ComponentType<NodeProps>, props: props as unknown as NodeProps, reading };

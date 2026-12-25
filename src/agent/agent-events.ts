@@ -6,6 +6,7 @@
  */
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
+import { modelOption, optionChoices } from './acp/content.js';
 import type { AcpActivity, AcpStepOutput } from './acp/content.js';
 import type { AcpApprovalRequest, AcpQuestionRequest, AcpSignInRequest } from './acp/pending-requests.js';
 import type { AcpHistoryEntry, AcpMcpStatus } from './acp/session-updates.js';
@@ -24,6 +25,7 @@ import {
   appendEntry, finishEntries, noteChangedFiles, participantModelLabel, spliceEntry,
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
+import { stepTimes } from './step-clock.js';
 
 const TELL_OUTPUT_EVERY_MS = 500;
 const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
@@ -246,16 +248,11 @@ function listenForState(agent: AgentInRoom): void {
   });
   adapter.on('config', (options: SessionConfigOption[], lateModelValue?: string) => {
     if (!participant.canReceive) return;
-    const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
-    if (config?.type !== 'select') return;
-    const choices = (option: Extract<SessionConfigOption, { type: 'select' }>) => ({
-      current: option.currentValue,
-      options: option.options.flatMap((item) => 'options' in item ? item.options : [item])
-        .map(({ value, name }) => ({ value, label: name })),
-    });
-    const model = choices(config);
+    const config = modelOption(options);
+    if (!config) return;
+    const model = optionChoices(config);
     const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
-    const effort = effortConfig?.type === 'select' ? choices(effortConfig) : null;
+    const effort = effortConfig?.type === 'select' ? optionChoices(effortConfig) : null;
     if (participant.status === 'changing-model' && lateModelValue === undefined) {
       participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
       return;
@@ -315,14 +312,6 @@ function savePictures(agent: AgentInRoom, pictures: readonly string[]): Conversa
   });
 }
 
-/** A step's clock: it starts when the step does (time spent waiting for its turn or an answer is not counted) and stops with it. */
-function stepTimes(before: ConversationEntry | undefined, status: AcpActivity['status'], now = Date.now()): { startedAt: number; endedAt?: number } {
-  const known = before?.kind === 'activity' ? before : undefined;
-  const begins = known?.status === 'pending' && status === 'in_progress';
-  const startedAt = begins ? now : known?.startedAt ?? now;
-  return status === 'completed' || status === 'failed' ? { startedAt, endedAt: known?.endedAt ?? now } : { startedAt };
-}
-
 /** The answer while it is written: words, pictures, steps and helpers. */
 function listenForReplies(agent: AgentInRoom): void {
   const { cwd, room, participant, adapter, ignoreReplayedHistory, changed } = agent;
@@ -372,12 +361,13 @@ function listenForReplies(agent: AgentInRoom): void {
     const existingIndex = trackedEntryId
       ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
       : -1;
-    const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
+    const before = room.entries[existingIndex];
+    const files = joinFiles(filesOf(before), saved);
     const entry: ConversationEntry = {
       kind: 'activity', id, title, status, paths, tool: kind,
       ...(description ? { description } : {}),
-      ...stepTimes(room.entries[existingIndex], status),
-      ...outputOf(room.entries[existingIndex]),
+      ...stepTimes(before?.kind === 'activity' ? before : undefined, status),
+      ...outputOf(before),
       ...(files.length ? { files } : {}),
     };
     if (existingIndex >= 0) {
@@ -400,19 +390,22 @@ function listenForReplies(agent: AgentInRoom): void {
     changed();
   });
   let telling: ReturnType<typeof setTimeout> | undefined;
+  /** A command can write many times a second, and nobody reads that fast. */
+  const tellSoon = () => {
+    telling ??= setTimeout(() => {
+      telling = undefined;
+      changed();
+    }, TELL_OUTPUT_EVERY_MS).unref();
+  };
   adapter.on('step_output', (output: AcpStepOutput) => {
     const entryId = steps.get(output.id);
     if (!participant.canReceive || !takeOutput(agent, entryId, output)) return;
     // Claude leaves a command at pending until it ends, but one that writes is running.
     const entry = room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)];
     if (participant.status === 'working' && entry?.kind === 'activity' && entry.status === 'pending') entry.status = 'in_progress';
-    // A command can write many times a second, and nobody reads that fast.
-    telling ??= setTimeout(() => {
-      telling = undefined;
-      changed();
-    }, TELL_OUTPUT_EVERY_MS).unref();
+    tellSoon();
   });
-  adapter.on('subagent_update', (update: AcpSubagentSnapshot) => {
+  adapter.on('subagent_update', (update: AcpSubagentSnapshot, output?: AcpStepOutput) => {
     if (!participant.canReceive || (ignoreReplayedHistory && update.replayed)) return;
     const existing = participant.subagents.get(update.sessionId);
     const anchorEntryIndex = existing?.anchorEntryIndex ?? Math.max(0, room.entries.length - 1);
@@ -425,7 +418,9 @@ function listenForReplies(agent: AgentInRoom): void {
       anchorEntryIndex,
       trace: fields.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
     });
-    changed();
+    if (!output) return changed();
+    agent.writeOutput(output.id, output.text, output.replaces);
+    tellSoon();
   });
   adapter.on('subagent_removed', (sessionId: string) => {
     if (!participant.canReceive) return;

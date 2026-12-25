@@ -544,17 +544,13 @@ export interface ConversationLimits {
 
 export type ConversationSubagentStatus = 'running' | 'idle' | 'needs-input' | 'done' | 'failed' | 'stopped' | 'unknown';
 
+/** A step of a helper. `outputId` is where its output is asked for: agents choose the `id` themselves and can use one again. */
+export type ConversationSubagentStep = ConversationActivity & { createdAt: number; outputId: string };
+
+/** What a helper was asked, said, found and did, in order. */
 export type ConversationSubagentTraceEntry =
-  | { kind: 'task' | 'agent' | 'thought' | 'finding'; text: string; createdAt: number }
-  | {
-    kind: 'activity';
-    id: string;
-    title: string;
-    status: ConversationActivity['status'];
-    paths: string[];
-    tool?: string;
-    createdAt: number;
-  };
+  | { kind: 'task' | 'agent' | 'finding'; text: string; createdAt: number }
+  | ConversationSubagentStep;
 
 export interface ConversationSubagent {
   sessionId: string;
@@ -564,11 +560,13 @@ export interface ConversationSubagent {
   participantHarness: string;
   anchorEntryIndex: number;
   title: string;
+  /** Which kind of helper it is, in its agent's words, such as "Explore". What it was asked is in the trace. */
   description?: string;
+  /** The name of its model, once its agent says it. */
+  model?: string;
   status: ConversationSubagentStatus;
-  latestAction?: string;
-  finding?: string;
-  startedAt: number;
+  /** Absent, like the end, for a helper of an earlier session: nobody knows when it worked. */
+  startedAt?: number;
   updatedAt: number;
   endedAt?: number;
   error?: string;

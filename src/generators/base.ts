@@ -16,18 +16,6 @@ import { readSwitch } from '../core/workspace-db-switch.js';
 import { renderPlanFileInstructions } from '../core/plan/plan-file-text.js';
 import { renderLessonsSection } from '../core/knowledge/lessons.js';
 import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge/knowledge-limits.js';
-import { getWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
-import { EXPLAIN_SKILL_ID } from '../resources/selection.js';
-
-/** The explain line follows the skill: a workspace that left the skill out is not told to use it. */
-async function explainSkillWanted(workspacePath?: string): Promise<boolean> {
-  if (!workspacePath) return true;
-  try {
-    return !(await getWorkspaceSkillsConfig(workspacePath)).disabledSkills?.includes(EXPLAIN_SKILL_ID);
-  } catch {
-    return true;
-  }
-}
 
 /** How a repo relates to its siblings in this workspace. */
 
@@ -45,8 +33,6 @@ export interface RepoRelations {
   dependsOn: string[];
   /** Workspace repos that depend on this one. */
   consumedBy: string[];
-  /** The branch this repo is on. */
-  branch?: string;
 }
 
 /**
@@ -58,7 +44,7 @@ export interface RepoRelations {
  */
 function computeRepoRelations(ctx: WorkspaceContext): Map<string, RepoRelations> {
   const relations = new Map<string, RepoRelations>();
-  const { repos, analysis, feature } = ctx;
+  const { repos, analysis } = ctx;
   if (!analysis) return relations;
 
   const repoNames = new Map<string, string>();
@@ -78,7 +64,6 @@ function computeRepoRelations(ctx: WorkspaceContext): Map<string, RepoRelations>
     relations.set(repo.name, {
       dependsOn: dependsOn.get(repo.name) ?? [],
       consumedBy: consumedBy.get(repo.name) ?? [],
-      branch: feature.repoBranches?.[repo.name] ?? repo.defaultBranch,
     });
   }
 
@@ -155,9 +140,6 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
   const { feature, repos, analysis } = ctx;
   const moved = readSwitch(workspacePath);
   const inPlace = isInPlace(feature);
-  const explainLine = (await explainSkillWanted(workspacePath))
-    ? `- When someone asks how something works, answer in \`explain/<topic>.md\` so it shows on the Board as cards (skill \`contextspace-explain\`); when you change code an answer points at, update the answer.\n`
-    : '';
 
   const relations = analysis && analysis.size > 0
     ? computeRepoRelations(ctx)
@@ -170,17 +152,14 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
     const test = await resolveTestCommand(repo.path, workspaceTestCommand(feature, repo.name));
     const verify = test ? tableCode(test.command) : 'no test command found';
 
-    // In-place repos can each sit on a different branch, which is worth stating.
-    // Repos dynamically isolated into dedicated worktrees show their worktree path.
-    // In worktree mode they are all on the feature branch named just below, so
-    // repeating it per row would be noise.
+    // An isolated repo shows its worktree path. A branch is not stated: the one known here was recorded when the workspace
+    // was made, and someone may have switched since. `git status` in the repo says it live.
     const isIsolated = inPlace && Boolean(feature.isolatedRepos?.[repo.name] ?? feature.isolatedRepos?.[repo.path]);
     const isolated = feature.isolatedRepos?.[repo.name] ?? feature.isolatedRepos?.[repo.path];
-    const branch = rel?.branch ?? (isolated ? isolated.branchName : undefined);
     const location = inPlace
       ? (isIsolated
-          ? `\`${isolated!.worktreePath}\` *(on ${branch ?? 'feature branch'} [isolated worktree])*`
-          : `\`${repo.path}\`${branch ? ` (on ${branch})` : ''} *(read-only reference)*`)
+          ? `\`${isolated!.worktreePath}\` *[isolated worktree]*`
+          : `\`${repo.path}\` *(read-only reference)*`)
       : `\`${repo.name}\``;
 
     const ties: string[] = [];
@@ -207,10 +186,8 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
   // in, and how git works, are not worth the tokens.
   const hasIsolated = inPlace && Boolean(feature.isolatedRepos && Object.keys(feature.isolatedRepos).length > 0);
   const structureRule = inPlace
-    ? (hasIsolated
-        ? '**RULE**: Repos marked `[isolated worktree]` MUST be edited inside their dedicated worktree path. Unisolated repos are in READ-ONLY reference mode: before modifying files in any unisolated repository, you MUST prepare it for editing with the `isolate_repo` MCP tool (or `ctxspace isolate <repo>`, or "Prepare for editing" in the app). Commit, finish and revert refuse to change a reference repo.'
-        : '**RULE**: These repositories are in READ-ONLY reference mode on host branches. Before making ANY file modifications, you MUST prepare the repo for editing with the `isolate_repo` MCP tool (or `ctxspace isolate <repo>`, or "Prepare for editing" in the app) to create a dedicated feature worktree. Commit, finish and revert refuse to change a reference repo.')
-    : `Each repo above is a separate git worktree on \`${feature.branchName}\`. **Do not edit the original repositories elsewhere on disk** — that is a different checkout and changes there are not part of this feature.`;
+    ? `**RULE**: ${hasIsolated ? 'Edit a repo marked `[isolated worktree]` only at that path. The others are' : 'These repositories are'} in READ-ONLY reference mode. Before you change a file in one, prepare it with \`${CLI_NAME} isolate <repo>\` (MCP \`isolate_repo\`).`
+    : `Each repo above is a separate git worktree on \`${feature.branchName}\`. **Do not edit the original repositories elsewhere on disk**: changes there are not part of this feature.`;
 
   // Repos that already ship their own assistant instructions; those override
   // anything here for that repo, so it is worth naming them. Walked via `repos`
@@ -237,7 +214,7 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
     : '';
 
   const ownInstructions = existing.length > 0
-    ? `- These repos carry their own assistant instructions, which take precedence inside them: ${existing.join(', ')}\n`
+    ? `- These repos have their own instructions, which take precedence inside them: ${existing.join(', ')}\n`
     : '';
 
   // Commands the person who created this workspace typed in by hand. Exactly the
@@ -317,15 +294,14 @@ ${moved && moved.state !== 'on'
 
 ${renderLessonsSection(ctx.lessons ?? [])}## Where to look
 
-Run \`./.contextspace/bin/ctxspace\` (Bash) or \`.\\.contextspace\\bin\\ctxspace.cmd\` (PowerShell). If missing, use \`ctxspace\` from PATH. Trust workspace MCP configs.
+Run \`./.contextspace/bin/ctxspace\` (Bash) or \`.\\.contextspace\\bin\\ctxspace.cmd\` (PowerShell). If missing, use \`ctxspace\` from PATH. Every command explains itself with \`--help\`.
 
-- When you start, and again after your context is compacted, run \`${CLI_NAME} news\`: it lists what changed since you last looked (plan, documents, knowledge, commits) and who made it.
-- \`${PRIMARY_KNOWLEDGE_FILE}\` — decisions and gotchas, one per \`###\` heading. Search it, not the whole file, with \`${CLI_NAME} knowledge search <words>\` (MCP \`search_knowledge\` also works). Add a rule and its reason, if they cannot be recovered from the code or git history, with \`${CLI_NAME} knowledge add -t decision|gotcha --title "..." -m "..."\` (title at most ${MAX_TITLE_CHARS} characters, message at most ${MAX_ENTRY_CHARS}).
-- \`contextspace-work.json\` — assignment and sources. Read live guidance with \`ctxspace flow --assignment\` or MCP \`get_work_context\`.
-- \`.agents/skills/\` — enabled playbooks; Claude copies: \`.claude/skills/\`.
-- Need the user's answer or approval? Run \`${CLI_NAME} ask "<question>" --option "<answer>" ...\` (or MCP \`request_user_input\`) so this chat is flagged, then ask in the chat and end your turn.
-- Show your work: MCP \`show_in_reader\`, \`annotate_document\` and \`suggest_next\` put it beside the user's chat. When the person asks about the pull request (what a reviewer said, what changed, what is left before merge), open that place in the PR view (\`view: "pull-request"\`) and say so in your answer. They only show things. No MCP: say it in the chat.
+- What changed since you last looked, and who made it: \`${CLI_NAME} news\`. Run it when you start and after your context is compacted.
+- The assignment and its sources: \`${CLI_NAME} flow --assignment\` (MCP \`get_work_context\`).
+- Earlier decisions and gotchas: \`${CLI_NAME} knowledge search <words>\` (MCP \`search_knowledge\`). Search \`${PRIMARY_KNOWLEDGE_FILE}\`, do not read it whole. Record one that cannot be recovered from the code or git history with \`${CLI_NAME} knowledge add -t decision|gotcha --title "..." -m "..."\` (title at most ${MAX_TITLE_CHARS} characters, message at most ${MAX_ENTRY_CHARS}).
+- Need the user's answer? Run \`${CLI_NAME} ask "<question>" --option "<answer>" ...\` (MCP \`request_user_input\`), ask in the chat too, and end your turn.
+- Show a file, a change or the pull request beside the chat with MCP \`show_in_reader\`.
+- Something to know about a commit, or a merge that needed decisions: \`${CLI_NAME} note <commit> "<what happened and what to check>"\`.
 - Force-push only with \`git push --force-with-lease --force-if-includes\`: ContextSpace fetches your branch in the background, so a plain lease no longer protects others' commits.
-- After a merge, pull or rebase that needed decisions or went wrong, or when you find something in a commit (yours or someone else's), leave a note on it with \`${CLI_NAME} note <commit> "<what happened and what to check>"\`.
-${explainLine}${ownInstructions}${customCommands}${teamwork}${enterpriseSection}`;
+${ownInstructions}${customCommands}${teamwork}${enterpriseSection}`;
 }

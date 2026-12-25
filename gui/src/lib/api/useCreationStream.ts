@@ -8,15 +8,21 @@ export type { CreationStep } from '../../../../src/shared/setup.js';
 /**
  * Watches a workspace-creation SSE stream after the user leaves the New workspace
  * page so Home refreshes as soon as the job reaches a terminal state (reusing the
- * same transient-error tolerance as `useCreationStream`).
+ * same transient-error tolerance as `useCreationStream`). `onEnd` hears how it ended: 'unknown' when the
+ * stream was lost, which says nothing about the workspace.
  */
-export function watchWorkspaceCreationCompletion(jobId: string, queryClient: QueryClient): () => void {
+export function watchWorkspaceCreationCompletion(
+  jobId: string,
+  queryClient: QueryClient,
+  onEnd?: (status: 'completed' | 'failed' | 'unknown', workspaceId?: string) => void,
+): () => void {
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
     void queryClient.invalidateQueries({ queryKey: ['workspaces-status'] });
   };
   if (typeof EventSource === 'undefined') {
     invalidate();
+    onEnd?.('unknown');
     return () => {};
   }
 
@@ -26,20 +32,21 @@ export function watchWorkspaceCreationCompletion(jobId: string, queryClient: Que
   let closed = false;
   let errorCount = 0;
 
-  const finish = () => {
+  const finish = (status: 'completed' | 'failed' | 'unknown', workspaceId?: string) => {
     if (closed) return;
     closed = true;
     source.close();
     invalidate();
+    onEnd?.(status, workspaceId);
   };
 
   source.addEventListener('progress', (event) => {
     if (closed) return;
     errorCount = 0;
     try {
-      const data = JSON.parse(String((event as MessageEvent).data)) as { status?: string };
+      const data = JSON.parse(String((event as MessageEvent).data)) as { status?: string; feature?: { id?: string } };
       if (data.status === 'completed' || data.status === 'failed') {
-        finish();
+        finish(data.status, data.feature?.id);
       }
     } catch {
       // Malformed frame — keep listening.
@@ -50,7 +57,7 @@ export function watchWorkspaceCreationCompletion(jobId: string, queryClient: Que
     if (closed) return;
     errorCount += 1;
     if (source.readyState !== EventSource.CLOSED && errorCount < 5) return;
-    finish();
+    finish('unknown');
   };
 
   return () => {

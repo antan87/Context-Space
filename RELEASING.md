@@ -1,18 +1,15 @@
 # Releasing ContextSpace
 
-ContextSpace ships three artifacts from this one repository, all in **lockstep** on a
+ContextSpace ships two artifacts from this one repository, all in **lockstep** on a
 single version:
 
 | Channel | Artifact | Published to |
 | --- | --- | --- |
 | npm | `@mrpatronz/nexusflow` (CLI + server + bundled GUI) | npm registry (deprecated; optional via `NPM_PUBLISHING_ENABLED`) |
-| VS Code extension | `ContextSpace.vsix` (`contextspace.contextspace-vscode`) | GitHub Releases; optional VS Code Marketplace |
 | Desktop | `ContextSpaceSetup.exe` (Windows NSIS), `ContextSpace-<version>.AppImage` (Linux), plus `latest.yml`/`latest-linux.yml` and `.sha256` sidecars | GitHub Releases |
 
-ContextSpace is distributed primarily via GitHub Releases (desktop installers, release binaries, and installable VSIX).
+ContextSpace is distributed primarily via GitHub Releases (desktop installers and release binaries).
 The npm package is deprecated and optional: publishing to npm is skipped unless `NPM_PUBLISHING_ENABLED=true` is set.
-Stable GitHub Releases include an installable VSIX even when Marketplace publishing is disabled.
-The Marketplace channel is optional until its publishing variable and credentials are enabled.
 
 ## The one rule: version lives in the root `package.json`
 
@@ -20,7 +17,6 @@ The root [`package.json`](./package.json) `version` is the **single source of tr
 [`scripts/sync-version.mjs`](./scripts/sync-version.mjs) propagates it to every other
 version-bearing file:
 
-- `extension/package.json`
 - `desktop/package.json`
 - `gui/package.json`
 
@@ -163,20 +159,16 @@ The [`release.yml`](./.github/workflows/release.yml) workflow then:
    pinned `expected_sha` (when given) and that the version is not lower than any existing
    release tag, requires every check in `.github/release-required-checks.json` to have
    succeeded on this exact SHA, and only then creates the immutable tag.
-2. **`npm` / `vscode` / `desktop`** run in parallel. npm and Marketplace skip versions
-   that are already published; desktop rebuilds its installers and metadata on each
-   run. Stable releases always package the VSIX. npm publishing is optional and gated behind
-   the repository variable `NPM_PUBLISHING_ENABLED=true`;
-   Marketplace publishing runs only when
-   the repository variable `VSCODE_PUBLISHING_ENABLED=true` and Azure OIDC credentials
-   are present.
+2. **`npm` / `desktop`** run in parallel. npm skips a version that is already published;
+   desktop rebuilds its installers and metadata on each run. npm publishing is optional and
+   gated behind the repository variable `NPM_PUBLISHING_ENABLED=true`.
 3. **`github-release`** — creates **one** GitHub Release for the tag with generated
-   notes and attaches the stable-release VSIX, both desktop installers, their checksum sidecars, and the
+   notes and attaches both desktop installers, their checksum sidecars, and the
    electron-updater metadata (`latest.yml` and `latest-linux.yml`). It then writes a
    channel-status table to the run summary.
 
 Every job checks out the guard-approved SHA, and the jobs that hold publish
-credentials (`npm`, `vscode`, `github-release`) run in the `release` environment.
+credentials (`npm`, `github-release`) run in the `release` environment.
 
 ## Publish gate
 
@@ -231,7 +223,7 @@ commit it verified. It refuses when:
 - a release run is queued, waiting, pending or in progress (it names the run);
 - `main` does not carry the version yet, or the version is lower than an existing tag;
 - the version is already released from this commit (use `--rerun` to finish a partial
-  release, such as a Marketplace retry) or its tag sits on a different commit;
+  release, such as an npm retry) or its tag sits on a different commit;
 - a required check on the tip of `main` is not green. It reuses the publish gate's own
   decision, so the two cannot disagree.
 
@@ -287,8 +279,7 @@ The workflow cannot configure these itself. Apply and review them as the reposit
      Check the result with `gh api repos/antan87/Context-Space/environments/release`. Put the reviewer
      back with `{"reviewers": [{"type": "User", "id": <your user id>}], ...}` if you want the click again.
 4. **Credentials bound to the environment**: set the npm trusted publisher's environment
-   to `release`. If Marketplace publishing is enabled, give the Azure federated credential
-   the subject `repo:antan87/Context-Space:environment:release`. Keep no long-lived publish
+   to `release`. Keep no long-lived publish
    tokens as repository secrets; any workflow run can read those.
 
 ### Emergency releases
@@ -300,14 +291,14 @@ are recorded in the run log.
 
 ### Channel status
 
-An npm publish failure or VS Code Marketplace failure does not stop the desktop installers or the
+An npm publish failure does not stop the desktop installers or the
 GitHub Release. The channel is reported in the run summary. After fixing any credentials, re-run
-the workflow: the tag, npm and Marketplace steps are idempotent for an already-published version.
+the workflow: the tag and npm steps are idempotent for an already-published version.
 
 ## Version baseline
 
 Lockstep versions must always move forward from the versions already published to
-npm, the Marketplace, and GitHub Releases. Check the live channel versions before
+npm and GitHub Releases. Check the live channel versions before
 choosing a bump; never lower the root `package.json` version and never bypass the
 protected PR plus dispatch guard with a manual tag.
 
@@ -316,8 +307,7 @@ protected PR plus dispatch guard with a manual tag.
 Tags with a semver prerelease suffix (e.g. `v1.2.0-rc.1`):
 
 - publish to npm under the `next` dist-tag (keeps `latest` stable),
-- mark the GitHub Release as a prerelease,
-- **skip** the Marketplace (it doesn't support semver prerelease suffixes).
+- mark the GitHub Release as a prerelease.
 
 Use these to rehearse the pipeline end-to-end before a real release.
 
@@ -326,15 +316,12 @@ Use these to rehearse the pipeline end-to-end before a real release.
 - npm trusted publishing is configured through the package/repository OIDC trust;
   the workflow requests `id-token: write` from the `release` environment and does
   not use an `NPM_TOKEN` secret.
-- `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` — Azure OIDC for `vsce publish`, used only
-  when the repository variable `VSCODE_PUBLISHING_ENABLED=true`.
 
 ## Local dry-run checks (no publishing)
 
 ```bash
 node scripts/sync-version.mjs --check   # all channels agree with root
 npm run build && npm pack --dry-run     # inspect the generated package contents
-(cd extension && npx vsce package)      # produces a .vsix at the synced version
 
 # On Windows, electron-builder produces the NSIS installer; on Linux it produces
 # the AppImage. Both builds also emit electron-updater metadata:
