@@ -256,9 +256,9 @@ body:has([data-board-reader-fullscreen]) [data-slot="menu-positioner"] {
 [data-replay] .road-past { clip-path: inset(0 calc(100% - var(--play) * 1px) 0 0); }
 [data-replay] .road-now { transform: translateX(calc((var(--play) - var(--now)) * 1px)); }
 [data-replay] .road-ahead { visibility: hidden; }
-.road-time { transform: translateX(max(0px, calc(var(--play) * 1px - 50%))); }
+.road-time { transform: translateX(clamp(0px, calc(var(--play) * 1px - 50%), calc(var(--now) * 1px - 100% - 20px))); }
 /* A day's name goes when the time comes over it: opacity ends at 0 and 1 by itself. */
-[data-replay] .road-day { opacity: calc((max(var(--play) - var(--x), var(--x) - var(--play)) - 82) / 10); }
+[data-replay] .road-day { --at: min(var(--play), var(--now) - 84); opacity: calc((max(var(--at) - var(--x), var(--x) - var(--at)) - 82) / 10); }
 .road-handle { appearance: none; background: none; cursor: ew-resize; outline: none; }
 .road-handle::-webkit-slider-runnable-track { height: 2px; background: var(--border-hover); }
 .road-handle::-moz-range-track { height: 2px; background: var(--border-hover); }

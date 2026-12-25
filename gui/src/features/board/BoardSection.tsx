@@ -43,6 +43,7 @@ import { useAddStep } from './useAddStep.js';
 import { AddStepPanel } from './AddStepPanel.js';
 import { AddStepButton, NoteButton, ReviewButton } from './BoardButtons.js';
 import { AreaCanvas, OverviewCanvas } from './BoardCanvases.js';
+import { goalArea } from './roads/goalArea.js';
 import { RoadsView } from './roads/RoadsView.js';
 import { BoardNotices, EmptyBoard } from './BoardNotices.js';
 import { BOARD_NODE, isViewGesture, moveMs, nodeById, revealOverviewNode, showFocused } from './canvasView.js';
@@ -708,8 +709,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const planGoals = useMemo(() => (planView?.checkpoints ?? []).map((cp) => ({ id: cp.key, title: cp.title, done: cp.done })), [planView?.checkpoints]);
   const showsRoads = roads !== undefined && roads !== null && planGoals.length > 0 && areas.length > 0;
   const roadsPending = roads === undefined && planView?.store === 'database' && planGoals.length > 0;
-  const openGoal = useCallback((goal: string, from: HTMLElement) => stepInto(`checkpoint:${goal}`, from), [stepInto]);
-  const openGoalStep = useCallback((goal: string, step: string, from: HTMLElement) => openStep(`checkpoint:${goal}`, step, from), [openStep]);
+  const openGoal = useCallback((goal: string, from: HTMLElement) => stepInto(goalArea(goal), from), [stepInto]);
+  const openGoalStep = useCallback((goal: string, step: string, from: HTMLElement) => openStep(goalArea(goal), step, from), [openStep]);
   const askInChat = useCallback((line: string) => askInCLI?.({ line }), [askInCLI]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.

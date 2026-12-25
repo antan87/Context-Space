@@ -11,6 +11,7 @@ import { cn } from '../../../lib/utils.js';
 import { useAnswerHeld } from '../../plan/heldChange.js';
 import { useLayoutElementSize } from '../useLayoutElementSize.js';
 import { AskFirstPanel, type AskFirst } from './AskFirst.js';
+import { opens } from './goalArea.js';
 import { HeldCard } from './HeldCard.js';
 import { RoadLane, type OpenStep, type RoadRoom } from './RoadLane.js';
 import { bigAt, passedAt, roadMoments } from './roadReplay.js';
@@ -87,12 +88,6 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
     return map;
   }, [seen]);
 
-  const heldBy = useMemo(() => {
-    const map = new Map<string, RoadHeld>();
-    for (const held of roads.held) if (held.goal && !map.has(held.goal)) map.set(held.goal, held);
-    return map;
-  }, [roads.held]);
-
   const titles = useMemo(() => new Map([...goals.map((g) => [g.id, g.title] as const), ...roads.goals.map((g) => [g.id, g.title] as const)]), [goals, roads.goals]);
   const goalTitle = useCallback((id: string) => titles.get(id) ?? '', [titles]);
 
@@ -104,6 +99,12 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
   const selected = selectedOf(chosen, big, small, roads) ?? (chosen === null ? null : first ?? null);
   const surprise = big.find((s) => s.id === selected);
   const held = roads.held.find((one) => `held:${one.id}` === selected);
+  // A road shows one question: the one that is open, or the one that waits longest.
+  const heldBy = useMemo(() => {
+    const map = new Map<string, RoadHeld>();
+    for (const one of roads.held) if (one === held || !map.has(one.goal ?? '')) map.set(one.goal ?? '', one);
+    return map;
+  }, [roads.held, held]);
   const finishedGoal = useMemo(() => {
     const goal = selected?.startsWith('done:') ? roads.goals.find((g) => `done:${g.id}` === selected) : undefined;
     return goal && played ? { ...goal, finished: goal.finished.filter((s) => scale.x(Date.parse(s.at)) <= reach) } : goal;
@@ -159,6 +160,11 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
     moveTo(x);
     setChoice({ what: to, when: passedAt(moments, x) });
   };
+  const walkHeld = (by: 1 | -1) => {
+    const { length } = roads.held;
+    select(`held:${roads.held[(roads.held.indexOf(held!) + by + length) % length]!.id}`);
+  };
+  const surprised = surprise && roads.goals.find((g) => g.id === surprise.goal);
   // In a low window the panel takes the room the bend stood in, so the roads move to it.
   const about = surprise || held ? selected : undefined;
   useEffect(() => {
@@ -184,7 +190,7 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
           <ul aria-label="The goals and how they went">
             {roads.goals.map((goal) => {
               const own = byGoal.get(goal.id);
-              const mine = selected !== null && (selected === 'small' ? Boolean(own?.small.length) : selected === `done:${goal.id}` || (held !== undefined && held.goal === goal.id) || Boolean(own?.big.some((s) => s.id === selected)));
+              const mine = selected !== null && (selected === 'small' ? Boolean(own?.small.length) : selected === `done:${goal.id}` || (held !== undefined && (held.goal ?? '') === goal.id) || Boolean(own?.big.some((s) => s.id === selected)));
               return (
                 <RoadLane
                   key={goal.id}
@@ -218,7 +224,7 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
         </div>
       )}
       {held ? (
-        <HeldCard key={held.id} held={held} more={roads.held.length - 1} now={now} goalTitle={goalTitle} onAnswer={readOnly ? undefined : (yes) => sayHeld(held.id, yes)} onAsk={readOnly ? undefined : onAsk} onOpenGoal={onOpenGoal} onClose={close} busy={answering} yesRef={knowRef} />
+        <HeldCard held={held} place={roads.held.indexOf(held)} of={roads.held.length} onWalk={walkHeld} now={now} goalTitle={goalTitle} onAnswer={readOnly ? undefined : (yes) => sayHeld(held.id, yes)} onAsk={readOnly ? undefined : onAsk} onOpenGoal={onOpenGoal} onClose={close} busy={answering} yesRef={knowRef} />
       ) : selected === 'ask' && ask ? (
         <AskFirstPanel ask={ask} error={askFirst.error?.message} onClose={close} />
       ) : surprise ? (
@@ -235,7 +241,7 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
           onBack={readOnly || settled?.has(surprise.id) ? undefined : () => say('back', [surprise.id])}
           onAsk={readOnly ? undefined : onAsk}
           askFirst={ask}
-          onOpenGoal={onOpenGoal}
+          onOpenGoal={!surprised || opens(surprised) ? onOpenGoal : undefined}
         />
       ) : selected === 'small' ? (
         <SmallSurprises {...shared} surprises={small} askFirst={ask} onKnow={readOnly ? undefined : () => say('known', small.map((s) => s.id))} onOpenStep={onOpenStep} />

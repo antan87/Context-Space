@@ -17,6 +17,10 @@ const DOES: Record<AskFirstKind, { what: (n: number) => string; verb: string; no
 export const HELD_KINDS = Object.keys(DOES) as AskFirstKind[];
 export const askedAbout = (held: RoadHeld, kind: AskFirstKind) => held.asks.filter((ask) => ask.kind === kind);
 
+/** What one of the changes does, for a list that has more than one kind. */
+export const heldVerb = (kind: AskFirstKind) => capital(DOES[kind].verb);
+export const alsoText = ({ also }: RoadHeld) => (!also ? '' : also === 1 ? '1 other change belongs to it and is made with it.' : `${also} other changes belong to it and are made with it.`);
+
 /** Whether a whole goal goes: its steps go with it, and are not counted one by one. */
 export const dropsGoal = (held: RoadHeld) => held.asks.some((ask) => ask.kind === 'dropped' && ask.id === held.goal);
 

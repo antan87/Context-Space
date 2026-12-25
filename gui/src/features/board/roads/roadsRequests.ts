@@ -29,10 +29,11 @@ export function useRoads(workspace: string, { active, connected }: { active: boo
 
 export type RoadsAnswer = { say: 'known' | 'back'; dbId: string; ids: string[] };
 
-/** What agents have to ask about first. The switch shows the choice while it is saved. */
+/** What agents have to ask about first. The switch shows the choice while it is saved, and one is saved after the other: the last one stands. */
 export function useAskFirst(workspace: string) {
   const queryClient = useQueryClient();
   return useMutation({
+    scope: { id: `ask-first:${workspace}` },
     mutationFn: (choice: { dbId: string; kinds: AskFirstKind[] }) => apiFetch<{ roads: RoadsView }>(`${address(workspace)}/ask-first`, { method: 'POST', body: JSON.stringify(choice) }),
     onSuccess: ({ roads }) => { queryClient.setQueryData(roadsKey(workspace), roads); },
     onError: () => { void queryClient.invalidateQueries({ queryKey: roadsKey(workspace) }); },

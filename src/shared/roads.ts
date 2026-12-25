@@ -50,6 +50,8 @@ export interface RoadStep {
   /** `asked`: the person asked for it on the way; `added`: it joined later without saying who asked; `plan`: it was there. */
   origin: 'plan' | 'asked' | 'added';
   askedFor?: string;
+  /** An agent added it and the person said yes to that on the Board. */
+  agreed?: true;
   /** What nobody has tried for real, in the agent's words. */
   notTried?: string;
 }
@@ -75,6 +77,8 @@ export interface RoadGoal {
   loose: number;
   /** The goal itself was removed from the plan. */
   gone?: true;
+  /** No goal of the plan, but its steps and decisions that belong to none. Its id is empty, as in `goal` of a surprise about one of them. */
+  outside?: true;
 }
 
 /** A change that waits for the person's yes. */

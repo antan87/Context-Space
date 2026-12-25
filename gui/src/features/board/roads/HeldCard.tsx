@@ -4,10 +4,10 @@ import type { Ref } from 'react';
 import { Check, MessageCircleQuestion, X } from 'lucide-react';
 import { Button } from '../../../design/index.js';
 import type { AskFirstKind, RoadHeld } from '../../../../../src/shared/roads.js';
-import { HELD_KINDS, askedAbout, dropsGoal, heldAnswers, heldTitle } from '../../plan/heldChange.js';
+import { HELD_KINDS, alsoText, askedAbout, dropsGoal, heldAnswers, heldTitle } from '../../plan/heldChange.js';
 import { whoName } from '../../plan/planView.js';
-import { Box, Column, Frame, Steps } from './RoadPanel.js';
-import { momentText, plural, shortTitle, whoWithin } from './roadWords.js';
+import { Box, Column, Frame, Steps, Walk, When } from './RoadPanel.js';
+import { momentText, shortTitle, whoWithin } from './roadWords.js';
 
 function Would({ held, kind }: { held: RoadHeld; kind: AskFirstKind }) {
   const asks = askedAbout(held, kind);
@@ -24,10 +24,11 @@ function Would({ held, kind }: { held: RoadHeld; kind: AskFirstKind }) {
   return <Column title={title}><Box>{items.length ? <Steps items={items} gone={kind === 'dropped'} /> : 'It has no open steps'}</Box></Column>;
 }
 
-export function HeldCard({ held, more, now, goalTitle, onAnswer, onAsk, onOpenGoal, onClose, busy, yesRef }: {
+export function HeldCard({ held, place, of, onWalk, now, goalTitle, onAnswer, onAsk, onOpenGoal, onClose, busy, yesRef }: {
   held: RoadHeld;
-  /** How many other questions wait. */
-  more: number;
+  place: number;
+  of: number;
+  onWalk: (by: 1 | -1) => void;
   now: number;
   goalTitle: (id: string) => string;
   onAnswer?: (yes: boolean) => void;
@@ -38,18 +39,18 @@ export function HeldCard({ held, more, now, goalTitle, onAnswer, onAsk, onOpenGo
   yesRef?: Ref<HTMLButtonElement>;
 }) {
   const who = whoName(held.by);
-  const goal = held.goal ? goalTitle(held.goal) : '';
+  const goal = goalTitle(held.goal ?? '');
   const words = heldAnswers(held);
   return (
     <Frame
       label="Question for you"
       title={heldTitle(held)}
-      meta={<span className="flex min-h-6 items-center gap-1"><span className="shrink-0">Asked {momentText(held.at, now)}{goal && ', about'}</span>{goal && <button type="button" title={goal} className="min-h-6 min-w-0 truncate rounded-sm underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => onOpenGoal(held.goal!, event.currentTarget)}>{shortTitle(goal)}</button>}</span>}
+      meta={<When text={`Asked ${momentText(held.at, now)}${goal && ', about'}`} goal={goal} onOpen={(from) => onOpenGoal(held.goal ?? '', from)} />}
       onClose={onClose}
-      actions={<>
-        {more > 0 && <span className="hidden text-xs text-muted-foreground @min-[34rem]:inline">{plural(more, 'more question', 'more questions')}</span>}
-        {onAnswer && <Button variant="outline" size="sm" disabled={busy} onClick={() => onAnswer(false)}><X aria-hidden="true" />{words.no}</Button>}
-        {onAnswer && <Button ref={yesRef} size="sm" disabled={busy} onClick={() => onAnswer(true)}><Check aria-hidden="true" />{words.yes}</Button>}
+      walk={<Walk what="question" place={place} of={of} onWalk={onWalk} />}
+      actions={onAnswer && <>
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => onAnswer(false)}><X aria-hidden="true" />{words.no}</Button>
+        <Button ref={yesRef} size="sm" disabled={busy} onClick={() => onAnswer(true)}><Check aria-hidden="true" />{words.yes}</Button>
       </>}
     >
       <div className="mt-3 grid gap-4 @min-[34rem]:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
@@ -61,7 +62,7 @@ export function HeldCard({ held, more, now, goalTitle, onAnswer, onAsk, onOpenGo
               {onAsk && <Button variant="ghost" size="sm" className="-ml-2" onClick={() => onAsk(`You want to change the plan (${held.asks.map((ask) => `"${shortTitle(ask.title)}"`).join(', ')}): why? `)}><MessageCircleQuestion aria-hidden="true" />Ask {whoWithin(held.by)} why</Button>}
             </div>
           )}
-          <p className="mt-1 text-xs text-muted-foreground">Nothing has changed yet.{held.also ? ` ${plural(held.also, 'other change belongs to it and is', 'other changes belong to it and are')} made with it.` : ''}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Nothing has changed yet. {alsoText(held)}</p>
         </Column>
       </div>
     </Frame>

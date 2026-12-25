@@ -1,14 +1,14 @@
 /** What the person looks at under the roads: one surprise, the small ones together, or a goal's finished steps. */
 
 import type { Ref } from 'react';
-import { Check, ChevronLeft, ChevronRight, MessageCircleQuestion, Undo2 } from 'lucide-react';
-import { Button, IconButton } from '../../../design/index.js';
+import { Check, MessageCircleQuestion, Undo2 } from 'lucide-react';
+import { Button } from '../../../design/index.js';
 import type { RoadGoal, RoadStep, RoadSurprise } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { whoName } from '../../plan/planView.js';
 import { AskFirstSwitch, type AskFirst } from './AskFirst.js';
 import type { OpenStep } from './RoadLane.js';
-import { Box, Column, Frame, Steps } from './RoadPanel.js';
+import { Box, Column, Frame, Steps, Walk, When } from './RoadPanel.js';
 import { askOtherway, askWhy, fullTitle, momentText, plural, shortTitle, surpriseTitle, whoWithin } from './roadWords.js';
 
 export interface SurpriseCardProps {
@@ -29,7 +29,8 @@ export interface SurpriseCardProps {
   onAsk?: (text: string) => void;
   /** Lets the person be asked first from now on. */
   askFirst?: AskFirst;
-  onOpenGoal: (goal: string, from: HTMLElement) => void;
+  /** Left out when there is nothing left to open. */
+  onOpenGoal?: (goal: string, from: HTMLElement) => void;
   onClose: () => void;
   busy: boolean;
   error?: string;
@@ -47,15 +48,11 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
     <Frame
       label="Surprise"
       title={surpriseTitle(s)}
-      meta={<span className="flex min-h-6 items-center gap-1"><span className="shrink-0">{momentText(s.at, now)}{title && ', in'}</span>{title && <button type="button" title={title} className="min-h-6 min-w-0 truncate rounded-sm underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => onOpenGoal(s.goal, event.currentTarget)}>{shortTitle(title)}</button>}</span>}
+      meta={<When text={`${momentText(s.at, now)}${title && ', in'}`} goal={title} onOpen={onOpenGoal && ((from) => onOpenGoal(s.goal, from))} />}
       onClose={onClose}
       error={error}
+      walk={<Walk what="surprise" place={place} of={of} onWalk={onWalk} />}
       actions={<>
-        {of > 1 && <span className="flex items-center text-xs text-muted-foreground tabular-nums">
-          <IconButton label="Previous surprise" size="sm" icon={<ChevronLeft />} onClick={() => onWalk(-1)} />
-          {place + 1} of {of}
-          <IconButton label="Next surprise" size="sm" icon={<ChevronRight />} onClick={() => onWalk(1)} />
-        </span>}
         {answered && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3.5" />{s.agreed ? 'You agreed to this' : 'You answered this'}</span>}
         {s.back && onBack && <Button variant="outline" size="sm" disabled={busy} onClick={onBack}><Undo2 aria-hidden="true" />{many ? 'Put them back' : 'Put it back'}</Button>}
         {s.kind === 'chose' && onAsk && <Button variant="outline" size="sm" onClick={() => onAsk(askOtherway(s))}>Ask for another way</Button>}
@@ -136,7 +133,7 @@ export function FinishedSteps({ goal, merged, now, onOpenStep, onClose }: { goal
           <li key={step.id} className="py-1">
             <div className="flex flex-wrap items-baseline gap-x-3">
               <StepLink title={step.title} onOpen={(from) => onOpenStep(goal.id, step.id, from)} />
-              <span className="text-xs text-muted-foreground">{[ORIGIN[step.origin], merged.has(step.id) && 'Merged', `${whoName(step.by)}, ${momentText(step.at, now)}`].filter(Boolean).join('. ')}</span>
+              <span className="text-xs text-muted-foreground">{[step.agreed ? 'Added on the way, with your yes' : ORIGIN[step.origin], merged.has(step.id) && 'Merged', `${whoName(step.by)}, ${momentText(step.at, now)}`].filter(Boolean).join('. ')}</span>
             </div>
             {step.askedFor && <p className="text-xs text-muted-foreground">Your words: {step.askedFor}</p>}
             {step.notTried && <p className="text-xs text-state-needs">Not tried for real: {step.notTried}</p>}

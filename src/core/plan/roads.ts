@@ -10,7 +10,7 @@
  */
 
 import type { AskFirstKind, RoadGoal, RoadHeld, RoadNext, RoadStep, RoadSurprise, RoadsView, SurpriseItem } from '../../shared/roads.js';
-import { ASK_FIRST, SITTING_MS, needsAsking, saysTheSame, stepMarks, type ChangedRow, type HeldChange } from '../workspace-db/index.js';
+import { ASK_FIRST, SAID_ON_BOARD, SITTING_MS, needsAsking, saysTheSame, stepMarks, type ChangedRow, type HeldChange } from '../workspace-db/index.js';
 
 const DAY = 86_400_000;
 /** Without a word from the person, the roads start a week back. */
@@ -223,8 +223,9 @@ export function roadsView({ dbId, revision, log, blocks, record, askFirst = [], 
   const agents = agentsAt(log, byId, now);
   const asking = new Set(held.map((one) => heldForApp(one).goal));
 
-  for (const goal of goals) {
-    const items = inGoal.get(goal.id)!;
+  const outside = { id: '', name: 'Outside the goals', done: false };
+  for (const goal of [...goals, outside]) {
+    const items = goal === outside ? blocks.filter((b) => b.kind !== 'checkpoint' && !b.goal) : inGoal.get(goal.id)!;
     const steps = items.filter((b) => b.kind === 'step' && !parents.has(b.id));
     const finished: RoadStep[] = [];
     let finishedBefore = 0;
@@ -234,8 +235,8 @@ export function roadsView({ dbId, revision, log, blocks, record, askFirst = [], 
       if (!life?.finishedAt || ms(life.finishedAt) < from) { finishedBefore += 1; continue; }
       const marks = stepMarks(step.detail);
       finished.push({
-        id: step.id, title: step.name, at: life.finishedAt, by: life.finishedBy ?? 'user', origin: originOf(step, goal, log, base),
-        ...(marks.askedFor ? { askedFor: marks.askedFor } : {}), ...(marks.notTried ? { notTried: marks.notTried } : {}),
+        id: step.id, title: step.name, at: life.finishedAt, by: life.finishedBy ?? 'user', origin: originOf(step, goal.id, log, base),
+        ...(marks.askedFor === SAID_ON_BOARD ? { agreed: true as const } : marks.askedFor ? { askedFor: marks.askedFor } : {}), ...(marks.notTried ? { notTried: marks.notTried } : {}),
       });
     }
     finished.sort((a, b) => ms(a.at) - ms(b.at));
@@ -243,9 +244,9 @@ export function roadsView({ dbId, revision, log, blocks, record, askFirst = [], 
       id: b.id, title: b.name, ...(agents.get(b.id) ? { agents: agents.get(b.id)! } : {}), ...(b.kind === 'decision' ? { yours: true as const } : {}),
     }));
     const next = pickNext(open);
-    const busy = finished.length > 0 || asking.has(goal.id) || next.some((n) => n.agents || n.yours) || all.some((s) => s.goal === goal.id && ms(s.at) >= from);
-    if (!busy) { quiet[goal.done ? 'done' : 'open'] += 1; continue; }
-    shown.push({ id: goal.id, title: goal.name, done: goal.done, finished, finishedBefore, next, loose: open.length - next.length });
+    const busy = finished.length > 0 || asking.has(goal.id || null) || next.some((n) => n.agents || n.yours) || all.some((s) => s.goal === goal.id && ms(s.at) >= from);
+    if (!busy) { if (goal !== outside) quiet[goal.done ? 'done' : 'open'] += 1; continue; }
+    shown.push({ id: goal.id, title: goal.name, done: goal.done, finished, finishedBefore, next, loose: open.length - next.length, ...(goal === outside ? { outside: true as const } : {}) });
   }
   const ids = new Set(goals.map((g) => g.id));
   for (const goalId of new Set(all.filter((s) => s.goal && !ids.has(s.goal) && ms(s.at) >= from).map((s) => s.goal))) {
@@ -356,21 +357,22 @@ function choices(blocks: readonly RoadBlock[], log: RoadLog, floor: number): Roa
   });
 }
 
-function originOf(step: RoadBlock, goal: RoadBlock, log: RoadLog, base: number): RoadStep['origin'] {
+function originOf(step: RoadBlock, goal: string, log: RoadLog, base: number): RoadStep['origin'] {
   if (ms(step.createdAt) <= base || !joinedLate(step, goal, log)) return 'plan';
-  return step.createdBy === 'user' || stepMarks(step.detail).askedFor ? 'asked' : 'added';
+  const { askedFor } = stepMarks(step.detail);
+  return step.createdBy === 'user' || (askedFor && askedFor !== SAID_ON_BOARD) ? 'asked' : 'added';
 }
 
 /** Steps written before work on a goal begins are the plan. The ones after that joined on the way. */
-function joinedLate(step: RoadBlock, goal: RoadBlock, log: RoadLog): boolean {
-  const started = log.started.get(goal.id);
+function joinedLate(step: RoadBlock, goal: string, log: RoadLog): boolean {
+  const started = log.started.get(goal);
   return started !== undefined && Boolean(log.lives.get(step.id)?.addedIn) && ms(step.createdAt) > ms(started);
 }
 
 function additions(goals: readonly RoadBlock[], inGoal: Map<string, RoadBlock[]>, log: RoadLog, floor: number): RoadSurprise[] {
   const out = new Map<string, RoadSurprise>();
   for (const goal of goals) for (const step of inGoal.get(goal.id)!) {
-    if (step.kind !== 'step' || step.createdBy === 'user' || ms(step.createdAt) < floor || stepMarks(step.detail).askedFor || !joinedLate(step, goal, log)) continue;
+    if (step.kind !== 'step' || step.createdBy === 'user' || ms(step.createdAt) < floor || stepMarks(step.detail).askedFor || !joinedLate(step, goal.id, log)) continue;
     const id = `${log.lives.get(step.id)!.addedIn}:added:${goal.id}`;
     const one = out.get(id) ?? { id, kind: 'added' as const, size: 'small' as const, goal: goal.id, at: step.createdAt, by: step.createdBy, items: [], back: null };
     one.items.push({ id: step.id, title: step.name });

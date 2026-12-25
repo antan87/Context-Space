@@ -1,14 +1,15 @@
 /** The frame of what the person looks at under the roads, and the parts it is made of. */
 
 import type { ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { IconButton } from '../../../design/index.js';
 import { cn } from '../../../lib/utils.js';
 import { fullTitle, shortTitle } from './roadWords.js';
 
 const SHOWN = 6;
 
-export function Frame({ title, meta, actions, onClose, error, children, label }: { title: ReactNode; meta?: ReactNode; actions?: ReactNode; onClose: () => void; error?: string; children: ReactNode; label: string }) {
+/** `walk` goes from one to the next. In a narrow pane it stands with Close beside the title, and the answers get a line of their own. */
+export function Frame({ title, meta, walk, actions, onClose, error, children, label }: { title: ReactNode; meta?: ReactNode; walk?: ReactNode; actions?: ReactNode; onClose: () => void; error?: string; children: ReactNode; label: string }) {
   return (
     <section
       aria-label={label}
@@ -16,19 +17,42 @@ export function Frame({ title, meta, actions, onClose, error, children, label }:
       onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }}
       className="@container max-h-[48%] shrink-0 overflow-y-auto border-t border-border bg-card px-4 py-3 @min-[54rem]/roads:px-6"
     >
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1 basis-60">
-          <h3 className="text-base leading-snug font-semibold">{title}</h3>
-          {meta && <div className="text-xs text-muted-foreground">{meta}</div>}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {actions}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 @min-[44rem]:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <h3 className="text-base leading-snug font-semibold">{title}</h3>
+        {meta && <div className="col-span-2 row-start-2 text-xs text-muted-foreground @min-[44rem]:col-span-1">{meta}</div>}
+        {actions && <div className="col-span-2 row-start-3 mt-2 flex flex-wrap items-center gap-2 @min-[44rem]:col-span-1 @min-[44rem]:col-start-2 @min-[44rem]:row-span-2 @min-[44rem]:row-start-1 @min-[44rem]:mt-0">{actions}</div>}
+        <div className="col-start-2 row-start-1 flex items-center gap-1 @min-[44rem]:col-start-3 @min-[44rem]:row-span-2">
+          {walk}
           <IconButton label="Close" size="sm" icon={<X />} onClick={onClose} />
         </div>
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-destructive-foreground">{error}</p>}
       {children}
     </section>
+  );
+}
+
+/** When it was and which goal it is about. A goal with nothing left to open is only named. */
+export function When({ text, goal, onOpen }: { text: string; goal: string; onOpen?: (from: HTMLElement) => void }) {
+  return (
+    <span className="flex min-h-6 items-center gap-1">
+      <span className="shrink-0">{text}</span>
+      {goal && (onOpen
+        ? <button type="button" title={goal} onClick={(event) => onOpen(event.currentTarget)} className="min-h-6 min-w-0 truncate rounded-sm underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">{shortTitle(goal)}</button>
+        : <span className="min-w-0 truncate">{shortTitle(goal)}</span>)}
+    </span>
+  );
+}
+
+/** From one to the next, when there are more. */
+export function Walk({ what, place, of, onWalk }: { what: string; place: number; of: number; onWalk: (by: 1 | -1) => void }) {
+  if (of < 2) return null;
+  return (
+    <span className="flex items-center text-xs text-muted-foreground tabular-nums">
+      <IconButton label={`Previous ${what}`} size="sm" icon={<ChevronLeft />} onClick={() => onWalk(-1)} />
+      {place + 1} of {of}
+      <IconButton label={`Next ${what}`} size="sm" icon={<ChevronRight />} onClick={() => onWalk(1)} />
+    </span>
   );
 }
 

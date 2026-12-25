@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { apply, cleanTemp, idOf, seeded, undo } from '../workspace-db/testing.js';
 import type { Op, WorkspaceDb } from '../workspace-db/index.js';
-import { SITTING_MS, saysTheSame } from '../workspace-db/index.js';
+import { SAID_ON_BOARD, SITTING_MS, saysTheSame } from '../workspace-db/index.js';
 import { emptyLog, foldChanges, roadsView, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
 
 afterEach(cleanTemp);
@@ -172,7 +172,8 @@ describe('what the person already knows', () => {
     const { db } = await seeded(PLAN);
     await claude(db, { op: 'remove', id: idOf(db, 'Add the Export button') });
     const [surprise] = look(db).surprises;
-    const at = new Date().toISOString();
+    // Answered after it happened, also when the clock has not moved on between the two
+    const at = new Date(Date.parse(surprise!.at) + 1).toISOString();
     const record: RoadsRecord = { since: new Date(Date.now() - DAY).toISOString(), levelAt: at, known: { [surprise!.id]: at } };
     expect(look(db, record)).toMatchObject({ surprises: [], known: [{ id: surprise!.id }] });
     const later = look(db, record, Date.now() + SITTING_MS + HOUR);
@@ -233,6 +234,38 @@ describe('what comes next', () => {
     expect(goal(view, 'Reports print well').next).toMatchObject([{ title: 'Choose the page size', agents: ['codex'] }]);
     expect(goal(look(db, {}, Date.now() + 2 * DAY), 'Reports print well')).toBeUndefined();
   });
+});
+
+describe('steps that belong to no goal', () => {
+  const LOOSE = `${PLAN}
+## Loose ends
+
+- [ ] Tell the support team
+- [ ] Rename the menu entry
+`;
+  it('have a road of their own once something happened to them, and only then', async () => {
+    const { db } = await seeded(LOOSE);
+    expect(look(db).goals.some((g) => g.outside)).toBe(false);
+    await claude(db, { op: 'tick', id: idOf(db, 'Tell the support team') });
+    await claude(db, { op: 'remove', id: idOf(db, 'Rename the menu entry'), why: 'It is fine' });
+    const view = look(db);
+    expect(view.goals.slice(1)).toMatchObject([{ id: '', title: 'Outside the goals', outside: true, finished: [{ title: 'Tell the support team', origin: 'plan' }] }]);
+    expect(view.surprises).toMatchObject([{ kind: 'dropped', goal: '', why: 'It is fine' }]);
+    expect(view.quiet).toEqual({ open: 2, done: 0 });
+  });
+});
+
+it('a step the person only said yes to is not one they asked for', async () => {
+  const { db } = await seeded(PLAN);
+  const under = idOf(db, 'Reports export to CSV');
+  await claude(db, { op: 'tick', id: idOf(db, 'Write the CSV writer') });
+  await claude(db, { op: 'add', kind: 'step', text: 'Support Excel too', under, askedFor: SAID_ON_BOARD }, { op: 'add', kind: 'step', text: 'Name the file', under, askedFor: 'Use the report name' });
+  db.sqlite.prepare("UPDATE blocks SET created_at = ? WHERE name IN ('Support Excel too', 'Name the file')").run(new Date(Date.now() + HOUR).toISOString());
+  await claude(db, { op: 'tick', id: idOf(db, 'Support Excel too') }, { op: 'tick', id: idOf(db, 'Name the file') });
+  const [, yes, asked] = goal(look(db, {}, Date.now() + 2 * HOUR), 'Reports export to CSV').finished;
+  expect(yes).toMatchObject({ title: 'Support Excel too', origin: 'added', agreed: true });
+  expect(yes).not.toHaveProperty('askedFor');
+  expect(asked).toMatchObject({ origin: 'asked', askedFor: 'Use the report name' });
 });
 
 describe('reading only what is new', () => {

@@ -9,6 +9,7 @@ import { cn } from '../../../lib/utils.js';
 import { AgentSign } from '../../chat/AgentSign.js';
 import { heldQuestion } from '../../plan/heldChange.js';
 import { whoName } from '../../plan/planView.js';
+import { goalArea, opens } from './goalArea.js';
 import type { RoadScale } from './roadScale.js';
 import { BEND, bendEnd, bendPath, labelPlaces, roadShape, type Bend, type RoadDot } from './roadShape.js';
 import { bendLabel, bendNote, fullTitle, goalStatus, goalWho, plural, shortTitle } from './roadWords.js';
@@ -126,10 +127,10 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
   const planEnd = !wide || shape.ended ? shape.ended ? shape.end : now : next.length ? (loose ? now + beyond * 0.88 : slot(next.length - 1) + 40) : now;
 
   return (
-    <li data-board-node="" data-id={`checkpoint:${goal.id}`} data-testid="road-lane" className="relative border-t border-border/60 first:border-t-0" style={{ height }}>
+    <li data-board-node="" data-id={goalArea(goal.id)} data-testid="road-lane" className="relative border-t border-border/60 first:border-t-0" style={{ height }}>
       <div className={cn('absolute flex min-w-0', wide ? 'left-0 flex-col items-start' : 'inset-x-0 top-1 items-baseline gap-2')} style={wide ? { top: base - 38, width: names - 16 } : undefined}>
-        {goal.gone
-          ? <span className={cn('text-sm font-semibold text-muted-foreground line-through', wide ? 'line-clamp-2' : 'truncate')}>{shortTitle(goal.title) || 'A goal'}</span>
+        {!opens(goal)
+          ? <span className={cn('text-sm font-semibold text-muted-foreground', goal.gone && 'line-through', wide ? 'line-clamp-2' : 'truncate')}>{shortTitle(goal.title) || 'A goal'}</span>
           : <button
               type="button"
               data-card-main=""

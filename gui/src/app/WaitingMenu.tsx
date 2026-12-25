@@ -5,7 +5,7 @@ import { InlinePlanMarkdown } from '../components/InlinePlanMarkdown.js';
 import { Button, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, SheetTrigger } from '../design/index.js';
 import { useAnswerDecision } from '../features/plan/planFile.js';
 import { AnswerBox } from '../features/plan/AnswerBox.js';
-import { heldAnswers, useAnswerHeld } from '../features/plan/heldChange.js';
+import { alsoText, heldAnswers, heldVerb, useAnswerHeld } from '../features/plan/heldChange.js';
 import { questionWhy } from '../features/plan/planView.js';
 import { ConversationQuestionCard } from '../features/chat/ConversationQuestionCard.js';
 import { ConversationActionError, postConversationAction } from '../features/chat/conversationAction.js';
@@ -31,13 +31,15 @@ function HeldReply({ item }: { item: WaitingItem & { kind: 'held' } }) {
   const { held } = item;
   const save = useAnswerHeld(item.branch);
   const words = heldAnswers(held);
+  const mixed = held.asks.some((ask) => ask.kind !== held.asks[0]!.kind);
   if (save.isSuccess) return <p role="status">{save.variables.yes ? 'Done, as the agent asked' : 'The plan stays as it is'}</p>;
   return <>
     <ul className="space-y-1">
-      {held.asks.slice(0, 6).map(ask => <li key={ask.id}><InlinePlanMarkdown content={ask.title} />{ask.after && <span className="text-muted-foreground"> to: <InlinePlanMarkdown content={ask.after} /></span>}</li>)}
+      {held.asks.slice(0, 6).map(ask => <li key={`${ask.kind}:${ask.id}`}>{mixed && <span className="text-muted-foreground">{heldVerb(ask.kind)}: </span>}<InlinePlanMarkdown content={ask.title} />{ask.after && <span className="text-muted-foreground"> to: <InlinePlanMarkdown content={ask.after} /></span>}</li>)}
       {held.asks.length > 6 && <li className="text-xs text-muted-foreground">and {held.asks.length - 6} more</li>}
     </ul>
     <p className="text-muted-foreground">{held.why ?? 'No reason given'}</p>
+    {held.also ? <p className="text-xs text-muted-foreground">{alsoText(held)}</p> : null}
     {save.error && <p role="alert" className="text-destructive">{save.error.message}</p>}
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate({ dbId: held.dbId, id: held.id, yes: false })}>{words.no}</Button>

@@ -95,6 +95,32 @@ describe('the roads on the Board', () => {
     expect(sent).toEqual([{ path: 'answer', body: { dbId: 'db', id: 'h1', yes: true } }, { path: 'answer', body: { dbId: 'db', id: 'h2', yes: false } }]);
   });
 
+  it('lets every question be read before one is answered, also two about the same goal', async () => {
+    showBoard(roads([goal('a', { next: [{ id: 'a9', title: 'Next in a' }] })], [], { held: [wants('h1', 'a'), wants('h2', 'a')] }));
+    await expect.element(panel).toMatchTextContent('Reason h1');
+    const next = panel.getByRole('button', { name: 'Next question' });
+    await next.click();
+    await expect.element(panel).toMatchTextContent('Reason h2');
+    await expect.element(next).toHaveFocus();
+    expect(page.css('[data-surprise="held:h2"][aria-pressed="true"]').query()).not.toBeNull();
+    await next.click();
+    await expect.element(panel).toMatchTextContent('Reason h1');
+    expect(sent).toEqual([]);
+  });
+
+  it('gives what belongs to no goal a road to come back to', async () => {
+    const outside = goal('', { title: 'Outside the goals', outside: true, finished: [], finishedBefore: 0, next: [] });
+    showBoard(roads([outside], [dropped('1', '', 80, { back: null })], { held: [wants('h1', '', { goal: null })] }));
+    await expect.element(panel).toMatchTextContent('Reason h1');
+    await panel.getByRole('button', { name: 'Close' }).click();
+    expect(panel.query()).toBeNull();
+    await page.getByRole('button', { name: /^1 step dropped/ }).click();
+    await expect.element(panel).toMatchTextContent('Lost step 1');
+    expect(page.getByRole('button', { name: 'Outside the goals' }).query()).toBeNull();
+    await page.css('[data-surprise="held:h1"]').click();
+    await expect.element(panel).toMatchTextContent('Reason h1');
+  });
+
   it('says it when the plan had changed before the yes', async () => {
     showBoard(roads([goal('a')], [], { held: [wants('h1', 'a')] }), new Refusal(409, { error: 'The plan has changed since this was asked.', code: 'db_changed' }));
     await panel.getByRole('button', { name: 'Yes, drop it' }).click();
