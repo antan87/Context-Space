@@ -651,6 +651,8 @@ describe('the poll token, busy, and a backup restore with connections open', () 
 describe('DB3b fix round 1: data-safety regressions', () => {
   // Finding 1
   it('applyForApp retries getRevision through brief locks on plan and board writes, and answers 503 Busy when held past the bound', async () => {
+    // The first write of a day starts a backup that reads the database for a moment, and would refuse the holder its lock.
+    await maybeBackup(root);
     const plan = await getPlan();
     const stepId = idOf(plan, 'Add the Export button');
     const board = await getBoard();
@@ -672,7 +674,7 @@ describe('DB3b fix round 1: data-safety regressions', () => {
       setTimeout(() => { try { holder.sqlite.exec('ROLLBACK'); } catch { /* released */ } }, 120);
     };
     const tickRes = await call('POST', `/api/workspace/csv/plan/steps/${stepId}/tick`, { done: true, expected: 'Add the Export button', ...observed(plan, 'Add the Export button') });
-    expect(tickRes.status).toBe(200);
+    expect(tickRes.status, JSON.stringify(tickRes.body)).toBe(200);
 
     // Brief bursts on POST /board/changes must retry cleanly and never return HTTP 500 "database is locked"
     let stop = false;
