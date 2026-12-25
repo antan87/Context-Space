@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * Start-up check: what a command loads before it answers, and how many ContextSpace tool servers one Claude chat starts.
+ * Start-up check: what a command loads before it answers, how much code the app's window loads before it shows anything,
+ * and how many ContextSpace tool servers one Claude chat starts.
  *
  * It counts work, not time, so the answer does not depend on how busy the computer is. Everything runs in a throwaway
  * home folder. The chat part runs the real bridge and the Claude Code copy `npm ci` installs, opens a session and
  * sends no message, so it needs no account and no network.
  *
- *   node perf/startup.mjs          (needs `npm run build:backend` first)
+ *   node perf/startup.mjs          (needs `npm run build` first)
  *
  * A limit is a ceiling to lower when a change makes a start lighter. Raising one needs a reason in the same change.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,10 +21,14 @@ import { fixtureEnv } from './lib/env.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LIB = path.join(REPO_ROOT, 'perf', 'lib');
 const CLI = path.join(REPO_ROOT, 'dist', 'index.js');
+const GUI = path.join(REPO_ROOT, 'dist', 'gui');
 const TIMEOUT_MS = 60_000;
 
 /** The most modules each start may load, leaving out Node's own. */
 const LIMITS = { version: 24, plan: 620, toolServer: 800 };
+
+/** The most the window may load at its start, in KB before compression. A part a person may never open loads when it is shown. */
+const WINDOW_LIMITS_KB = { js: 1450, css: 290 };
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'cs-startup-'));
 const home = path.join(scratch, 'home');
@@ -212,6 +217,25 @@ function reportModules(name, { total, byOwner }, limit) {
   return ok;
 }
 
+/** The files the built page asks for by itself: its scripts, what they import, and its styles. */
+function filesTheWindowLoads() {
+  const page = path.join(GUI, 'index.html');
+  if (!existsSync(page)) throw new Error('dist/gui/index.html is missing. Run "npm run build" first.');
+  const names = [...readFileSync(page, 'utf8').matchAll(/(?:src|href)="\/(assets\/[^"]+\.(?:js|css))"/g)].map((match) => match[1]);
+  return [...new Set(names)].map((name) => ({ name: path.basename(name), kind: path.extname(name).slice(1), bytes: statSync(path.join(GUI, name)).size }));
+}
+
+function reportWindow(files, kind, limit) {
+  const own = files.filter((file) => file.kind === kind).sort((a, b) => b.bytes - a.bytes);
+  if (own.length === 0) throw new Error(`Found no .${kind} file in dist/gui/index.html, so this check no longer reads the page correctly.`);
+  const kb = (bytes) => Math.round(bytes / 1000);
+  const total = own.reduce((sum, file) => sum + file.bytes, 0);
+  const ok = total <= limit * 1000;
+  const largest = own.slice(0, 5).map((file) => `${file.name} ${kb(file.bytes)}`).join(', ');
+  console.log(`${ok ? '✓' : '✗'} The app's window, .${kind}: ${kb(total)} KB in ${own.length} files (limit ${limit}). Largest: ${largest}`);
+  return ok;
+}
+
 let passed = true;
 try {
   if (!existsSync(CLI)) throw new Error('dist/index.js is missing. Run "npm run build:backend" first.');
@@ -230,6 +254,10 @@ try {
   const toolServer = await modulesLoadedBy(['mcp', 'run', workspace, '--role', 'developer'], askForTools());
   expectTools(toolServer);
   passed = reportModules('Tool server', toolServer, LIMITS.toolServer) && passed;
+
+  const windowFiles = filesTheWindowLoads();
+  passed = reportWindow(windowFiles, 'js', WINDOW_LIMITS_KB.js) && passed;
+  passed = reportWindow(windowFiles, 'css', WINDOW_LIMITS_KB.css) && passed;
 
   const servers = await serversOneClaudeChatStarts();
   const one = servers.length === 1;

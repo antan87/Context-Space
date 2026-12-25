@@ -5,13 +5,17 @@ import { Columns2, History, Plus, X } from 'lucide-react';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
 import { IconButton } from '../../components/ui/icon-button.js';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../components/ui/menu.js';
+import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { cn } from '../../lib/utils.js';
 import { LiveDot } from '../chat/LiveMarker.js';
 import { WORKING_WINDOW_MS } from '../chat/liveSessions.js';
 import { RUNNING_TERMINALS_KEY, useRunningTerminals } from '../chat/useRunningTerminals.js';
 import { terminalRequest, type TerminalInfo, type TerminalLaunch, type TerminalStatus } from './client.js';
 import { adoptRunning, closeSlot, firstSlot, placeLaunch, slotLabels, type Slot } from './deckSlots.js';
-import { TerminalPane, type PaneStatus } from './TerminalPane.js';
+import type { PaneStatus } from './TerminalPane.js';
+
+// The terminal is a third of the app's code, and most starts show none.
+const TerminalPane = loadWhenShown(() => import('./TerminalPane.js').then((m) => m.TerminalPane));
 
 interface SessionDeckProps {
   workspace: string;

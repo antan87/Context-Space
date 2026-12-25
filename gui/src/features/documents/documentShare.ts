@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { API_BASE } from '../../lib/apiBase.js';
-import { clipboardHtmlToText, safeCopyToClipboard } from '../../lib/clipboard.js';
+import { safeCopyToClipboard } from '../../lib/clipboard.js';
+import { clipboardHtmlToText } from '../../lib/pastedText.js';
 
 export type ShareTextKind = 'markdown' | 'text' | 'html';
 
