@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Bot, Check, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, CircleStop, CircleX, Copy, LoaderCircle } from 'lucide-react';
+import { Bot, Check, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, CircleStop, CircleX, Copy } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConversationActivity, ConversationSubagent, StepOutput } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
+import { RunningRing } from '../../components/icons/RunningRing.js';
 import { IconButton } from '../../design/index.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
@@ -16,7 +17,7 @@ import { conversationPath, useConversationView } from './useConversationView.js'
 import { useNow } from './useNow.js';
 
 const queued = { label: 'Queued', sign: <CircleDashed className="size-3.5" /> };
-const running = { label: 'Running', sign: <LoaderCircle className="size-3.5 text-primary motion-safe:animate-spin" /> };
+const running = { label: 'Running', sign: <RunningRing size={14} /> };
 const done = { label: 'Done', sign: <Check className="size-3.5" /> };
 const signs: Record<ConversationActivity['status'] | ConversationSubagent['status'], typeof done> = {
   pending: queued, in_progress: running, completed: done, running, done, idle: done,

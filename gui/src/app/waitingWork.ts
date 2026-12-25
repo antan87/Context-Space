@@ -4,6 +4,7 @@ import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js';
 import { sameQuestion } from '../features/progress/stripPlan.js';
 import type { Feature, InputRequest } from '../types.js';
+import { workspaceQueries } from './workspaceQueries.js';
 
 type Prompt = ReturnType<typeof waitingPrompts>[number];
 type LivePrompt = Prompt & { workspaceId: string };
@@ -17,9 +18,7 @@ export function useWaitingPrompts(ids: string[], enabled: boolean) {
     retry: false,
     queryFn: async ({ signal }) => {
       const prompts: LivePrompt[] = [];
-      for (let i = 0; i < ids.length; i += 100) {
-        const query = new URLSearchParams();
-        for (const id of ids.slice(i, i + 100)) query.append('workspace', id);
+      for (const query of workspaceQueries(ids)) {
         const response = await dashboardSessionFetch('/api/conversations/waiting?' + query, { signal });
         if (!response.ok) throw new Error('Could not check conversations.');
         prompts.push(...await response.json());

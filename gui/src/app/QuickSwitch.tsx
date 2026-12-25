@@ -13,12 +13,15 @@ import { documentRowKey, repositoryDocumentSearch } from '../features/documents/
 import type { ReferenceTarget } from '../features/workspace-shell/openRequests.js';
 import { openReferenceTarget } from '../features/workspace-shell/useOpenFileReference.js';
 import { workspaceBackLabel, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
-import { isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
+import { exactFirst, isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
 import { isSkillCopy } from '../features/documents/artifactFiles.js';
 import { artifactAuthorLabel } from '../features/documents/artifactAuthor.js';
 import { AI_ARTIFACTS, artifactDescription } from '../features/documents/artifactGroups.js';
 import { jumpFileResults } from './jumpToFiles.js';
 import { QUICK_SWITCH_OPEN_EVENT } from './quickSwitchEvents.js';
+
+/** So many workspaces are drawn at once. Typing finds the others. */
+const MOST_WORKSPACES = 100;
 
 type JumpAction = { id: string; title: string; detail: string } & (
   | { route: string; back?: string }
@@ -103,7 +106,8 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     }) }));
   const searchingRepos = Boolean(fileTerm && (!repoTerm || repository.isPending));
 
-  const targets = jumpTargets(workspaces, pathname, places, customTitles);
+  // Closed, it holds no list: it is on every page, and every word that arrives in a chat comes by here.
+  const targets = opened ? jumpTargets(workspaces, pathname, places, customTitles) : [];
   const recent = query.trim() ? [] : recentWorkspaces(targets, places, 6);
   const recentRoutes = new Set(recent.map((target) => target.route));
   const recentActions = recent.map(({ title, workspace, route }) => ({
@@ -113,13 +117,13 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     back: workspaceBackLabel(workspace, pathname, places),
     route,
   }));
-  const otherActions = [
+  const found = !opened ? [] : [
     { title: 'New workspace', detail: 'Start a task, with or without repos', route: '/new' },
     { title: HOME_LABEL, detail: 'Pick up where you left off', route: '/overview' },
     ...(workspace && !workspace.archivedAt ? [{
       title: 'Session history', detail: 'Browse transcripts, usage and CLI resume', route: workspaceMenuPath(workspaceId, 'sessions'),
     }] : []),
-    ...targets,
+    ...exactFirst(targets, query),
     { title: 'Projects', detail: 'Manage repositories', route: '/projects' },
     { title: 'Workrooms', detail: 'Collaborate with your team', route: '/workrooms' },
     { title: 'Skills & agents', detail: 'Assistant instructions', route: '/skills' },
@@ -127,6 +131,9 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
   ].filter((action) => !recentRoutes.has(action.route) && matchesJumpQuery(
     `${action.title} ${action.detail} ${'workspace' in action ? `${action.description ?? ''} ${action.workspace.name ?? ''} ${action.branchName}` : ''}`, query,
   )).map((action) => ({ ...action, id: action.route }));
+  let workspacesFound = recent.length;
+  const otherActions = found.filter((action) => !('workspace' in action) || (workspacesFound += 1) <= MOST_WORKSPACES);
+  const notDrawn = found.length - otherActions.length;
   const actions: JumpAction[] = [...recentActions, ...otherActions, ...fileGroups.flatMap(group => group.actions)];
   const actionIndexes = new Map(actions.map((action, index) => [action.id, index]));
   const highlightedIndex = highlight ? actionIndexes.get(highlight.id) : undefined;
@@ -240,6 +247,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
           </div>
         )}
         {otherActions.map(renderAction)}
+        {notDrawn > 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{notDrawn} more workspaces. Type a name to find one.</p>}
         {fileGroupTitle && fileGroups.length > 0 && (
           <div role="group" aria-labelledby="quick-files-title">
             <div id="quick-files-title" title={fileGroupTitle} className="truncate px-3 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
