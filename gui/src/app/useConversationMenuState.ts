@@ -31,7 +31,7 @@ export const useUnsentDrafts = (draftKey: string) => useSyncExternalStore(subscr
     .map(([id]) => id).join('\n'), () => '');
 
 /** The one thing to say about a conversation: what it waits for, that it runs, or that a message was not sent. */
-export function conversationStatus(chat: Pick<ConversationSummary, 'status' | 'waitingFor' | 'otherRunning'> | null | undefined, unsent: boolean) {
+export function conversationStatus(chat: Partial<Pick<ConversationSummary, 'status' | 'waitingFor' | 'otherRunning'>> | null | undefined, unsent: boolean) {
   const status: ConversationState | undefined = chat?.waitingFor ? WAITING[chat.waitingFor]
     : chat?.otherRunning || chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
       : unsent ? 'Unsent' : undefined;

@@ -25,6 +25,12 @@ describe('what goes on in a workspace', () => {
     expect(workState(chat(), [terminal(minutes(2))], undefined, NOW)?.since).toBe(minutes(2));
   });
 
+  it('has stopped also when only a CLI worked here and its terminal is gone', () => {
+    expect(workState({ cliAt: minutes(7) }, [], undefined, NOW)).toEqual({ group: 'stopped', icon: 'Stopped', since: minutes(7) });
+    expect(workState({ ...chat(), cliAt: minutes(3) }, [], undefined, NOW)?.since).toBe(minutes(3));
+    expect(workState({ cliAt: minutes(7) }, [terminal(NOW - 1000)], undefined, NOW)?.group).toBe('working');
+  });
+
   it('says nothing where no AI has worked', () => {
     expect(workState(null, [], undefined, NOW)).toBeUndefined();
     expect(workState(chat({ lastAt: undefined }), [], undefined, NOW)).toBeUndefined();

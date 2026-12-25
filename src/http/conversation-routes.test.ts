@@ -236,6 +236,15 @@ describe('workspace conversation API', () => {
     expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready' } });
   });
 
+  it('says when a CLI last worked, with or without a chat', async () => {
+    const api = new Hono();
+    registerConversationRoutes(api, async (id) => id === 'demo' ? cwd : `${cwd}-${id}`, conversations, access, undefined, undefined,
+      () => new Map([[cwd, 5], [`${cwd}-cli`, 7]]));
+    const id = await start('claude');
+    const response = await api.request('/api/conversations/summaries?workspace=demo&workspace=cli&workspace=empty', { headers: sessionHeaders });
+    expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready', cliAt: 5 }, cli: { cliAt: 7 } });
+  });
+
   it('guards catalogue reads with both the local dashboard origin and a session', async () => {
     const list = vi.fn(async () => []);
     const picker = new Hono();

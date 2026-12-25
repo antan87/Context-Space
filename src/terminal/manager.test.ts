@@ -25,6 +25,25 @@ describe('backend-owned terminals', () => {
     expect(f.manager.list('bob', 'workspace')).toEqual([]);
     f.manager.dispose();
   });
+  it('says when a CLI last worked: as it starts, ends, is stopped or the app closes; never for a shell', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(1_000);
+    const f = fixture(); const heard = vi.fn(); f.manager.onCliWork = heard;
+    const cli = { ...f.input, root: '/workspace', target: 'claude' };
+    await f.manager.create({ ...cli, cwd: '/workspace/repo' });
+    expect(heard.mock.calls).toEqual([['/workspace', 1_000]]);
+    vi.setSystemTime(2_000); f.output('done'); vi.setSystemTime(9_000); f.exit(0);
+    expect(heard).toHaveBeenLastCalledWith('/workspace', 2_000);
+    const second = await f.manager.create({ ...cli, launchId: 'second' });
+    vi.setSystemTime(10_000); f.output('more'); f.manager.stop('alice', 'workspace', second.id);
+    expect(heard).toHaveBeenLastCalledWith('/workspace', 10_000);
+    await f.manager.create({ ...cli, launchId: 'third' });
+    vi.setSystemTime(11_000); f.output('more'); f.manager.dispose();
+    expect(heard).toHaveBeenLastCalledWith('/workspace', 11_000);
+
+    const shell = fixture(); const quiet = vi.fn(); shell.manager.onCliWork = quiet;
+    await shell.manager.create({ ...shell.input, root: '/workspace' }); shell.exit(0); shell.manager.dispose();
+    expect(quiet).not.toHaveBeenCalled();
+  });
   it('preserves process and output through detach/reconnect, with one writer', async () => {
     const f = fixture(); const { id } = await f.manager.create(f.input);
     f.manager.attach('alice', 'workspace', id, f.client);

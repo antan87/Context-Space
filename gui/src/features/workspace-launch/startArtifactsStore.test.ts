@@ -22,7 +22,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('holds the artifacts while the workspace is created, so closing the page can warn', () => {
+it('holds the artifacts while the workspace is created', () => {
   expect(jobs()).toMatchObject([{ workspaceId: 'invoices', running: true, creating: true }]);
   end('completed');
   expect(add).toHaveBeenCalledWith('invoices', expect.any(Array));
