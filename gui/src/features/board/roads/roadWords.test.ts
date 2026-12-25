@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RoadGoal, RoadSurprise, RoadsView } from '../../../../../src/shared/roads.js';
-import { shortTitle, askWhy, bendLabel, bendNote, goalStatus, goalWho, headline, subline, surpriseTitle } from './roadWords.js';
+import { shortTitle, askWhy, bendLabel, bendNote, goalStatus, goalWho, headline, subline, surpriseTitle, whoWithin } from './roadWords.js';
 
 const NOW = new Date(2026, 11, 24, 12).getTime();
 const goal = (over: Partial<RoadGoal> = {}): RoadGoal => ({ id: 'g', title: 'Goal', done: false, finished: [], finishedBefore: 0, next: [], loose: 0, ...over });
@@ -49,8 +49,13 @@ describe('the words of the roads', () => {
   it('shortens a long step to what it is about, past the codes and notes before it', () => {
     expect(shortTitle('Priority 1 (owner, 17 Dec: pretty important) · Resume a past session in the new chat, for Claude and Codex: from Sessions')).toBe('Resume a past session in the new chat, for Claude and Codex');
     expect(shortTitle('1e: Review joins the code window')).toBe('Review joins the code window');
+    expect(shortTitle('Later (owner, 14 Dec: another time). Keep only what people use around the chat: the chat comes first')).toBe('Keep only what people use around the chat');
     expect(shortTitle('Write the CSV writer')).toBe('Write the CSV writer');
     expect(shortTitle('A · B')).toBe('A · B');
+  });
+
+  it('names an agent inside a sentence', () => {
+    expect(['ai', 'claude'].map(whoWithin)).toEqual(['the AI', 'Claude']);
   });
 
   it('prepares a question the person can send as it is or finish', () => {

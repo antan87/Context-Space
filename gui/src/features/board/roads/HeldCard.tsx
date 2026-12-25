@@ -7,7 +7,7 @@ import type { AskFirstKind, RoadHeld } from '../../../../../src/shared/roads.js'
 import { HELD_KINDS, askedAbout, dropsGoal, heldAnswers, heldTitle } from '../../plan/heldChange.js';
 import { whoName } from '../../plan/planView.js';
 import { Box, Column, Frame, Steps } from './RoadPanel.js';
-import { momentText, plural, shortTitle } from './roadWords.js';
+import { momentText, plural, shortTitle, whoWithin } from './roadWords.js';
 
 function Would({ held, kind }: { held: RoadHeld; kind: AskFirstKind }) {
   const asks = askedAbout(held, kind);
@@ -58,7 +58,7 @@ export function HeldCard({ held, more, now, goalTitle, onAnswer, onAsk, onOpenGo
           {held.why ? <p className="text-sm leading-5">{held.why}</p> : (
             <div className="flex flex-wrap items-center gap-x-2 text-sm leading-5 text-muted-foreground">
               {who} wrote no reason.
-              {onAsk && <Button variant="ghost" size="sm" className="-ml-2" onClick={() => onAsk(`You want to change the plan (${held.asks.map((ask) => `"${shortTitle(ask.title)}"`).join(', ')}): why? `)}><MessageCircleQuestion aria-hidden="true" />Ask {who} why</Button>}
+              {onAsk && <Button variant="ghost" size="sm" className="-ml-2" onClick={() => onAsk(`You want to change the plan (${held.asks.map((ask) => `"${shortTitle(ask.title)}"`).join(', ')}): why? `)}><MessageCircleQuestion aria-hidden="true" />Ask {whoWithin(held.by)} why</Button>}
             </div>
           )}
           <p className="mt-1 text-xs text-muted-foreground">Nothing has changed yet.{held.also ? ` ${plural(held.also, 'other change belongs to it and is', 'other changes belong to it and are')} made with it.` : ''}</p>

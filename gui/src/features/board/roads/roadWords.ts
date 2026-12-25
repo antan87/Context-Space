@@ -9,10 +9,15 @@ export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 
 export const fullTitle = (title: string) => stepLabel(title).title;
 /** A note before the words themselves, such as "Priority 1 (asked on Monday) · " or "Later · ". */
 const LEAD = /^[^·]{1,80}?\s·\s+(?=\S.{8})/u;
+/** The same as a sentence of its own, with a date in it: "Later (owner, 14 Dec: another time). " */
+const DATED = /^\p{Lu}[\w ]{1,20}\([^)]*\d{1,2} \p{Lu}[a-z]{2}\b[^)]*\)\.\s+(?=\S.{8})/u;
 /** An agent's own number for a step: "1e: ", "AS2: ". */
 const CODE = /^[A-Z]{0,4}\d+[a-z]?\d?:\s+(?=\S)/;
 /** A step's words up to their first natural break: agents write long steps, and a road has little room. */
-export const shortTitle = (title: string) => storyHeading(fullTitle(title).replace(LEAD, '').replace(CODE, '')).text;
+export const shortTitle = (title: string) => storyHeading(fullTitle(title).replace(LEAD, '').replace(DATED, '').replace(CODE, '')).text;
+
+/** An agent's name inside a sentence: "the AI" where nobody signed. */
+export const whoWithin = (by: string) => whoName(by).replace(/^The /, 'the ');
 
 const DAY = 86_400_000;
 export function clockText(iso: string): string {

@@ -9,7 +9,7 @@ import { whoName } from '../../plan/planView.js';
 import { AskFirstSwitch, type AskFirst } from './AskFirst.js';
 import type { OpenStep } from './RoadLane.js';
 import { Box, Column, Frame, Steps } from './RoadPanel.js';
-import { askOtherway, askWhy, fullTitle, momentText, plural, shortTitle, surpriseTitle } from './roadWords.js';
+import { askOtherway, askWhy, fullTitle, momentText, plural, shortTitle, surpriseTitle, whoWithin } from './roadWords.js';
 
 export interface SurpriseCardProps {
   surprise: RoadSurprise;
@@ -79,7 +79,7 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
           {s.why ? <p className="text-sm leading-5">{s.why}</p> : (
             <div className="flex flex-wrap items-center gap-x-2 text-sm leading-5 text-muted-foreground">
               {who} wrote no reason.
-              {onAsk && <Button variant="ghost" size="sm" className="-ml-2" onClick={() => onAsk(askWhy(s))}><MessageCircleQuestion aria-hidden="true" />Ask {who} why</Button>}
+              {onAsk && <Button variant="ghost" size="sm" className="-ml-2" onClick={() => onAsk(askWhy(s))}><MessageCircleQuestion aria-hidden="true" />Ask {whoWithin(s.by)} why</Button>}
             </div>
           )}
           {s.agreed && <p className="mt-1 text-sm leading-5 text-muted-foreground">You said: {s.agreed}</p>}

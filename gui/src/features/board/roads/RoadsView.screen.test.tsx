@@ -140,6 +140,15 @@ describe('the roads on the Board', () => {
     }
   });
 
+  it('leaves Review and Note to the menu and the goals', async () => {
+    showBoard(roads([goal('a')]));
+    await expect.element(headline).toBeVisible();
+    const corner = [page.getByRole('button', { name: 'Review' }), page.getByRole('button', { name: 'Add a note' })];
+    for (const button of corner) expect(button.query()).toBeNull();
+    await page.getByTestId('roads').getByRole('button', { name: 'Goal a', exact: true }).click();
+    for (const button of corner) await expect.element(button.first()).toBeVisible();
+  });
+
   it('shows the cards for a plan without a history', async () => {
     answerRequests({ '/api/workspace/demo/plan': planFile({ checkpoints: [checkpoint('a')] }) });
     show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');

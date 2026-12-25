@@ -170,7 +170,7 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
   return (
     <div ref={setContainer} data-testid="roads" className="@container/roads flex h-full min-h-0 flex-col">
       <header className="px-4 pt-2.5 @min-[51.25rem]/roads:px-6">
-        <h2 ref={titleRef} tabIndex={-1} aria-live={replay.playing ? 'off' : 'polite'} className={cn('pr-24 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg @min-[44rem]/roads:pr-56', played && 'truncate')}>{title}</h2>
+        <h2 ref={titleRef} tabIndex={-1} aria-live={replay.playing ? 'off' : 'polite'} className={cn('pr-16 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg', played && 'truncate')}>{title}</h2>
         <div className="mt-0.5 flex items-start gap-1.5">
           {moments.length > 0 && <IconButton label={replay.playing ? 'Pause' : 'Replay'} size="xs" icon={replay.playing ? <Pause /> : <Play />} onClick={replay.toggle} className="-ml-1" />}
           {/* The words change while the roads are played, and their height does not. */}

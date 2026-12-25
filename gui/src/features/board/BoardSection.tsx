@@ -749,8 +749,11 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   );
   const paneCorner = (
     <div className="absolute right-2 top-1.5 z-10 flex items-center gap-1.5">
-      {!readOnly && <ReviewButton inArea={showsRoads} files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />}
-      {showsRoads && !readOnly ? <NoteButton inArea onPress={() => openCreateNoteDialog()} /> : noteButton}
+      {/* Not above the roads: Review stands in the menu, and a note goes into a goal, where the button is too. */}
+      {!readOnly && !showsRoads && !roadsPending && <>
+        <ReviewButton files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />
+        {noteButton}
+      </>}
       {paneIcons}
     </div>
   );
