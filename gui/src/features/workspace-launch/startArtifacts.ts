@@ -13,6 +13,8 @@ export interface StartArtifactProgress {
   artifact: StartArtifact;
   state: StartArtifactState;
   error?: string;
+  /** There was a file of this name already. */
+  taken?: boolean;
 }
 
 let lastId = 0;
@@ -79,12 +81,17 @@ export interface StartArtifactsJob {
   /** Files are up but the page that tells the AI about them is not. */
   noteError?: string;
   running: boolean;
+  /** The workspace does not exist yet. */
+  creating?: boolean;
 }
 
 export interface StartArtifactsApi {
   upload: (workspaceId: string, file: File, name: string) => Promise<unknown>;
   addNote: (workspaceId: string, content: string) => Promise<unknown>;
 }
+
+/** How long the notice of a finished job stays. */
+const DONE_SHOWN_MS = 5000;
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -108,12 +115,22 @@ export class StartArtifactsStore {
   };
   readonly snapshot = () => this.jobs;
 
+  /** Holds the artifacts while the workspace is created, so the page can warn before it is closed. */
+  expect(workspaceId: string, artifacts: readonly StartArtifact[]) {
+    this.put({ workspaceId, running: true, creating: true, items: artifacts.map((artifact) => ({ artifact, state: 'waiting' })) });
+  }
+
+  /** The workspace was not created, so there is nothing to add them to. */
+  drop(workspaceId: string) {
+    if (this.job(workspaceId)?.creating) this.remove(workspaceId);
+  }
+
   /** Resolves when every artifact was tried once. A failure stays in the job, with its reason, for `retry`. */
   async add(workspaceId: string, artifacts: readonly StartArtifact[]): Promise<void> {
-    if (!artifacts.length || this.job(workspaceId)?.running) return;
+    const known = this.job(workspaceId);
+    if (!artifacts.length || (known?.running && !known.creating)) return;
     this.noted.set(workspaceId, new Set());
-    this.jobs = [...this.jobs.filter((job) => job.workspaceId !== workspaceId),
-      { workspaceId, running: false, items: artifacts.map((artifact) => ({ artifact, state: 'waiting' })) }];
+    this.put({ workspaceId, running: true, items: artifacts.map((artifact) => ({ artifact, state: 'waiting' })) });
     await this.run(workspaceId, false);
   }
 
@@ -122,7 +139,15 @@ export class StartArtifactsStore {
   }
 
   dismiss(workspaceId: string) {
-    if (this.job(workspaceId)?.running) return;
+    if (!this.job(workspaceId)?.running) this.remove(workspaceId);
+  }
+
+  private put(job: StartArtifactsJob) {
+    this.jobs = [...this.jobs.filter((other) => other.workspaceId !== job.workspaceId), job];
+    this.emit();
+  }
+
+  private remove(workspaceId: string) {
     this.jobs = this.jobs.filter((job) => job.workspaceId !== workspaceId);
     this.noted.delete(workspaceId);
     this.emit();
@@ -141,22 +166,22 @@ export class StartArtifactsStore {
     this.emit();
   }
 
-  private setItem(workspaceId: string, id: string, state: StartArtifactState, error?: string) {
-    this.update(workspaceId, (job) => ({ ...job, items: job.items.map((item) => item.artifact.id === id ? { artifact: item.artifact, state, error } : item) }));
+  private setItem(workspaceId: string, id: string, now: Omit<StartArtifactProgress, 'artifact'>) {
+    this.update(workspaceId, (job) => ({ ...job, items: job.items.map((item) => item.artifact.id === id ? { artifact: item.artifact, ...now } : item) }));
   }
 
   private async run(workspaceId: string, again: boolean) {
     this.update(workspaceId, (job) => ({ ...job, running: true, noteError: undefined }));
-    for (const { artifact, state } of this.job(workspaceId)!.items) {
+    for (const { artifact, state, taken: takenBefore } of this.job(workspaceId)!.items) {
       if (state === 'added') continue;
-      this.setItem(workspaceId, artifact.id, 'adding');
+      this.setItem(workspaceId, artifact.id, { state: 'adding' });
       try {
         if (artifact.file) await this.api.upload(workspaceId, artifact.file, artifact.name);
-        this.setItem(workspaceId, artifact.id, 'added');
+        this.setItem(workspaceId, artifact.id, { state: 'added' });
       } catch (error) {
-        // The first try can have saved the file and lost only the answer. The names in one job are all different.
-        const saved = again && error instanceof DocumentConflictError && error.code === 'ALREADY_EXISTS';
-        this.setItem(workspaceId, artifact.id, saved ? 'added' : 'failed', saved ? undefined : message(error));
+        // The try before can have saved the file and lost only the answer. A name that was taken then too is another's file.
+        const taken = error instanceof DocumentConflictError && error.code === 'ALREADY_EXISTS';
+        this.setItem(workspaceId, artifact.id, again && taken && !takenBefore ? { state: 'added' } : { state: 'failed', error: message(error), taken });
       }
     }
     const noted = this.noted.get(workspaceId)!;
@@ -171,6 +196,9 @@ export class StartArtifactsStore {
       }
     }
     this.update(workspaceId, (job) => ({ ...job, running: false, noteError }));
+    const ended = this.job(workspaceId)!;
+    // Here and not in the notice, which is not drawn while the person is in another workspace.
+    if (!noteError && ended.items.every((item) => item.state === 'added')) setTimeout(() => { if (this.job(workspaceId) === ended) this.remove(workspaceId); }, DONE_SHOWN_MS);
   }
 }
 

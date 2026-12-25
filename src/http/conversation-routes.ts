@@ -78,8 +78,13 @@ export function registerConversationRoutes(
   app.get('/api/conversations/summaries', requireDashboard, async (c) => {
     const ids = [...new Set(c.req.queries('workspace') ?? [])].slice(0, 100);
     const found = await Promise.all(ids.map(async (id) => {
-      const cwd = await resolveWorkspace(id).catch(() => null);
-      return [id, cwd ? conversations.summary(cwd) : null] as const;
+      // One workspace or saved chat that cannot be read says nothing about the others.
+      try {
+        const cwd = await resolveWorkspace(id);
+        return [id, cwd ? conversations.summary(cwd) : null] as const;
+      } catch {
+        return [id, null] as const;
+      }
     }));
     return c.json(Object.fromEntries(found.filter(([, summary]) => summary)));
   });

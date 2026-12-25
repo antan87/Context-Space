@@ -33,8 +33,8 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
   const first = snapshot.entries.find((entry) => entry.kind === 'user');
   const waiting = snapshot.entries.find(isWaitingForPerson);
   const startedAt = first && snapshot.room?.entryMeta[snapshot.entries.indexOf(first)]?.createdAt;
-  const last = snapshot.room?.entryMeta.filter((meta) => meta?.createdAt).at(-1);
-  const lastAt = last && (last.updatedAt ?? last.createdAt);
+  // Agents can write at the same time, so the newest words need not be in the last entry.
+  const lastAt = (snapshot.room?.entryMeta ?? []).reduce((latest, meta) => Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0), 0);
   return {
     id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,

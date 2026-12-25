@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentConflictError } from '../documents/documentMutations.js';
 import { StartArtifactsStore, parseLink, startArtifactsNote, withFiles, withLink, type StartArtifactsApi } from './startArtifacts.js';
 
@@ -35,6 +35,8 @@ describe('the list of artifacts', () => {
 });
 
 describe('adding them to the workspace', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
   const two = () => withLink(withFiles([], [file('a.md'), file('b.md')]).artifacts, 'https://example.com/a');
 
   it('sends one file at a time and then tells the AI once', async () => {
@@ -64,13 +66,26 @@ describe('adding them to the workspace', () => {
     expect(store.snapshot()[0]!.items.every((item) => item.state === 'added')).toBe(true);
   });
 
-  it('takes "already there" as saved only when trying again', async () => {
-    const upload = async () => { throw new DocumentConflictError('exists', { code: 'ALREADY_EXISTS', currentRevision: null }); };
-    const store = new StartArtifactsStore({ upload, addNote: async () => {} });
-    await store.add('w', withFiles([], [file('a.md')]).artifacts);
-    expect(store.snapshot()[0]!.items[0]!.state).toBe('failed');
-    await store.retry('w');
-    expect(store.snapshot()[0]!.items[0]!.state).toBe('added');
+  it('takes "already there" as saved only after a try that may have saved it', async () => {
+    const taken = () => new DocumentConflictError('exists', { code: 'ALREADY_EXISTS', currentRevision: null });
+    const states = async (upload: StartArtifactsApi['upload']) => {
+      const store = new StartArtifactsStore({ upload, addNote: async () => {} });
+      await store.add('w', withFiles([], [file('a.md')]).artifacts);
+      const first = store.snapshot()[0]!.items[0]!.state;
+      await store.retry('w');
+      return [first, store.snapshot()[0]!.items[0]!.state];
+    };
+    expect(await states(vi.fn().mockRejectedValueOnce(new Error('Connection lost')).mockRejectedValue(taken()))).toEqual(['failed', 'added']);
+    // Someone else made a file of that name: it never becomes ours.
+    expect(await states(vi.fn().mockRejectedValue(taken()))).toEqual(['failed', 'failed']);
+  });
+
+  it('forgets a finished job by itself, also when nobody looks, and keeps one that failed', async () => {
+    const store = new StartArtifactsStore({ upload: async (id) => { if (id === 'bad') throw new Error('No room on the disk'); }, addNote: async () => {} });
+    await store.add('good', two());
+    await store.add('bad', two());
+    vi.advanceTimersByTime(60_000);
+    expect(store.snapshot().map((job) => job.workspaceId)).toEqual(['bad']);
   });
 
   it('says when the AI was not told, and tells it on Try again without sending the files twice', async () => {

@@ -221,9 +221,14 @@ describe('workspace conversation API', () => {
     const api = new Hono();
     registerConversationRoutes(api, async (id) => {
       if (id === 'broken') throw new Error('Unreadable');
-      return id === 'demo' ? cwd : id === 'empty' ? `${cwd}-empty` : null;
+      return id === 'demo' ? cwd : id === 'empty' || id === 'damaged' ? `${cwd}-${id}` : null;
     }, conversations, access);
-    const url = '/api/conversations/summaries?' + ['demo', 'demo', 'empty', 'missing', 'broken'].map((id) => 'workspace=' + id).join('&');
+    const summary = conversations.summary.bind(conversations);
+    vi.spyOn(conversations, 'summary').mockImplementation((folder) => {
+      if (folder.endsWith('-damaged')) throw new Error('EACCES');
+      return summary(folder);
+    });
+    const url = '/api/conversations/summaries?' + ['demo', 'demo', 'empty', 'missing', 'broken', 'damaged'].map((id) => 'workspace=' + id).join('&');
     expect((await api.request(url)).status).toBe(403);
     const id = await start('claude');
     const response = await api.request(url, { headers: sessionHeaders });

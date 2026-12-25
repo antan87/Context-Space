@@ -13,7 +13,7 @@ import { documentRowKey, repositoryDocumentSearch } from '../features/documents/
 import type { ReferenceTarget } from '../features/workspace-shell/openRequests.js';
 import { openReferenceTarget } from '../features/workspace-shell/useOpenFileReference.js';
 import { workspaceBackLabel, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
-import { isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
+import { exactFirst, isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
 import { isSkillCopy } from '../features/documents/artifactFiles.js';
 import { artifactAuthorLabel } from '../features/documents/artifactAuthor.js';
 import { AI_ARTIFACTS, artifactDescription } from '../features/documents/artifactGroups.js';
@@ -123,7 +123,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     ...(workspace && !workspace.archivedAt ? [{
       title: 'Session history', detail: 'Browse transcripts, usage and CLI resume', route: workspaceMenuPath(workspaceId, 'sessions'),
     }] : []),
-    ...targets,
+    ...exactFirst(targets, query),
     { title: 'Projects', detail: 'Manage repositories', route: '/projects' },
     { title: 'Workrooms', detail: 'Collaborate with your team', route: '/workrooms' },
     { title: 'Skills & agents', detail: 'Assistant instructions', route: '/skills' },
@@ -131,7 +131,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
   ].filter((action) => !recentRoutes.has(action.route) && matchesJumpQuery(
     `${action.title} ${action.detail} ${'workspace' in action ? `${action.description ?? ''} ${action.workspace.name ?? ''} ${action.branchName}` : ''}`, query,
   )).map((action) => ({ ...action, id: action.route }));
-  let workspacesFound = 0;
+  let workspacesFound = recent.length;
   const otherActions = found.filter((action) => !('workspace' in action) || (workspacesFound += 1) <= MOST_WORKSPACES);
   const notDrawn = found.length - otherActions.length;
   const actions: JumpAction[] = [...recentActions, ...otherActions, ...fileGroups.flatMap(group => group.actions)];

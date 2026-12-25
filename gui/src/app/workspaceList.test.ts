@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { recordWorkspacePlace } from '../features/workspace-shell/workspacePlaces.js';
-import { archivedTabs, defaultWorkspaceTarget, isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces, sortWorkspaces, workspacesForList } from './workspaceList.js';
+import { archivedTabs, defaultWorkspaceTarget, exactFirst, isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces, sortWorkspaces, workspacesForList } from './workspaceList.js';
 
 const workspace = (branchName: string, extra: Record<string, unknown> = {}) => ({
   branchName, name: branchName, description: '', repos: [] as string[], ...extra,
@@ -104,6 +104,14 @@ describe('workspace recency and search', () => {
     expect(matchesJumpQuery(searchable, 'EXPORT   alpha Invoice')).toBe(true);
     expect(matchesJumpQuery(searchable, 'export missing')).toBe(false);
     expect(target!.route).toBe('/workspaces/feat%2Falpha/board');
+  });
+
+  it('puts the workspace with exactly the typed name first, and keeps the order without one', () => {
+    const targets = jumpTargets([workspace('project-1'), workspace('project-2'), workspace('project')], '/overview', places);
+    const order = (query: string) => exactFirst(targets, query).map(({ branchName }) => branchName);
+    expect(order(' Project ')).toEqual(['project', 'project-1', 'project-2']);
+    expect(order('proj')).toEqual(['project-1', 'project-2', 'project']);
+    expect(order('')).toEqual(['project-1', 'project-2', 'project']);
   });
 });
 

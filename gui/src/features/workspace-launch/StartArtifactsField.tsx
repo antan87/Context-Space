@@ -40,7 +40,7 @@ export function StartArtifactsField({ artifacts, onChange, link, onLinkChange, c
 
   function addFiles(files: File[], folder = false) {
     const next = withFiles(artifacts, files);
-    setProblems([...next.problems, ...(folder ? ['A folder cannot be added. Add the files in it instead.'] : [])]);
+    setProblems([...new Set([...next.problems, ...(folder ? ['A folder cannot be added. Add the files in it instead.'] : [])])]);
     if (next.artifacts.length !== artifacts.length) onChange(next.artifacts);
   }
 

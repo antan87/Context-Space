@@ -18,11 +18,21 @@ async function addNote(workspaceId: string, content: string) {
 
 export const startArtifactsStore = new StartArtifactsStore({ upload: uploadStartFile, addNote });
 
+const WATCH_AGAIN_MS = 3000;
+const MOST_WATCHES = 5;
+
 /** Adds the artifacts once the workspace exists, also when the person has left the New workspace page. */
 export function addArtifactsWhenCreated(jobId: string, artifacts: readonly StartArtifact[], queryClient: QueryClient) {
-  watchWorkspaceCreationCompletion(jobId, queryClient, (status, workspaceId) => {
+  startArtifactsStore.expect(jobId, artifacts);
+  const watch = (times: number) => watchWorkspaceCreationCompletion(jobId, queryClient, (status, workspaceId = jobId) => {
+    // The connection was lost, so the workspace may still be on its way. After the last look a failure says why.
+    if (status === 'unknown' && times < MOST_WATCHES) {
+      setTimeout(() => watch(times + 1), WATCH_AGAIN_MS);
+      return;
+    }
+    if (status === 'failed' || workspaceId !== jobId) startArtifactsStore.drop(jobId);
     if (status === 'failed') return;
-    const id = workspaceId ?? jobId;
-    void startArtifactsStore.add(id, artifacts).then(() => queryClient.invalidateQueries({ queryKey: documentCatalogKey(id) }));
+    void startArtifactsStore.add(workspaceId, artifacts).then(() => queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) }));
   });
+  watch(1);
 }

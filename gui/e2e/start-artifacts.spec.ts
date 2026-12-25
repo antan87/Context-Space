@@ -120,6 +120,8 @@ test('artifacts follow when the person leaves the page, and a failed one can be 
   await page.getByRole('button', { name: 'Create workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Setting up your workspace…' })).toBeVisible();
   await page.goto('/#/projects');
+  // Closing the page now would lose the files, so the browser asks first.
+  expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(false);
   await page.evaluate(() => (window as any).finishCreation());
 
   const problem = page.getByRole('alert').filter({ hasText: '1 of 2 artifacts could not be added to Download all invoices' });
@@ -140,4 +142,24 @@ test('the menu shows the first 30 other workspaces and the rest on request', asy
   await page.screenshot({ path: testInfo.outputPath('menu.png') });
   await others.getByRole('button', { name: 'Show 30 more' }).click();
   await expect(others.getByRole('link')).toHaveCount(60);
+});
+
+test('"Show more" adds rows also when many workspaces work, and a list that could not be checked says so', async ({ page }) => {
+  let broken = false;
+  // The other 95: the first 40 work, the rest have nothing to say.
+  await page.route('**/api/conversations/summaries?*', (route) => broken ? route.fulfill({ status: 500, json: { error: 'No' } }) : route.fulfill({
+    json: Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`w${index + 2}`, { id: 'c', title: 'c', agent: 'Claude', status: 'working' }])),
+  }));
+  await page.goto('/#/workspaces/w1/overview');
+  let others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
+  await expect(others.getByRole('link')).toHaveCount(70);
+  await others.getByRole('button', { name: 'Show 25 more' }).click();
+  await expect(others.getByRole('link')).toHaveCount(95);
+  await expect(others.getByText('Could not check what the workspaces do')).toHaveCount(0);
+
+  broken = true;
+  await page.reload();
+  others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
+  await expect(others.getByText('Could not check what the workspaces do')).toBeVisible();
+  await expect(others.getByRole('link')).toHaveCount(30);
 });

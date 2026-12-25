@@ -27,6 +27,7 @@ describe('when a chat was last active', () => {
     } as unknown as ConversationSnapshot).lastAt;
     expect(said({ createdAt: 10 }, { createdAt: 20 })).toBe(20);
     expect(said({ createdAt: 10 }, { createdAt: 20, updatedAt: 45 })).toBe(45);
+    expect(said({ createdAt: 10, updatedAt: 45 }, { createdAt: 20 })).toBe(45);
     expect(said({ createdAt: 10 }, { createdAt: 0 })).toBe(10);
     expect(said()).toBeUndefined();
   });

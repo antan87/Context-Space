@@ -5,7 +5,6 @@ import { conversationListQuery } from '../features/chat/conversationList.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { cn } from '../lib/utils.js';
 import { HarnessIcon } from '../components/icons/HarnessIcon.js';
-import { harnessId } from '../components/icons/harnessNames.js';
 import { MENU_ROW } from './menuRow.js';
 import { MenuState } from './MenuState.js';
 import { conversationStatus, useUnsentDrafts } from './useConversationMenuState.js';
@@ -40,7 +39,7 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
           <button type="button" aria-current={current && rows.length > 1 ? 'true' : undefined} onClick={() => onOpen(id)}
             className={cn(MENU_ROW, current && rows.length > 1 && 'bg-accent/60')}>
             <span title={agent} className="relative inline-flex shrink-0 text-muted-foreground">
-              <HarnessIcon harness={harnessId(agent)} className="size-3.5" />{agent !== title && <span className="sr-only">{agent}</span>}
+              <HarnessIcon harness={agent} className="size-3.5" />{agent !== title && <span className="sr-only">{agent}</span>}
             </span>
             <span className="min-w-0 flex-1 truncate" title={title}>{title}</span>
             {state && <MenuState state={state} />}

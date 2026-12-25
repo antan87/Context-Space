@@ -371,7 +371,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 px-4">
         <span className={META}>Other workspaces · {other.length}</span>
-        <IconButton label="Switch back" shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
+        <IconButton label={previous ? `Switch back to ${titleOf(previous)}` : 'Switch back'} shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
       </div>
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
         waits={waitsElsewhere} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />

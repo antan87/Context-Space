@@ -16,8 +16,3 @@ export const harnessName = (id: string, known?: ReadonlyArray<{ id: string; name
   if (registered) return withoutParenthetical(registered) || registered;
   return withoutParenthetical(id) || id;
 };
-
-const LOGOS = ['codex', 'antigravity', 'claude', 'copilot', 'cursor', 'pi'];
-
-/** The id of a tool the app has a logo for, from its id or from a name a chat shows ("Claude", "GitHub Copilot"). */
-export const harnessId = (name: string) => LOGOS.find((id) => harnessName(id) === harnessName(name)) ?? name;

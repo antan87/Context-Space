@@ -24,6 +24,7 @@ const FIRST_ROWS = 30;
 const NONE: Record<WorkFilter, string> = {
   all: '', active: 'Nothing waits for you or works now', needs: 'Nothing waits for you now', working: 'No AI works now', stopped: 'No AI has stopped',
 };
+const UNKNOWN = 'Could not check what the workspaces do';
 const NO_TERMINALS: RunningTerminal[] = [];
 const CHIP = 'flex min-h-7 items-center gap-1 rounded-full border border-border px-1.5 text-xs font-medium tabular-nums transition-[background-color,border-color,transform] duration-120 hover:border-border-hover hover:bg-accent active:scale-95 aria-pressed:border-primary aria-pressed:bg-primary/10 motion-reduce:transition-none';
 /** The counters over the list. Each shows only its own when it is pressed. */
@@ -42,11 +43,12 @@ const OtherWorkLink = memo(function OtherWorkLink({ workspace, title, to, place,
 }) {
   const unsent = useUnsentDrafts(workspaceDraftKeys(workspace).current) !== '';
   const shown = unsent && (!icon || icon === 'Stopped') ? 'Unsent' : icon;
-  const words = shown && [shown === 'Question' ? 'Waiting for you' : shown === 'Unsent' ? 'Unsent message' : shown, sinceLong].filter(Boolean).join(', ');
+  // The age is that of the AI's work, not of the message that was not sent.
+  const words = shown === 'Unsent' ? 'Unsent message' : shown && [shown === 'Question' ? 'Waiting for you' : shown, sinceLong].filter(Boolean).join(', ');
   return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-label={title} title={[title, words, place].filter(Boolean).join('\n')}
     aria-description={[words ?? place, activity].filter(Boolean).join(', ')} className={MENU_ROW}>
     <span className="min-w-0 flex-1 truncate">{title}</span>
-    {since && <span className={cn(META, 'shrink-0 tabular-nums')}>{since}</span>}
+    {since && shown !== 'Unsent' && <span className={cn(META, 'shrink-0 tabular-nums')}>{since}</span>}
     {shown && <MenuState state={shown} words={words} />}
   </Link>;
 });
@@ -95,8 +97,9 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
   const chosen = ordered.filter(({ state }) => passes(filter, state));
   const counts = { needs: 0, working: 0, stopped: 0 };
   for (const { state } of ordered) if (state) counts[state.group] += 1;
-  // What waits for the person or runs is always in the list, however long ago it was opened.
-  const listed = chosen.filter(({ state }, index) => index < limit || state?.group === 'needs' || state?.group === 'working');
+  // What waits for the person or runs is always in the list, however long ago it was opened. The limit is for the others.
+  let others = 0;
+  const listed = chosen.filter(({ state }) => state?.group === 'needs' || state?.group === 'working' || (others += 1) <= limit);
 
   // Another choice settles in once. The rows stay the same elements, so nothing is drawn twice for it.
   const rows = useRef<HTMLDivElement>(null);
@@ -121,14 +124,15 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
       {GROUPS.map(({ group, icon, label }) => (counts[group] > 0 || filter === group) &&
         <button key={group} type="button" aria-pressed={filter === group} aria-label={`${label}: ${counts[group]}`} title={`${label}: ${counts[group]}`}
           className={CHIP} onClick={() => toggle(group)}>
-          <MenuState state={icon} words={label} still /><span key={counts[group]} className="menu-count">{counts[group]}</span>
+          <MenuState state={icon} words={`${label}: ${counts[group]}`} still /><span key={counts[group]} className="menu-count">{counts[group]}</span>
         </button>)}
     </div>}
     <div role="region" aria-label="Other workspaces" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2">
       <div ref={rows}>
         {!ordered.length && <p className={cn(META, 'px-2')}>No other active workspaces</p>}
+        {unknown && chosen.length > 0 && <p className={cn(META, 'px-2 pb-1')}>{UNKNOWN}</p>}
         {ordered.length > 0 && !chosen.length && <div className={cn(META, 'space-y-1 px-2')}>
-          <p>{checking ? 'Checking the workspaces…' : unknown ? 'Could not check what the workspaces do' : NONE[filter]}</p>
+          <p>{checking ? 'Checking the workspaces…' : unknown ? UNKNOWN : NONE[filter]}</p>
           <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => show('all')}>Show all {ordered.length}</button>
         </div>}
         {listed.map(({ entry, state }) => {

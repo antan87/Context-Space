@@ -219,7 +219,7 @@ function AppInner() {
             </button>
           </div>
         )}
-        <StartArtifactsNotice workspace={currentWorkspace} titleOf={(id) => {
+        <StartArtifactsNotice card={!isWorkspaceRoute} workspace={currentWorkspace} titleOf={(id) => {
           const created = workspaces.find((workspace) => workspace.id === id || workspace.branchName === id);
           return created ? workspaceTitle(created, customTitles[created.branchName]?.title) : id;
         }} />
