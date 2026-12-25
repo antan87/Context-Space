@@ -4,7 +4,7 @@ import type { ConversationSnapshot } from '../../../../../src/agent/conversation
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, reopenCodeWindow } from '../../workspace-shell/openRequests.js';
 import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
 import { goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from '../chatRoute.js';
-import { currentStep, stepLabel, turnWork, type TurnWork } from '../chatWork.js';
+import { currentStep, isAtWork, stepLabel, turnWork, type TurnWork } from '../chatWork.js';
 import type { RoomView } from './roomView.js';
 
 /**
@@ -14,7 +14,7 @@ import type { RoomView } from './roomView.js';
 export function useTurnSteps(workspaceId: string, snapshot: ConversationSnapshot | null, room: RoomView, open: boolean) {
   const location = useLocation();
   const navigate = useNavigate();
-  const turns = useMemo(() => snapshot ? turnWork(snapshot.entries, snapshot.room?.entryMeta) : [], [snapshot]);
+  const turns = useMemo(() => snapshot ? turnWork(snapshot.entries, snapshot.room?.entryMeta, snapshot.subagents) : [], [snapshot]);
   const { live, finished } = useMemo(() => {
     const workers = room.several && room.working.length > 0 ? new Set(room.working.map(({ id }) => id)) : null;
     const isLive = (turn: TurnWork) => open && turn.latest
@@ -56,8 +56,12 @@ export function useTurnSteps(workspaceId: string, snapshot: ConversationSnapshot
 
 export type TurnSteps = ReturnType<typeof useTurnSteps>;
 
-/** What the working line says about a turn: the step it is at, and when that step began. */
+/** What the working line says about a turn: the step it is at and when that step began, else the helpers it waits for. */
 export function runningStep(turn: TurnWork | undefined): { startedAt?: number; words?: string } {
   const step = turn && currentStep(turn.steps)?.step;
-  return step ? { startedAt: step.startedAt, words: stepLabel(step) } : {};
+  if (step) return { startedAt: step.startedAt, words: stepLabel(step) };
+  const helpers = turn?.helpers.filter(isAtWork) ?? [];
+  if (!helpers.length) return {};
+  const [startedAt] = helpers.flatMap((helper) => helper.startedAt ?? []).sort((a, b) => a - b);
+  return { startedAt, words: `Waiting for ${helpers.length} ${helpers.length === 1 ? 'helper' : 'helpers'}` };
 }

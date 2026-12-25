@@ -1,12 +1,14 @@
 /** The helpers an agent starts: what each is doing, what it was asked, and what it found. */
+import { randomUUID } from 'node:crypto';
 import type * as acp from '@agentclientprotocol/sdk/unstable';
 import type {
-  ConversationSubagent, ConversationSubagentStatus, ConversationSubagentTraceEntry,
+  ConversationSubagent, ConversationSubagentStatus, ConversationSubagentStep, ConversationSubagentTraceEntry,
 } from '../conversation-types.js';
+import { stepTimes, stopStep } from '../step-clock.js';
 import {
-  extractActivityPaths, normalizeToolKind, normalizeToolStatus, textFromContentArray, textFromContentBlock,
+  isOnlyMeta, modelOption, optionChoices, SHOWS_OUTPUT, stepOutput, textFromContentArray, textFromContentBlock, upsertActivity,
 } from './content.js';
-import type { AcpActivity } from './content.js';
+import type { AcpActivity, AcpStepOutput } from './content.js';
 
 export type AcpSubagentSnapshot = Omit<
   ConversationSubagent,
@@ -24,15 +26,13 @@ interface InternalSubagentState {
   parentSessionId: string;
   title: string;
   description?: string;
-  descriptionExplicit?: boolean;
+  model?: string;
   status: ConversationSubagentStatus;
   sawRunning: boolean;
   pendingInputs: number;
   preInputStatus: ConversationSubagentStatus;
-  latestAction?: string;
-  finding?: string;
   error?: string;
-  startedAt: number;
+  startedAt?: number;
   updatedAt: number;
   endedAt?: number;
   activities: Map<string, AcpActivity>;
@@ -120,7 +120,7 @@ export class Subagents {
         sawRunning: false,
         pendingInputs: 0,
         preInputStatus: 'unknown',
-        startedAt: now,
+        ...(this.host.isReplaying() ? {} : { startedAt: now }),
         updatedAt: now,
         activities: new Map(),
         trace: [],
@@ -133,13 +133,8 @@ export class Subagents {
       else if (typeof update.title === 'string') child.title = update.title.trim().slice(0, 200);
     }
     if (Object.hasOwn(update, 'description')) {
-      if (update.description === null) {
-        child.description = undefined;
-        child.descriptionExplicit = false;
-      } else if (typeof update.description === 'string') {
-        child.description = this.clamp(child, update.description);
-        child.descriptionExplicit = true;
-      }
+      if (update.description === null) child.description = undefined;
+      else if (typeof update.description === 'string') child.description = this.clamp(child, update.description);
     }
     if (Object.hasOwn(update, 'state')) {
       const stateObj = update.state;
@@ -152,6 +147,7 @@ export class Subagents {
         if (rawState === 'running') {
           child.sawRunning = true;
           nextStatus = 'running';
+          if (!this.host.isReplaying()) child.startedAt ??= now;
           child.endedAt = undefined;
           child.error = undefined;
         } else if (rawState === 'requires_action') {
@@ -175,9 +171,12 @@ export class Subagents {
           } else {
             nextStatus = child.sawRunning ? 'done' : 'idle';
           }
-          if (child.endedAt === undefined) child.endedAt = now;
         } else if (rawState === 'unknown') {
           nextStatus = 'unknown';
+        }
+        if (rawState === 'idle' || rawState === 'unknown') {
+          if (child.startedAt !== undefined) child.endedAt ??= now;
+          for (const entry of child.trace) if (entry.kind === 'activity') stopStep(entry, now);
         }
       }
       if (nextStatus !== undefined) {
@@ -190,6 +189,17 @@ export class Subagents {
       this.host.didSomething();
     }
     child.updatedAt = now;
+    this.report(child);
+  }
+
+  /** The settings a helper works with. Only its model is of interest: nobody can change them. */
+  settings(sessionId: string, options: readonly acp.SessionConfigOption[]): void {
+    const child = this.byId.get(sessionId);
+    const option = modelOption(options);
+    if (!child || !option) return;
+    const { current, options: models } = optionChoices(option);
+    child.model = models.find(({ value }) => value === current)?.label ?? current;
+    child.updatedAt = Date.now();
     this.report(child);
   }
 
@@ -309,8 +319,6 @@ export class Subagents {
       if (target && target.kind !== 'activity') {
         if (explicitClear) {
           target.text = '';
-          if (target.kind === 'finding') child.finding = undefined;
-          if (target.kind === 'task' && !child.descriptionExplicit) child.description = undefined;
           child.updatedAt = now;
           this.report(child);
         } else if (text) {
@@ -319,8 +327,6 @@ export class Subagents {
           } else {
             target.text = this.clamp(child, text);
           }
-          if (target.kind === 'finding') child.finding = target.text.slice(0, 400);
-          if (target.kind === 'task' && !child.descriptionExplicit) child.description = target.text.slice(0, 400);
           child.updatedAt = now;
           this.report(child);
         }
@@ -329,112 +335,63 @@ export class Subagents {
     }
 
     if (!text) return;
-    const clamped = this.clamp(child, text);
-    const entryIndex = this.addToTrace(child, { kind: entryKind, text: clamped, createdAt: now });
-    storeKeys(entryIndex);
-    if (clamped) {
-      if (entryKind === 'finding') child.finding = clamped.slice(0, 400);
-      if (entryKind === 'task' && !child.descriptionExplicit) child.description = clamped.slice(0, 400);
-    }
+    storeKeys(this.addToTrace(child, { kind: entryKind, text: this.clamp(child, text), createdAt: now }));
     child.updatedAt = now;
     this.report(child);
   }
 
-  /** What a helper itself says or does. */
-  ownUpdate(
-    sessionId: string,
-    update: acp.SessionUpdate,
-    rawUpdate: Record<string, unknown>,
-  ): void {
+  /** What a helper itself says or does. What it only thinks is left out, as it is for the agent itself. */
+  ownUpdate(sessionId: string, update: acp.SessionUpdate): void {
     const child = this.byId.get(sessionId);
     if (!child) return;
-    const now = Date.now();
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-      const rawId = rawUpdate.toolCallId;
-      if (typeof rawId !== 'string' || !rawId) return;
-      const rawTitle = rawUpdate.title;
-      const rawKind = rawUpdate.kind;
-      const rawStatus = rawUpdate.status;
-      const rawLocations = rawUpdate.locations;
-      const existing = child.activities.get(rawId);
-      if (update.sessionUpdate === 'tool_call' || !existing) {
-        if (update.sessionUpdate === 'tool_call_update' && !(typeof rawTitle === 'string' && rawTitle.length > 0)) return;
-        const activity: AcpActivity = {
-          id: rawId,
-          title: typeof rawTitle === 'string' ? rawTitle : '',
-          kind: normalizeToolKind(rawKind) ?? 'other',
-          status: normalizeToolStatus(rawStatus) ?? 'pending',
-          paths: extractActivityPaths(rawLocations),
-        };
-        child.activities.set(rawId, activity);
-        this.addToTrace(child, {
-          kind: 'activity',
-          id: activity.id,
-          title: activity.title,
-          status: activity.status,
-          paths: [...activity.paths],
-          tool: activity.kind,
-          createdAt: now,
-        });
-        if (activity.title) child.latestAction = activity.title;
-      } else {
-        const next: AcpActivity = {
-          id: rawId,
-          title: typeof rawTitle === 'string' && rawTitle.length > 0 ? rawTitle : existing.title,
-          kind: normalizeToolKind(rawKind) ?? existing.kind,
-          status: normalizeToolStatus(rawStatus) ?? existing.status,
-          paths: Array.isArray(rawLocations) ? extractActivityPaths(rawLocations) : [...existing.paths],
-        };
-        child.activities.set(rawId, next);
-        let traceIndex = -1;
-        for (let idx = child.trace.length - 1; idx >= 0; idx -= 1) {
-          const entry = child.trace[idx]!;
-          if (entry.kind === 'activity' && entry.id === rawId) {
-            traceIndex = idx;
-            break;
-          }
-        }
-        const traceEntry: ConversationSubagentTraceEntry = {
-          kind: 'activity',
-          id: next.id,
-          title: next.title,
-          status: next.status,
-          paths: [...next.paths],
-          tool: next.kind,
-          createdAt: traceIndex >= 0 ? child.trace[traceIndex]!.createdAt : now,
-        };
-        if (traceIndex >= 0) child.trace[traceIndex] = traceEntry;
-        else this.addToTrace(child, traceEntry);
-        if (next.title) child.latestAction = next.title;
-      }
-      child.updatedAt = now;
-      this.report(child);
+      this.takeStep(child, update);
       return;
     }
+    if (update.sessionUpdate !== 'agent_message_chunk') return;
+    const text = textFromContentBlock(update.content);
+    if (!text) return;
+    const now = Date.now();
+    const last = child.trace.at(-1);
+    if (last?.kind === 'agent') last.text = this.clamp(child, last.text + text);
+    else this.addToTrace(child, { kind: 'agent', text: this.clamp(child, text), createdAt: now });
+    child.updatedAt = now;
+    this.report(child);
+  }
 
-    if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
-      const text = textFromContentBlock(rawUpdate.content);
-      if (!text) return;
-      const kind = update.sessionUpdate === 'agent_thought_chunk' ? 'thought' : 'agent';
-      const last = child.trace.at(-1);
-      if (last && last.kind === kind) {
-        last.text = this.clamp(child, last.text + text);
-      } else {
-        this.addToTrace(child, { kind, text: this.clamp(child, text), createdAt: now });
-      }
-      if (kind === 'agent') {
-        let summary: ConversationSubagentTraceEntry | undefined;
-        for (let idx = child.trace.length - 1; idx >= 0; idx -= 1) {
-          if (child.trace[idx]!.kind === 'agent') {
-            summary = child.trace[idx];
-            break;
-          }
-        }
-        if (summary && summary.kind === 'agent') child.finding = summary.text.slice(0, 400);
-      }
-      child.updatedAt = now;
-      this.report(child);
+  /** A step of a helper began or changed, or its command wrote something. */
+  private takeStep(child: InternalSubagentState, update: Extract<acp.SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>): void {
+    const onlyMeta = isOnlyMeta(update);
+    const activity = onlyMeta ? child.activities.get(update.toolCallId) : upsertActivity(child.activities, update);
+    if (!activity) return;
+    const output = SHOWS_OUTPUT.has(activity.kind) ? stepOutput(update) : undefined;
+    const index = child.trace.findIndex((entry) => entry.kind === 'activity' && entry.id === activity.id);
+    const before = child.trace[index] as ConversationSubagentStep | undefined;
+    if (onlyMeta && (!output || !before)) return;
+
+    const now = Date.now();
+    const step: ConversationSubagentStep = onlyMeta && before ? before : {
+      kind: 'activity',
+      id: activity.id,
+      title: activity.title,
+      status: activity.status,
+      paths: [...activity.paths],
+      tool: activity.kind,
+      ...(activity.description ? { description: activity.description } : {}),
+      ...(this.host.isReplaying() ? {} : stepTimes(before, activity.status, now)),
+      ...(before?.output ? { output: before.output } : {}),
+      createdAt: before?.createdAt ?? now,
+      outputId: before?.outputId ?? randomUUID(),
+    };
+    if (output) {
+      step.output = (step.output ?? 0) + 1;
+      // Claude leaves a command at pending until it ends, but one that writes is running.
+      if (step.status === 'pending') step.status = activity.status = 'in_progress';
     }
+    if (before) child.trace[index] = step;
+    else this.addToTrace(child, step);
+    child.updatedAt = now;
+    this.report(child, output && { ...output, id: step.outputId });
   }
 
   private withDescendants(rootChildId: string): Set<string> {
@@ -461,26 +418,17 @@ export class Subagents {
   private addToTrace(child: InternalSubagentState, entry: ConversationSubagentTraceEntry): number {
     child.trace.push(entry);
     if (child.trace.length > MAX_SUBAGENT_TRACE_ENTRIES) {
-      const drop = child.trace.length - MAX_SUBAGENT_TRACE_ENTRIES;
-      const dropped = child.trace.splice(0, drop);
+      // What it was asked says what the rest is about, so that stays.
+      const drop = Math.max(0, child.trace.findIndex((kept) => kept.kind !== 'task'));
+      const [removed] = child.trace.splice(drop, 1);
       child.truncated = true;
       for (const [key, ref] of this.messages) {
         if (ref.sessionId !== child.sessionId) continue;
-        if (ref.entryIndex < drop) this.messages.delete(key);
-        else ref.entryIndex -= drop;
+        if (ref.entryIndex === drop) this.messages.delete(key);
+        else if (ref.entryIndex > drop) ref.entryIndex -= 1;
       }
-      const liveActivityIds = new Set<string>();
-      for (const kept of child.trace) {
-        if (kept.kind === 'activity') liveActivityIds.add(kept.id);
-      }
-      for (const removed of dropped) {
-        if (
-          removed.kind === 'activity'
-          && (removed.status === 'completed' || removed.status === 'failed' || removed.status === 'stopped')
-          && !liveActivityIds.has(removed.id)
-        ) {
-          child.activities.delete(removed.id);
-        }
+      if (removed?.kind === 'activity' && (removed.status === 'completed' || removed.status === 'failed' || removed.status === 'stopped')) {
+        child.activities.delete(removed.id);
       }
     }
     return child.trace.length - 1;
@@ -512,22 +460,22 @@ export class Subagents {
     return true;
   }
 
-  private report(child: InternalSubagentState): void {
+  /** Tells how a helper is now, and what one of its steps just wrote: the id of that is the step's `outputId`. */
+  private report(child: InternalSubagentState, output?: AcpStepOutput): void {
     this.host.emit('subagent_update', {
       sessionId: child.sessionId,
       parentSessionId: child.parentSessionId,
       title: child.title,
       ...(child.description !== undefined ? { description: child.description } : {}),
+      ...(child.model !== undefined ? { model: child.model } : {}),
       status: child.status,
-      ...(child.latestAction !== undefined ? { latestAction: child.latestAction } : {}),
-      ...(child.finding !== undefined ? { finding: child.finding } : {}),
       ...(child.error !== undefined ? { error: child.error } : {}),
-      startedAt: child.startedAt,
+      ...(child.startedAt !== undefined ? { startedAt: child.startedAt } : {}),
       updatedAt: child.updatedAt,
       ...(child.endedAt !== undefined ? { endedAt: child.endedAt } : {}),
       trace: child.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
       ...(child.truncated ? { truncated: true } : {}),
       replayed: this.host.isReplaying(),
-    } satisfies AcpSubagentSnapshot);
+    } satisfies AcpSubagentSnapshot, output);
   }
 }

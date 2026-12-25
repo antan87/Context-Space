@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
+import type { ConversationSubagentStep } from './conversation-types.js';
 import { Conversations } from './conversations.js';
 
 describe('subagent helpers visibility', () => {
@@ -63,12 +64,43 @@ describe('subagent helpers visibility', () => {
     expect(helper.title).toBe('Audit auth middleware');
     expect(helper.description).toBe('Inspect token verification and expiry.');
     expect(helper.status).toBe('done');
-    expect(helper.latestAction).toBe('Read src/auth.ts');
-    expect(helper.finding).toBe('Auth middleware checks token expiry cleanly.');
+    expect(helper.trace.at(-1)).toMatchObject({ kind: 'agent', text: 'Auth middleware checks token expiry cleanly.' });
+    expect(helper.startedAt).toBeTypeOf('number');
     expect(helper.endedAt).toBeTypeOf('number');
     // Outgoing and incoming paired session_message must collapse into one task trace entry.
     expect(helper.trace.filter((entry) => entry.kind === 'task')).toHaveLength(1);
     expect(helper.trace.some((entry) => entry.kind === 'activity' && entry.paths.includes('src/auth.ts'))).toBe(true);
+  });
+
+  it('keeps what a helper is, and what each of its steps was for, wrote and took', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 10_000 });
+    const helper = (sessionId: string) => conversations.get(cwd)!.subagents!.find((sub) => sub.sessionId === sessionId)!;
+    const command = () => helper('sub-expiry').trace.find((entry) => entry.kind === 'activity' && entry.tool === 'execute') as ConversationSubagentStep;
+    const waiting = () => conversations.get(cwd)?.entries.find((entry) => entry.kind === 'permission' && entry.status === 'waiting');
+
+    conversations.send(cwd, roomId, 'Ask three helpers');
+    await vi.waitFor(() => expect(waiting()).toBeDefined(), { timeout: 10_000 });
+    expect(helper('sub-expiry')).toMatchObject({ title: 'Check token expiry', description: 'general-purpose', model: 'Sonnet 5.6', status: 'needs-input' });
+    expect(helper('sub-expiry').trace[0]).toMatchObject({ kind: 'task', text: expect.stringContaining('also when a clock is a little off') });
+    // The model of the agent itself is not the one of its helper.
+    expect(JSON.stringify(conversations.get(cwd)!.model ?? {})).not.toContain('Sonnet 5.6');
+    expect(command()).toMatchObject({ title: 'cd app && npx vitest run src/auth', description: 'Run the sign-in tests', status: 'pending' });
+    expect(helper('sub-other')).toMatchObject({ status: 'failed', error: 'the account reached its limit' });
+    // What it thought is left out, and its answer is one piece.
+    expect(helper('sub-ends').trace.map((entry) => entry.kind)).toEqual(['task', 'activity', 'agent']);
+
+    const asked = waiting();
+    if (asked?.kind === 'permission') conversations.answerPermission(cwd, roomId, asked.requestId, 'allow');
+    await vi.waitFor(() => expect(command().output).toBe(2), { timeout: 10_000 });
+    expect(command()).toMatchObject({ status: 'in_progress', startedAt: expect.any(Number) });
+    expect(conversations.stepOutput(cwd, command().outputId)?.text).toBe('✓ refuses a missing token\n✓ accepts a fresh token');
+    expect(JSON.stringify(conversations.get(cwd))).not.toContain('refuses a missing token');
+
+    await conversations.stopTurn(cwd, roomId, conversations.get(cwd)!.turnId!);
+    // The command went away with its helper.
+    await vi.waitFor(() => expect(helper('sub-expiry').status).toBe('stopped'), { timeout: 10_000 });
+    expect(command()).toMatchObject({ status: 'stopped', endedAt: expect.any(Number) });
   });
 
   it('surfaces child requestPermission in the main conversation and toggles helper needs-input', async () => {
@@ -162,6 +194,11 @@ describe('subagent helpers visibility', () => {
     conversations.start(replayCwd, 'claude', null, { sessionId: '5e55a0e0-0000-4000-8000-000000000004', cwd: replayCwd });
     await vi.waitFor(() => expect(conversations.get(replayCwd)?.status).toBe('ready'), { timeout: 10_000 });
     const snap = conversations.get(replayCwd)!;
+    // Nobody knows when a helper of an earlier session worked.
+    const replayed = snap.subagents!.find((sub) => sub.sessionId === 'sub-replayed-1')!;
+    expect(replayed).not.toHaveProperty('startedAt');
+    expect(replayed).not.toHaveProperty('endedAt');
+    expect(replayed.trace.find((entry) => entry.kind === 'activity')).not.toHaveProperty('startedAt');
     expect(snap.memoryTokens).toBeNull();
     expect(snap.entries.some((entry) => entry.kind === 'activity' && entry.id === 'sub-replayed-tool')).toBe(false);
     expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text.includes('Child replay output.'))).toBe(false);
@@ -235,8 +272,6 @@ describe('subagent helpers visibility', () => {
           pendingInputs: number;
           title: string;
           description?: string;
-          finding?: string;
-          latestAction?: string;
           error?: string;
           trace: { kind: string; text?: string }[];
           activities: Map<string, unknown>;
@@ -248,6 +283,7 @@ describe('subagent helpers visibility', () => {
         }>;
         pendingChunks: Map<string, { text: string; updatedAt: number }>;
         update: (parentSessionId: string, update: Record<string, unknown>) => void;
+        ownUpdate: (sessionId: string, update: Record<string, unknown>) => void;
         message: (notificationSessionId: string, kindName: 'session_message' | 'session_message_chunk', update: Record<string, unknown>) => void;
       } };
       requests: { permissions: Map<string, {
@@ -321,7 +357,7 @@ describe('subagent helpers visibility', () => {
     });
     expect(subagents.byId.get('c-other')?.trace.some((t) => t.text?.includes('Should be discarded'))).toBe(false);
 
-    // Streamed task chunks refresh derived description, while explicit description stays preserved.
+    // Streamed task chunks go to the task, and never stand in for what kind of helper it is.
     subagents.update('root', { sessionId: 'c-derived', state: { state: 'running' } });
     subagents.message('root', 'session_message', {
       messageId: 'm-derived',
@@ -332,7 +368,8 @@ describe('subagent helpers visibility', () => {
       messageId: 'm-derived',
       content: { type: 'text', text: 'auth' },
     });
-    expect(subagents.byId.get('c-derived')?.description).toBe('Inspect auth');
+    expect(subagents.byId.get('c-derived')?.trace).toMatchObject([{ kind: 'task', text: 'Inspect auth' }]);
+    expect(subagents.byId.get('c-derived')?.description).toBeUndefined();
 
     subagents.update('root', { sessionId: 'c-explicit', description: 'Pinned title', state: { state: 'running' } });
     subagents.message('root', 'session_message', {
@@ -341,6 +378,14 @@ describe('subagent helpers visibility', () => {
       content: [{ type: 'text', text: 'Longer task text' }],
     });
     expect(subagents.byId.get('c-explicit')?.description).toBe('Pinned title');
+
+    // A helper that was only announced has not ended, and one its agent lost sight of has, with what it was doing.
+    subagents.update('root', { sessionId: 'c-lost', title: 'Lost' });
+    expect(subagents.byId.get('c-lost')).toMatchObject({ status: 'unknown', startedAt: expect.any(Number) });
+    expect(subagents.byId.get('c-lost')).not.toHaveProperty('endedAt');
+    subagents.ownUpdate('c-lost', { sessionUpdate: 'tool_call', toolCallId: 'scan', title: 'Scan', kind: 'search', status: 'in_progress' });
+    subagents.update('root', { sessionId: 'c-lost', state: { state: 'unknown' } });
+    expect(subagents.byId.get('c-lost')).toMatchObject({ status: 'unknown', endedAt: expect.any(Number), trace: [{ status: 'stopped' }] });
 
     // Expired chunk buffers are discarded before replay when routing metadata arrives.
     subagents.pendingChunks.set('root:stale-replay', { text: 'Expired chunk', updatedAt: Date.now() - 60_000 });

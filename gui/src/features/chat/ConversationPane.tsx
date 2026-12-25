@@ -34,7 +34,6 @@ import { useAskedSuggestions } from './pane/useAskedSuggestions.js';
 import { useChatPullRequests } from './pane/useChatPullRequests.js';
 import { useConversationActions } from './pane/useConversationActions.js';
 import { useFollowNewest } from './pane/useFollowNewest.js';
-import { useHelpers } from './pane/useHelpers.js';
 import { useIncomingDraft, type IncomingDraft } from './pane/useIncomingDraft.js';
 import { useMessageBoxFocus } from './pane/useMessageBoxFocus.js';
 import { useMessageDraft } from './pane/useMessageDraft.js';
@@ -46,7 +45,6 @@ import { useTurnSteps } from './pane/useTurnSteps.js';
 import { useWaitingQuestion } from './pane/useWaitingQuestion.js';
 import { WorkingLines } from './pane/WorkingLines.js';
 import { QueuedMessages } from './QueuedMessages.js';
-import { SubagentHelpersBar, SubagentTraceDialog } from './SubagentHelpersBar.js';
 import { useConversationAgents } from './useConversationAgents.js';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { useNewestFirst } from './useNewestFirst.js';
@@ -124,7 +122,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const announcement = useNoticeAnnouncement(snapshot);
   const clock = useTurnClock(snapshot, room);
   const steps = useTurnSteps(id, snapshot, room, connected);
-  const helpers = useHelpers(snapshot);
   const entries = snapshot?.entries ?? NO_ENTRIES;
   const items = useMemo(() => groupWork(entries), [entries]);
   const filesMade = useMemo(() => madeFiles(entries, workspace.workspacePath, workspace.repos), [entries, workspace.workspacePath, workspace.repos]);
@@ -331,15 +328,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
-              {snapshot && entries.length === 0 && helpers.byEntry.has(0) && (
-                <SubagentHelpersBar helpers={helpers.byEntry.get(0)!} open={helpers.open.has(`${snapshot.id}/empty`)}
-                  onToggle={() => helpers.toggle(`${snapshot.id}/empty`)} onOpenTrace={helpers.trace} />
-              )}
               {snapshot && (
                 <PullRequestCardsActive value={active}>
                   <MessageEntries workspaceId={id} snapshot={snapshot} room={room} items={items} from={from}
                     arrivedFrom={opened?.entries ?? 0} filesMade={filesMade}
-                    helpers={helpers.byEntry} openHelpers={helpers.open} onToggleHelpers={helpers.toggle} onTrace={helpers.trace}
                     turns={steps.finished} openTurnKey={steps.openKey} onToggleSteps={steps.toggle}
                     open={connected} changingIds={changingIds} handoffDisabled={handoffDisabled}
                     links={links} renderAfterParagraph={pullRequests.cardsFor} onOpenFile={openMadeFile}
@@ -386,7 +378,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
       {connection === 'offline' && <p role="status" className="shrink-0 px-4 pb-2 text-xs text-muted-foreground">Conversation disconnected. Reconnecting…</p>}
       {!draft.saved && <p role="alert" className="px-4 pb-2 text-xs text-destructive">The app could not save this draft for restart.</p>}
       {error && <p role="alert" className="shrink-0 break-words px-4 pb-2 text-xs text-destructive">{error}</p>}
-      <SubagentTraceDialog helper={helpers.traced} onOpenChange={(open) => { if (!open) helpers.trace(null); }} />
     </section>
   );
 }
