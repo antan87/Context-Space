@@ -244,7 +244,7 @@ export async function addWorkspaceRemote(workspacePath: string, url: string): Pr
 
 /** A remote URL that is safe to show: a `user:token@` part is replaced, since a URL can embed a credential. */
 export function redactRemoteUrl(url: string): string {
-  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1***@');
+  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1***@');
 }
 
 async function sameDirectory(a: string, b: string): Promise<boolean> {

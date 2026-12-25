@@ -88,18 +88,21 @@ function seenIn(reviewed: string): { headSha: string; contentTree: string } {
   return { headSha, contentTree };
 }
 
+/** The commit the branch is on here, whatever is checked out by now. */
+const branchCommit = (repo: RepoStatusReport) => headCommit(repo.path, `refs/heads/${repo.expectedBranch}`);
+
 /**
- * Pushes a branch. A push that failed may still have arrived, when only its answer was lost, so every address it goes to is
- * asked. When all have it, pushing again sends nothing and lets this side know.
+ * Pushes one commit to a branch: the same one each time, also when someone commits meanwhile. A push that failed may still
+ * have arrived, when only its answer was lost, so every address it goes to is asked. When all have it, pushing again sends
+ * nothing and lets this side know.
  */
-async function pushAndCheck(repo: RepoStatusReport, commit?: string): Promise<Pick<RepoFinishReport, 'pushed' | 'error' | 'pushUnknown'>> {
-  const wanted = commit ?? await headCommit(repo.path);
+async function pushAndCheck(repo: RepoStatusReport, commit: string): Promise<Pick<RepoFinishReport, 'pushed' | 'error' | 'pushUnknown'>> {
   const result = await pushRepo(repo.path, repo.expectedBranch, commit);
   if (result.success) return { pushed: true };
   const addresses = await pushDestinations(repo.path) ?? ['origin'];
   const there = await Promise.all(addresses.map(async (address) => {
     const head = await remoteBranchHead(repo.path, repo.expectedBranch, address).catch(() => undefined);
-    return head === undefined ? 'unknown' : head && head === wanted ? 'arrived' : 'missing';
+    return head === undefined ? 'unknown' : head === commit ? 'arrived' : 'missing';
   }));
   const arrived = there.filter((state) => state === 'arrived').length;
   const partly = arrived > 0 ? `${arrived} of ${there.length} addresses have it: ` : '';
@@ -115,7 +118,7 @@ async function pushAndCheck(repo: RepoStatusReport, commit?: string): Promise<Pi
  * Why no pull request can be opened for a branch this run did not push, or null when it can. GitHub opens it for whatever the
  * branch holds there by now, which may be more than what is here.
  */
-async function prBlocked(repo: RepoStatusReport, headSha: string | null | undefined): Promise<string | null> {
+async function prBlocked(repo: RepoStatusReport, headSha: string | null): Promise<string | null> {
   try {
     return headSha && await remoteBranchHead(repo.path, repo.expectedBranch) === headSha ? null
       : 'the branch at the remote is not on the commit you have here. Bring them together, then finish again';
@@ -126,7 +129,7 @@ async function prBlocked(repo: RepoStatusReport, headSha: string | null | undefi
 
 /** Finds the branch's pull request, or opens one. After a failure it looks again: only the answer may have been lost. */
 async function openPr(
-  repo: RepoStatusReport, headSha: string | null | undefined, pushed: boolean, title: string, body: string,
+  repo: RepoStatusReport, headSha: string | null, pushed: boolean, title: string, body: string,
 ): Promise<Pick<RepoFinishReport, 'prUrl' | 'prError'>> {
   const known = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, headSha);
   if (known?.url) return { prUrl: known.url };
@@ -200,7 +203,7 @@ export async function finishWorkspace(
       committed: false,
       pushed: false,
       branch: repo.expectedBranch,
-      remoteUrl: repo.remoteUrl && redactRemoteUrl(repo.remoteUrl),
+      remoteUrl: repo.remoteUrl,
     });
   }
 
@@ -316,6 +319,7 @@ export async function finishWorkspace(
       };
     });
   await persist('running');
+  const sent = new Map<string, string>();
 
   // ── Commit dirty, actionable repos ──────────────────────────────────────
   const dirtyActionable = actionable.filter((r) => r.dirty);
@@ -359,11 +363,15 @@ export async function finishWorkspace(
     if (needsPush(repo, rep.committed) || await stillToSend(repo)) {
       // Someone (an agent, too) can edit, commit or change the push address while the repositories before this one are sent.
       const lookedAt = options.reviewed?.[repo.name];
-      const commit = lookedAt ? await reviewedCommit(repo.path, seenIn(lookedAt), rep.committed) : undefined;
-      if (commit === null) rep.error = 'its content is no longer what you looked at, so nothing was pushed. Preview again to see it';
+      const commit = lookedAt ? await reviewedCommit(repo.path, seenIn(lookedAt), rep.committed) : await branchCommit(repo);
+      if (!commit && !lookedAt) rep.error = 'the commit to push cannot be read, so nothing was pushed';
+      else if (!commit) rep.error = 'its content is no longer what you looked at, so nothing was pushed. Preview again to see it';
       else if (lookedAt && JSON.stringify(await pushDestinations(repo.path)) !== JSON.stringify(shownAddresses.get(repo.name))) {
         rep.error = 'it is no longer pushed to where you looked at, so nothing was pushed. Preview again to see it';
-      } else Object.assign(rep, await pushAndCheck(repo, commit));
+      } else {
+        Object.assign(rep, await pushAndCheck(repo, commit));
+        sent.set(repo.name, commit);
+      }
       await persist('running');
     }
   }
@@ -386,7 +394,8 @@ export async function finishWorkspace(
     if (!ghUsed || rep.skipped || !(rep.pushed || (!rep.committed && isOnRemote(repo)))) continue;
     const target = await compareWithBase(repo.path, repo.defaultBranch);
     if (target?.ahead === 0) continue;
-    Object.assign(rep, await openPr(repo, target?.headSha, rep.pushed, options.prTitle?.trim() || repo.expectedBranch, options.prBody ?? ''));
+    const headSha = sent.get(repo.name) ?? await branchCommit(repo);
+    Object.assign(rep, await openPr(repo, headSha, rep.pushed, options.prTitle?.trim() || repo.expectedBranch, options.prBody ?? ''));
     await persist('running');
   }
 

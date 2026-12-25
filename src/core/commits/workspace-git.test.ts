@@ -387,6 +387,7 @@ describe('workspace remote status', () => {
 
   it('redacts only embedded credentials and leaves ordinary URLs alone', () => {
     expect(redactRemoteUrl('https://user:token@github.com/a/b.git')).toBe('https://***@github.com/a/b.git');
+    expect(redactRemoteUrl('https://user:p@ss@github.com/a/b.git')).toBe('https://***@github.com/a/b.git');
     expect(redactRemoteUrl('ssh://git@host.example/a/b.git')).toBe('ssh://***@host.example/a/b.git');
     expect(redactRemoteUrl('git@github.com:a/b.git')).toBe('git@github.com:a/b.git');
     expect(redactRemoteUrl('https://github.com/a/b.git')).toBe('https://github.com/a/b.git');

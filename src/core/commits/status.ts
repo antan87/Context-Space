@@ -14,6 +14,7 @@ import {
   type RepoStatusFile,
 } from '../../utils/multi-git.js';
 import { execa } from 'execa';
+import { redactRemoteUrl } from './workspace-git.js';
 import { gitStateFingerprint, reuseWhileGitStateIs } from '../../utils/git-state.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
 import { describeEditBoundaries, type RepoAccess } from '../workspace/edit-policy.js';
@@ -144,7 +145,8 @@ export async function getWorkspaceStatusReport(
         changedFiles: status.files,
         ahead: aheadBehind.ahead,
         behind: aheadBehind.behind,
-        remoteUrl,
+        // This report is shown and handed to agents, and an address can hold a password.
+        remoteUrl: remoteUrl && redactRemoteUrl(remoteUrl),
         defaultBranch: repo.defaultBranch,
         access: boundaries.get(repo.name)?.access ?? 'worktree',
         editable: boundaries.get(repo.name)?.editable ?? true,
