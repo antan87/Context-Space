@@ -13,9 +13,16 @@ import { listWorkspaces } from '../core/workspace/workspace.js';
 import { loadWorkspaceState } from '../core/workspace/workspace-state.js';
 import { findActiveAssistants } from '../core/sessions/session-finder.js';
 import { getRepoStatus } from '../utils/multi-git.js';
+import { createConcurrencyLimiter, mapWithConcurrency } from '../utils/concurrency.js';
 import { loadRunningState, readPm2List, type Pm2Process } from '../orchestration/index.js';
 import type { Feature, SyncStatus, RepoSyncState, WorkspaceStatus } from '../types.js';
 import { errorResponse } from './request.js';
+
+/** Maximum workspaces inspected concurrently per `/api/workspaces/status` call. */
+export const STATUS_WORKSPACE_CONCURRENCY = 24;
+
+/** Maximum distinct repositories running `git status` concurrently per scan. */
+export const STATUS_REPO_CONCURRENCY = 24;
 
 // Severity ranking for picking the worst per-repo sync outcome in a workspace.
 const SYNC_SEVERITY: Record<SyncStatus, number> = {
@@ -55,14 +62,19 @@ const statusSnapshots = new Map<string, {
   workspaces: Feature[];
   pm2List: Promise<Pm2Process[] | null>;
   repoStatus: RepoStatusMemo;
+  runRepoStatus: ReturnType<typeof createConcurrencyLimiter>;
   expiresAt: number;
 }>();
 
-function memoizedRepoStatus(memo: RepoStatusMemo, repoPath: string): ReturnType<typeof getRepoStatus> {
+function memoizedRepoStatus(
+  memo: RepoStatusMemo,
+  runRepoStatus: ReturnType<typeof createConcurrencyLimiter>,
+  repoPath: string,
+): ReturnType<typeof getRepoStatus> {
   const key = path.resolve(repoPath);
   let status = memo.get(key);
   if (!status) {
-    status = getRepoStatus(key, { readOnly: true });
+    status = runRepoStatus(() => getRepoStatus(key, { readOnly: true }));
     memo.set(key, status);
   }
   return status;
@@ -123,6 +135,7 @@ export function registerWorkspaceListRoutes(app: Hono): void {
           workspaces,
           pm2List: workspaces.length ? readPm2List() : Promise.resolve([]),
           repoStatus: new Map(),
+          runRepoStatus: createConcurrencyLimiter(STATUS_REPO_CONCURRENCY),
           expiresAt: now + STATUS_SNAPSHOT_TTL_MS,
         };
         snapshotId = randomUUID();
@@ -131,14 +144,17 @@ export function registerWorkspaceListRoutes(app: Hono): void {
       }
       const workspaces = snapshot?.workspaces ?? await listWorkspaces(config.workspacesDir);
       const repoStatusMemo: RepoStatusMemo = snapshot?.repoStatus ?? new Map();
+      const runRepoStatus = snapshot?.runRepoStatus ?? createConcurrencyLimiter(STATUS_REPO_CONCURRENCY);
       const selected = paged ? workspaces.slice(offset, offset + limit) : workspaces;
 
       // Fetch the PM2 process list once for the whole overview instead of
       // spawning `npx pm2 jlist` per workspace (slow, especially on Windows).
       const pm2List = selected.length ? await (snapshot?.pm2List ?? readPm2List()) : [];
 
-      const entries = await Promise.all(
-        selected.map(async (ws) => {
+      const entries = await mapWithConcurrency(
+        selected,
+        STATUS_WORKSPACE_CONCURRENCY,
+        async (ws) => {
           const workspacePath =
             ws.workspacePath || path.join(config.workspacesDir, ws.branchName);
           const status: WorkspaceStatus = {
@@ -157,38 +173,45 @@ export function registerWorkspaceListRoutes(app: Hono): void {
           if (ws.archivedAt) return status;
 
           try {
-            // Uncommitted changes across the workspace's repos: worktrees inside
-            // the workspace dir, or the source repos themselves for in-place.
-            for (const repoPath of ws.repos) {
-              const worktreePath = resolveFeatureRepoPath(ws, workspacePath, repoPath);
-              const repoStatus = await memoizedRepoStatus(repoStatusMemo, worktreePath);
-              if (repoStatus.hasChanges) {
+            const [repoResults, runningState, wsState, activeAssistants] = await Promise.all([
+              // Uncommitted changes across the workspace's repos: worktrees inside
+              // the workspace dir, or the source repos themselves for in-place.
+              Promise.allSettled(ws.repos.map(async (repoPath) =>
+                memoizedRepoStatus(repoStatusMemo, runRepoStatus, resolveFeatureRepoPath(ws, workspacePath, repoPath)),
+              )),
+              // Running services (cached running-state, PM2-verified — same source as
+              // the Services tab; only workspaces that ever started services touch PM2).
+              (async () => { try { return await loadRunningState(workspacePath, pm2List); } catch { return null; } })(),
+              // Sync state: worst-case classification + any repo pending validation.
+              (async () => { try { return await loadWorkspaceState(workspacePath); } catch { return null; } })(),
+              // Active AI assistant sessions
+              (async () => { try { return await findActiveAssistants(workspacePath, ws.repos); } catch { return []; } })(),
+            ]);
+
+            for (const result of repoResults) {
+              if (result.status === 'fulfilled' && result.value.hasChanges) {
                 status.dirtyRepos += 1;
-                status.changedFiles += repoStatus.changedFiles.length;
+                status.changedFiles += result.value.changedFiles.length;
               }
             }
 
-            // Running services (cached running-state, PM2-verified — same source as
-            // the Services tab; only workspaces that ever started services touch PM2).
-            const runningState = await loadRunningState(workspacePath, pm2List);
             status.runningServices =
               (runningState?.services?.length ?? 0) + (runningState?.orchestrators?.length ?? 0);
 
-            // Sync state: worst-case classification + any repo pending validation.
-            const wsState = await loadWorkspaceState(workspacePath);
-            const repoStates = Object.values(wsState.repos);
-            status.syncStatus = worstSyncStatus(repoStates);
-            status.pendingValidation = repoStates.some((r) => r.pendingValidation);
+            if (wsState?.repos) {
+              const repoStates = Object.values(wsState.repos);
+              status.syncStatus = worstSyncStatus(repoStates);
+              status.pendingValidation = repoStates.some((r) => r.pendingValidation);
+            }
 
-            // Active AI assistant sessions
-            status.activeAssistants = await findActiveAssistants(workspacePath, ws.repos);
+            status.activeAssistants = activeAssistants;
           } catch {
-            // Leave defaults on any per-workspace failure so one bad repo doesn't
-            // fail the whole response.
+            // Leave defaults on any per-workspace failure so one bad workspace
+            // (e.g. missing repos) doesn't fail the whole response.
           }
 
           return status;
-        })
+        },
       );
 
       // Keyed by branchName to match how the GUI looks up a workspace.
