@@ -240,7 +240,7 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
           const place = { left: 'agents' in n && n.agents ? now + 12 : slot(i), width: Math.max(96, beyond * (i ? 0.36 : 0.4)), top: base - 46, height: 34 };
           return 'asks' in n
             ? <Ahead key={n.id} title={heldQuestion(n, shortTitle)} held={n.id} on={selected === `held:${n.id}`} yours style={place} onOpen={() => onSelect(`held:${n.id}`)} />
-            : <Ahead key={n.id} title={`${n.yours ? 'Your turn: ' : ''}${shortTitle(n.title)}`} full={fullTitle(n.title)} yours={n.yours} style={place} onOpen={(from) => onOpenStep(goal.id, n.id, from)} />;
+            : <Ahead key={n.id} title={`${n.yours ? 'Your turn: ' : ''}${shortTitle(n.title)}`} full={fullTitle(n.title)} yours={n.yours} now={Boolean(n.agents)} style={place} onOpen={(from) => onOpenStep(goal.id, n.id, from)} />;
         })}
         {agents.length > 0 && (
           <span className="absolute flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-card px-1 text-xs font-medium" style={wide ? { left: now, top: base } : { right: 0, top: base }}>
@@ -254,7 +254,7 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
             Your turn: {heldQuestion(held, shortTitle)}
           </button>
         ) : later && (
-          <button type="button" title={fullTitle(later.title)} onClick={(event) => onOpenStep(goal.id, later.id, event.currentTarget)} className={cn('absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', later.yours ? 'text-state-needs' : 'text-muted-foreground')} style={{ top: base + (bent ? 32 : 16) }}>
+          <button type="button" data-now={later.agents ? '' : undefined} title={fullTitle(later.title)} onClick={(event) => onOpenStep(goal.id, later.id, event.currentTarget)} className={cn('absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', later.yours ? 'text-state-needs' : 'text-muted-foreground')} style={{ top: base + (bent ? 32 : 16) }}>
             {later.yours ? 'Your turn: ' : later.agents ? 'Now: ' : 'Next: '}{shortTitle(later.title)}
           </button>
         )}
@@ -264,11 +264,12 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
 });
 
 /** What stands at the road ahead: the next step, or a question to answer. */
-function Ahead({ title, full = title, yours, held, on, style, onOpen }: { title: string; full?: string; yours?: boolean; held?: string; on?: boolean; style: CSSProperties; onOpen: (from: HTMLElement) => void }) {
+function Ahead({ title, full = title, yours, now, held, on, style, onOpen }: { title: string; full?: string; yours?: boolean; now?: boolean; held?: string; on?: boolean; style: CSSProperties; onOpen: (from: HTMLElement) => void }) {
   return (
     <button
       type="button"
       title={full}
+      data-now={now ? '' : undefined}
       data-surprise={held && `held:${held}`}
       aria-pressed={on}
       onClick={(event) => onOpen(event.currentTarget)}

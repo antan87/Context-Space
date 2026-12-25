@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { RoadGoal, RoadHeld, RoadStep, RoadSurprise, RoadsView as Roads } from '../../../../../src/shared/roads.js';
-import { checkpoint, planFile, step as planStep } from '../../../../e2e/planData.ts';
+import { checkpoint, decision, planFile, step as planStep, whatsNew } from '../../../../e2e/planData.ts';
 import { answerRequests, Refusal, show, type ScreenRequest } from '../../../test-support/screen.js';
 import { BoardSection } from '../BoardSection.js';
 import { roadsKey } from './roadsKey.js';
@@ -22,7 +22,7 @@ let sent: Array<Pick<ScreenRequest, 'path' | 'body'>>;
 beforeEach(() => { sent = []; });
 
 /** A Board on a plan with these roads. Answering a surprise takes it off, as the server would. */
-function showBoard(first: Roads, refuse?: Refusal, recent?: () => object) {
+function showBoard(first: Roads, refuse?: Refusal, recent?: () => object, more: Parameters<typeof answerRequests>[0] = {}, width?: number) {
   let now = first;
   const answer = ({ path, body }: ScreenRequest) => {
     sent.push({ path: path.split('/').pop()!, body });
@@ -40,8 +40,10 @@ function showBoard(first: Roads, refuse?: Refusal, recent?: () => object) {
     '/api/workspace/demo/roads/ask-first': answer,
     '/api/workspace/demo/plan/drafts': { drafts: [], identical: 0 },
     ...(recent ? { '/api/workspace/demo/recent-commits': recent } : {}),
+    ...more,
   });
-  client = show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');
+  const board = <BoardSection workspaceId="demo" active panelActions={<button type="button" className="size-7">x</button>} />;
+  client = show(width ? <div style={{ width, height: 700 }}>{board}</div> : board, '/workspaces/demo/board');
 }
 
 describe('the roads on the Board', () => {
@@ -174,6 +176,80 @@ describe('the roads on the Board', () => {
     await page.getByTestId('roads').getByRole('button', { name: 'Goal a', exact: true }).click();
     for (const button of corner) await expect.element(button.first()).toBeVisible();
   });
+
+  const assigned = { '/api/workspace/demo/work': {
+    guidance: { version: 1, revision: 1, workType: 'feature', size: 'standard', assignment: { stage: 'implement', objective: 'Export the reports', expectedOutput: '', stopCondition: '' }, documents: [] },
+    lifecycle: null, assignment: '', sharedDocuments: [],
+  } };
+
+  it('has no bars above the roads, and what they held is an icon away', async () => {
+    showBoard(roads([goal('a')]), undefined, undefined, assigned);
+    await expect.element(headline).toBeVisible();
+    const top = page.css('[data-board-pane]').element().getBoundingClientRect().top;
+    expect(headline.element().getBoundingClientRect().top - top).toBeLessThan(20);
+    expect(page.getByTestId('board-now-line').query()).toBeNull();
+    expect(page.getByTestId('assignment-card').query()).toBeNull();
+    expect(page.getByRole('button', { name: 'Board index' }).query()).toBeNull();
+    await expect.element(page.getByRole('button', { name: 'Board history' })).toBeVisible();
+
+    const assignment = page.getByRole('button', { name: 'Assignment', exact: true });
+    await assignment.click();
+    await expect.element(page.getByTestId('assignment-panel')).toMatchTextContent('Export the reports');
+    await userEvent.keyboard('{Escape}');
+    expect(page.getByTestId('assignment-panel').query()).toBeNull();
+    await expect.element(assignment).toHaveFocus();
+  });
+
+  it('opens its index from the search, gives the keyboard back to it, and has the search in a goal too', async () => {
+    showBoard(roads([goal('a')]));
+    const search = page.getByRole('button', { name: 'Search the board' });
+    await search.click();
+    await expect.element(page.getByRole('navigation', { name: 'Board index' }).getByRole('searchbox')).toHaveFocus();
+    await page.getByRole('button', { name: 'Board index' }).click();
+    await expect.element(search).toHaveFocus();
+    await page.getByTestId('roads').getByRole('button', { name: 'Goal a', exact: true }).click();
+    await search.click();
+    await expect.element(page.getByRole('navigation', { name: 'Board index' }).getByRole('searchbox')).toHaveFocus();
+  });
+
+  it('goes from Now to the step an agent is on', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => goal(`g${i}`));
+    showBoard(roads([...many, goal('a', { next: [{ id: 'a9', title: 'Write the export', agents: ['claude'] }] })]));
+    const step = page.getByRole('button', { name: 'Write the export', exact: true });
+    await expect.element(step).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Now: Write the export' }).click();
+    await expect.element(step).toHaveFocus();
+    await expect.element(step).toBeInViewport();
+  });
+
+  // All the icons there can be at once: a question of the plan, the assignment, news, search and history
+  const everything = {
+    ...assigned,
+    '/api/workspace/demo/news': () => whatsNew({ plan: { items: [{ kind: 'step-done', text: 'Step a1', at: ago(1) }], more: 0 } as never }),
+    '/api/workspace/demo/plan': { ...planFile({ checkpoints: [checkpoint('a', { steps: [planStep('a9')], decisions: [decision('Which one?')] })] }), store: 'database', dbId: 'db', revision: 1 },
+  };
+  for (const width of [380, 540, 600, 660, 1000]) {
+    it(`keeps its words clear of the icons at ${width}`, async () => {
+      const finished = Array.from({ length: 28 }, (_, i) => done(`s${i}`, 160 - i));
+      const surprises = Array.from({ length: 12 }, (_, i) => dropped(String(i), 'a', 100 - i));
+      showBoard(roads([goal('a', { finished })], surprises, { held: [wants('h1', 'a')] }), undefined, undefined, everything, width);
+      await expect.element(headline).toMatchTextContent('1 question for you, 28 steps finished, 12 surprises');
+      await expect.element(page.getByRole('button', { name: 'Assignment', exact: true })).toBeVisible();
+      const icons = [...page.getByTestId('roads-tools').element().querySelectorAll('button')].map((b) => [b.getAttribute('aria-label') ?? b.textContent, b.getBoundingClientRect()] as const);
+      expect(icons.map(([name]) => name)).toEqual(['1 question waits', 'Assignment', "What's new: 1 change since you looked", 'Search the board', 'Board history', 'x']);
+      const words = [...page.getByTestId('roads').element().querySelectorAll('header h2, header p')].flatMap((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return [...range.getClientRects()];
+      });
+      const handle = page.getByRole('slider', { name: 'Go back in time' }).element().getBoundingClientRect();
+      const hit = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      for (const [name, icon] of icons) {
+        expect(words.some((line) => hit(line, icon)), `${name} over the words`).toBe(false);
+        expect(hit(handle, icon), `${name} over the time line`).toBe(false);
+      }
+    });
+  }
 
   it('shows the cards for a plan without a history', async () => {
     answerRequests({ '/api/workspace/demo/plan': planFile({ checkpoints: [checkpoint('a')] }) });

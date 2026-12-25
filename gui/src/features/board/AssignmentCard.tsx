@@ -1,15 +1,16 @@
 /**
  * The Assignment card at the top of the Board overview, under the Now line: the assignment's description and the specs sent with it.
- * Compact by default (one line); pressing it opens a panel over the top of the stage to read and edit the description and to add a spec
- * (pasted text, or a Markdown/text file read in the browser). File: gui/src/features/board/AssignmentCard.tsx
+ * Compact by default (one line, or on the roads one icon in the corner); pressing it opens a panel over the top of the stage to read and
+ * edit the description and to add a spec (pasted text, or a Markdown/text file read in the browser).
  *
  * Everything typed is kept: the description draft per workspace and device, the Add spec form per window (pasted text may be sensitive),
  * and both are written as they are typed, never from an effect that follows the saved data. The state lives here, not in the panel, so
  * closing the panel, stepping into an Area or a guidance refetch leaves it alone.
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, Plus, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ClipboardList, FileText, Plus, X } from 'lucide-react';
 
 import { Button, IconButton, Input, Textarea } from '../../design/index.js';
 import { apiFetch, ApiError } from '../../lib/api/client.js';
@@ -48,10 +49,12 @@ export interface AssignmentCardProps {
   /** The existing Overview shortcut can reveal the panel when there is no compact row. */
   openEmptyAssignment: boolean;
   fallbackFocus: { readonly current: HTMLElement | null };
+  /** Shown as an icon in this place instead of as a row. Null while that place is not drawn. */
+  corner?: HTMLElement | null;
   onOpenSource: (doc: WorkDocument, from: HTMLElement | null) => void;
 }
 
-export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden = false, readerOpen, openEmptyAssignment, fallbackFocus, onOpenSource }: AssignmentCardProps) {
+export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden = false, readerOpen, openEmptyAssignment, fallbackFocus, corner, onOpenSource }: AssignmentCardProps) {
   const queryClient = useQueryClient();
   const panelId = useId();
   const queryKey = ['workspace-work', workspaceId];
@@ -330,20 +333,25 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
   const showRow = hasAssignmentContent(view) || pending;
 
   if (!showRow && !open) return null;
+  const inCorner = corner !== undefined;
+  const opens = {
+    ref: cardButton, 'data-testid': 'assignment-card-main', 'aria-expanded': open, 'aria-controls': open ? panelId : undefined,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => (open ? closePanel() : openPanel(event.currentTarget)),
+  } as const;
 
   return (
     <div className={cn('relative z-20 shrink-0', hidden && 'invisible')} inert={hidden ? true : undefined} data-testid="assignment-card-wrap">
-      {showRow && (
+      {showRow && corner && createPortal(
+        <IconButton {...opens} label={pending ? 'Assignment. Unsaved edits' : 'Assignment'} className="relative" icon={<><ClipboardList aria-hidden="true" />{pending && <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning" />}</>} />,
+        corner,
+      )}
+      {showRow && !inCorner && (
         <div role="region" aria-label="Assignment" data-testid="assignment-card" className="@container flex h-9 shrink-0 items-center gap-1 border-b border-border/50 bg-background px-2">
           <button
-            ref={cardButton}
+            {...opens}
             type="button"
-            data-testid="assignment-card-main"
             title="What the AI is asked to do"
-            aria-expanded={open}
-            aria-controls={open ? panelId : undefined}
             aria-label={`Assignment: ${view.hasDescription ? view.firstLine : 'No description yet'}${pending ? '. Unsaved edits' : ''}`}
-            onClick={(event) => (open ? closePanel() : openPanel(event.currentTarget))}
             className={cn(PART, 'min-w-0 flex-1 shrink justify-start gap-2 overflow-hidden')}
           >
             <span className="shrink-0 font-semibold text-foreground">Assignment</span>
@@ -400,7 +408,7 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
           aria-label="Assignment details"
           data-testid="assignment-panel"
           onKeyDown={onPanelKeyDown}
-          className="absolute inset-x-2 top-full mt-1 max-h-[min(34rem,calc(100vh-10rem))] space-y-4 overflow-y-auto rounded-lg border border-border bg-background p-4 text-sm shadow-lg outline-none"
+          className={cn('absolute top-full max-h-[min(34rem,calc(100vh-10rem))] space-y-4 overflow-y-auto rounded-lg border border-border bg-background p-4 text-sm shadow-lg outline-none', inCorner ? 'right-2 mt-10 w-[min(44rem,calc(100%-1rem))]' : 'inset-x-2 mt-1')}
         >
           <header className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-foreground">Assignment</h2>

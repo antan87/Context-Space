@@ -3,7 +3,7 @@
  * name and the tooltip stay, and the pane icons and Close are never pushed out.
  */
 
-import { Code2, ListPlus, Plus, StickyNote } from 'lucide-react';
+import { CircleHelp, Code2, ListPlus, Plus, StickyNote } from 'lucide-react';
 import { Button, IconButton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { filesChangedText } from '../changes/changeSummary.js';
@@ -97,5 +97,17 @@ export function AddStepButton({ onPress }: { onPress: () => void }) {
         <span>Step</span>
       </Button>
     </>
+  );
+}
+
+export const questionsWait = (n: number) => (n === 1 ? '1 question waits' : `${n} questions wait`);
+
+/** The questions of the plan that wait for the person, on the roads: an icon and how many. */
+export function QuestionsButton({ waiting, onPress }: { waiting: number; onPress: () => void }) {
+  const label = questionsWait(waiting);
+  return (
+    <button type="button" data-testid="board-now-question" onClick={onPress} aria-label={label} title={label} className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-md px-1 text-xs font-medium text-warning-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring">
+      <CircleHelp aria-hidden="true" className="size-3.5 shrink-0" />{waiting}
+    </button>
   );
 }

@@ -9,9 +9,10 @@ import { IconButton } from '../../../design/index.js';
 import type { AskFirstKind, RoadHeld, RoadSurprise, RoadsView as Roads } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { useAnswerHeld } from '../../plan/heldChange.js';
+import { moveMs } from '../canvasView.js';
 import { useLayoutElementSize } from '../useLayoutElementSize.js';
 import { AskFirstPanel, type AskFirst } from './AskFirst.js';
-import { opens } from './goalArea.js';
+import { goalArea, opens } from './goalArea.js';
 import { HeldCard } from './HeldCard.js';
 import { RoadLane, type OpenStep, type RoadRoom } from './RoadLane.js';
 import { bigAt, passedAt, roadMoments } from './roadReplay.js';
@@ -37,6 +38,8 @@ export interface RoadsViewProps {
   merged: ReadonlySet<string> | null;
   /** Every goal of the plan, for the ones with no road and for a goal a step went to. */
   goals: ReadonlyArray<{ id: string; title: string; done: boolean }>;
+  /** Who said they work on the step an agent is on, and when: "Claude · 5 min ago". */
+  workedOn?: string;
   readOnly: boolean;
   onOpenGoal: (goal: string, from: HTMLElement) => void;
   onOpenStep: OpenStep;
@@ -44,7 +47,7 @@ export interface RoadsViewProps {
   onAsk?: (text: string) => void;
 }
 
-export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: inMain, goals, readOnly, onOpenGoal, onOpenStep, onAsk }: RoadsViewProps) {
+export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: inMain, goals, workedOn, readOnly, onOpenGoal, onOpenStep, onAsk }: RoadsViewProps) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const size = useLayoutElementSize(container);
   const wide = size.width >= WIDE;
@@ -164,6 +167,13 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
     const { length } = roads.held;
     select(`held:${roads.held[(roads.held.indexOf(held!) + by + length) % length]!.id}`);
   };
+  // Where an agent is at work: Now, on the time line, goes there.
+  const work = useMemo(() => roads.goals.flatMap((g) => g.next.filter((n) => n.agents?.length).map((n) => ({ goal: g.id, title: n.title })))[0], [roads.goals]);
+  const goToWork = () => {
+    const lane = container?.querySelector<HTMLElement>(`[data-id="${CSS.escape(goalArea(work!.goal))}"]`);
+    lane?.scrollIntoView({ block: 'center', behavior: moveMs(1) ? 'smooth' : 'auto' });
+    (lane?.querySelector<HTMLElement>('[data-now]') ?? lane?.querySelector<HTMLElement>('[data-card-main]'))?.focus({ preventScroll: true });
+  };
   const surprised = surprise && roads.goals.find((g) => g.id === surprise.goal);
   // In a low window the panel takes the room the bend stood in, so the roads move to it.
   const about = surprise || held ? selected : undefined;
@@ -175,18 +185,18 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
 
   return (
     <div ref={setContainer} data-testid="roads" className="@container/roads flex h-full min-h-0 flex-col">
-      <header className="px-4 pt-2.5 @min-[51.25rem]/roads:px-6">
-        <h2 ref={titleRef} tabIndex={-1} aria-live={replay.playing ? 'off' : 'polite'} className={cn('pr-16 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg', played && 'truncate')}>{title}</h2>
+      <header className="px-4 pt-2.5 pb-1 @min-[40rem]/roads:pb-0 @min-[51.25rem]/roads:px-6">
+        <h2 ref={titleRef} tabIndex={-1} aria-live={replay.playing ? 'off' : 'polite'} className={cn('pr-32 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg @min-[40rem]/roads:pr-56', played && 'truncate')}>{title}</h2>
         <div className="mt-0.5 flex items-start gap-1.5">
           {moments.length > 0 && <IconButton label={replay.playing ? 'Pause' : 'Replay'} size="xs" icon={replay.playing ? <Pause /> : <Play />} onClick={replay.toggle} className="-ml-1" />}
           {/* The words change while the roads are played, and their height does not. */}
-          <p className={cn('min-h-11 min-w-0 py-0.5 text-sm leading-5 text-muted-foreground @min-[30rem]/roads:min-h-6', played && 'line-clamp-2 @min-[30rem]/roads:line-clamp-1')}>{line}</p>
+          <p className={cn('min-h-11 min-w-0 py-0.5 pr-28 text-sm leading-5 text-muted-foreground @min-[30rem]/roads:min-h-6 @min-[40rem]/roads:pr-0', played && 'line-clamp-2 @min-[30rem]/roads:line-clamp-1')}>{line}</p>
         </div>
         {heldError && <p role="alert" className="pb-1 text-sm text-destructive-foreground">{heldError.message}</p>}
       </header>
       {width > 0 && (
         <div ref={pane} data-replay={played || undefined} style={{ '--now': scale.right } as CSSProperties} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 @min-[51.25rem]/roads:px-6">
-          {roads.goals.length > 0 && <Axis scale={scale} replay={replay} small={!small.length ? '' : big.length ? plural(small.length, 'small one', 'small ones') : small.length > 1 ? 'See them' : 'See it'} on={selected === 'small'} onSmall={() => select('small')} />}
+          {roads.goals.length > 0 && <Axis scale={scale} replay={replay} work={work && { label: `Now: ${shortTitle(work.title)}${workedOn ? `, ${workedOn}` : ''}`, onGo: goToWork }} small={!small.length ? '' : big.length ? plural(small.length, 'small one', 'small ones') : small.length > 1 ? 'See them' : 'See it'} on={selected === 'small'} onSmall={() => select('small')} />}
           <ul aria-label="The goals and how they went">
             {roads.goals.map((goal) => {
               const own = byGoal.get(goal.id);
@@ -263,7 +273,7 @@ function selectedOf(chosen: string | null | undefined, big: readonly RoadSurpris
 const HANDLE = 8;
 
 /** The days, and the handle that takes the roads back in time. */
-function Axis({ scale, replay, small, on, onSmall }: { scale: RoadScale; replay: Replay; small: string; on: boolean; onSmall: () => void }): ReactNode {
+function Axis({ scale, replay, work, small, on, onSmall }: { scale: RoadScale; replay: Replay; work?: { label: string; onGo: () => void }; small: string; on: boolean; onSmall: () => void }): ReactNode {
   const { passed, walk, moveTo } = replay;
   const onKeyDown = (event: KeyboardEvent) => {
     const by = event.key === 'ArrowLeft' || event.key === 'ArrowDown' || event.key === 'PageUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'PageDown' ? 1 : 0;
@@ -279,7 +289,9 @@ function Axis({ scale, replay, small, on, onSmall }: { scale: RoadScale; replay:
           <span key={tick.at} className="road-moves road-day absolute bottom-1 -translate-x-1/2 whitespace-nowrap tabular-nums" style={{ left: tick.x, '--x': tick.x } as CSSProperties}>{tick.label}</span>
         ))}
         {passed === null
-          ? <span className="absolute bottom-1 -translate-x-1/2 font-medium text-state-ai" style={{ left: scale.right }}>Now</span>
+          ? work
+            ? <button type="button" title={work.label} aria-label={work.label} onClick={work.onGo} className="absolute bottom-0 min-h-6 -translate-x-1/2 rounded-sm px-1 font-medium text-state-ai underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" style={{ left: scale.right }}>Now</button>
+            : <span className="absolute bottom-1 -translate-x-1/2 font-medium text-state-ai" style={{ left: scale.right }}>Now</span>
           : <button type="button" onClick={() => moveTo(scale.right)} className="absolute bottom-0 min-h-6 -translate-x-1/2 rounded-sm px-1 underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" style={{ left: scale.right }}>Now</button>}
         <span aria-hidden="true" hidden={passed === null} className="road-moves road-time pointer-events-none absolute bottom-1 left-0 w-32 text-center"><span className="road-time-words font-medium whitespace-nowrap text-state-ai tabular-nums" /></span>
         <input

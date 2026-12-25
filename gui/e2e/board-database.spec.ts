@@ -1592,6 +1592,11 @@ test('the roads: an agent leaves the plan, the user puts it back, and from then 
   const headline = roads.getByRole('heading', { level: 2 });
   await expect(headline).toContainText('1 surprise');
   await expect(roads).toContainText('The export is fast enough without it.');
+  // No bars above them: what is needed now and then is in the corner
+  await expect(page.getByTestId('board-now-line')).toHaveCount(0);
+  await page.getByTestId('roads-tools').getByRole('button', { name: 'Board history' }).click();
+  await expect(page.getByTestId('board-history-popover')).toContainText('Finished lately');
+  await page.keyboard.press('Escape');
   await roads.getByRole('switch', { name: 'Ask me before steps are dropped' }).click();
   await expect(roads.getByRole('switch', { name: 'Ask me before steps are dropped' })).toBeChecked();
   await roads.getByRole('button', { name: 'Put it back' }).click();

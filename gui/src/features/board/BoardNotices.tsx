@@ -22,9 +22,12 @@ interface BoardPart {
   query: { error: unknown; refetch: () => unknown };
 }
 
-/** `besideIcons`: the pane's own icons stand over the right end of the line while there is nothing else on the Board. */
-export function BoardNotices({ parts, hasAreas, besideIcons }: { parts: BoardPart[]; hasAreas: boolean; besideIcons: boolean }) {
-  const loading = parts.filter((part) => part.loading);
+/**
+ * `besideIcons`: the pane's own icons stand over the right end of the line while there is nothing else on the Board. `quiet`: only what
+ * failed is said, for a view that shows nothing of what is still loading and would only be pushed down.
+ */
+export function BoardNotices({ parts, hasAreas, besideIcons, quiet }: { parts: BoardPart[]; hasAreas: boolean; besideIcons: boolean; quiet: boolean }) {
+  const loading = quiet ? [] : parts.filter((part) => part.loading);
   const problems = parts.filter((part) => part.failed);
   if (problems.length === 0 && !(loading.length > 0 && hasAreas)) return null;
   return (
