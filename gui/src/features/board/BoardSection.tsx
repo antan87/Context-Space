@@ -771,12 +771,13 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const paneCorner = onRoads ? (
     // Review stands in the menu, and a note goes into a goal, where the button is too.
     <div data-testid="roads-tools" className="absolute right-2 top-2 z-10 flex flex-col-reverse items-end gap-x-2 @min-[40rem]:flex-row @min-[40rem]:items-center">
-      <div className="flex items-center gap-0.5 text-muted-foreground">
+      {/* Not before the roads are there: without them these stand on the line above the cards, and a list opened here would close. */}
+      {showsRoads && <div className="flex items-center gap-0.5 text-muted-foreground">
         {backOnBoard && <IconButton data-testid="board-back-button" label={`Back to ${backOnBoard.label}`} shortcut="Alt+←" icon={<ChevronLeft aria-hidden="true" />} onClick={backOnBoard.onBack} />}
         {nowParts.waiting > 0 && <QuestionsButton waiting={nowParts.waiting} onPress={goToQuestion} />}
         <span ref={setCorner} className="contents" />
         <BoardTools {...tools} searchRef={searchRef} />
-      </div>
+      </div>}
       {paneIcons}
     </div>
   ) : (

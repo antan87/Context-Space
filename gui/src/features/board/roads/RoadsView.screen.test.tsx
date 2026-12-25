@@ -251,6 +251,36 @@ describe('the roads on the Board', () => {
     });
   }
 
+  it('offers the history only where it stays, so a list opened while the roads are read does not close', async () => {
+    let answer!: (roads: null) => void;
+    const waiting = new Promise<null>((resolve) => { answer = resolve; });
+    const read = vi.fn(async () => ({ roads: await waiting }));
+    showBoard(roads([goal('a')]), undefined, undefined, { '/api/workspace/demo/roads': read });
+    await expect.element(page.getByRole('button', { name: 'x', exact: true })).toBeVisible();
+    await expect.poll(() => read.mock.calls.length).toBeGreaterThan(0);
+    await expect.element(page.getByTestId('roads-tools')).toBeInTheDocument();
+    expect(page.getByRole('button', { name: 'Board history' }).query()).toBeNull();
+    answer(null);
+    await expect.element(page.getByTestId('board-now-line').getByRole('button', { name: 'Board history' })).toBeVisible();
+  });
+
+  it('keeps the cards, and a list opened over them, while roads that could not be read are read again', async () => {
+    let held = false;
+    const read = vi.fn(() => held ? new Promise<never>(() => {}) : new Refusal(500, { error: 'Not now.' }));
+    showBoard(roads([goal('a')]), undefined, undefined, { '/api/workspace/demo/roads': read, '/api/workspace/demo/board/history': { finished: [], entries: [] } });
+    const line = page.getByTestId('board-now-line');
+    await expect.element(line, { timeout: 5000 }).toBeVisible();
+    await line.getByRole('button', { name: 'Board history' }).click();
+    const history = page.getByRole('dialog', { name: 'Board history' });
+    await expect.element(history).toBeVisible();
+    held = true;
+    void client.invalidateQueries({ queryKey: roadsKey('demo') });
+    await expect.poll(() => client.getQueryState(roadsKey('demo'))?.status).toBe('pending');
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    await expect.element(line).toBeVisible();
+    await expect.element(history).toBeVisible();
+  });
+
   it('shows the cards for a plan without a history', async () => {
     answerRequests({ '/api/workspace/demo/plan': planFile({ checkpoints: [checkpoint('a')] }) });
     show(<BoardSection workspaceId="demo" active />, '/workspaces/demo/board');

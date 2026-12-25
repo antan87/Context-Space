@@ -145,8 +145,11 @@ export function useBoardSources({ workspaceId, workspaceName, active, readOnly }
 
   return {
     plan, planView, clock, guidance, newsView, boardNewsView, knowledgeEntries, knowledgeNews, board, commitNotes, workspaceFiles,
-    /** The goals as roads; null for a plan without a history, undefined until read. A failed read shows the cards. */
-    roads: roadsQuery.isError && !roadsQuery.data ? null : roadsQuery.data, merged,
+    /**
+     * The goals as roads; null for a plan without a history, undefined until read. A failed read shows the cards, and they stay while it is
+     * read again: the query itself is pending then, as if it had never been asked.
+     */
+    roads: roadsQuery.data ?? (roadsQuery.isFetched ? null : undefined), merged,
     changes, codeOpen, areas, showArchived, setShowArchived,
     parts, loading, problems, areasLoading,
     /** The files, the document list or the pictures of the repositories were not read yet. */
