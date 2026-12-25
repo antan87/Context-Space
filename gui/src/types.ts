@@ -56,33 +56,6 @@ export type WorkroomStatus =
   | { mode: 'host'; roomId: string; name: string; url: string; localWorkspaceId: string; certificateFingerprint: string; snapshot: WorkroomSnapshot }
   | { mode: 'guest'; roomId: string; name?: string; url: string; status: 'pending' | 'accepted' | 'rejected'; connection?: 'connected' | 'disconnected' | 'revoked'; memberId?: string; localWorkspaceId?: string; snapshot?: WorkroomSnapshot };
 
-export interface WorkspaceStreamMessage {
-  id?: string;
-  timestamp?: string;
-  harness?: string;
-  author?: string;
-  message?: string;
-  content?: string;
-  stepId?: string;
-  evidence?: string;
-  status?: string;
-  confirmedBy?: string;
-  confirmedAt?: string;
-  stepProposal?: {
-    stepId?: string;
-    status?: string;
-    evidence?: string;
-    revision?: number;
-    updatedAt?: string;
-    [key: string]: unknown;
-  } | null;
-  syncError?: string | null;
-  type?: string;
-  artifacts?: Array<{ title: string; path: string; summary?: string }>;
-  targetHarness?: string;
-  [key: string]: unknown;
-}
-
 export interface WorkspaceSyncResult {
   repoName: string;
   success: boolean;
@@ -93,31 +66,6 @@ export interface WorkspaceSyncResult {
 
 /** An agent's question to the user, and the workspace it was asked in (GET /api/attention). */
 export type InputRequest = OpenRequest & { workspaceId: string };
-
-export interface WorkspaceStreamResponse {
-  workspaceId: string;
-  messages: WorkspaceStreamMessage[];
-  workflowProgress?: {
-    workflowId?: string;
-    version?: string;
-    revision?: number;
-    steps: Array<{
-      stepId: string;
-      status: string;
-      evidence?: string;
-      revision: number;
-      updatedAt?: string;
-    }>;
-  } | null;
-  isRemoteActive: boolean;
-  remoteStatus: {
-    roomId: string;
-    url?: string;
-    name?: string;
-  } | null;
-  isLegacy?: boolean;
-  ledgerPath?: string;
-}
 
 export type WorkspaceRepoVerification = WorkspaceVerificationReport['repos'][number] & {
   freshness: 'fresh' | 'stale' | 'unknown';

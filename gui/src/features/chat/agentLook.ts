@@ -7,17 +7,6 @@ import {
   type RoomParticipantSnapshot,
 } from '../../../../src/agent/conversation-types.js';
 
-/** The tile of each agent's sign and the stripe of its replies. The colours are its own, so they stay the same in every palette. */
-const LOOKS: Record<string, { tile: string; stripe: string }> = {
-  claude: { tile: 'bg-agent-claude text-agent-claude-mark', stripe: 'border-l-agent-claude' },
-  codex: { tile: 'bg-agent-codex text-agent-codex-mark', stripe: 'border-l-agent-codex' },
-};
-const PLAIN = { tile: 'bg-card text-foreground ring-1 ring-inset ring-border', stripe: 'border-l-border-hover' };
-
-export function agentLook(agent: string): { tile: string; stripe: string } {
-  return (Object.hasOwn(LOOKS, agent) ? LOOKS[agent] : undefined) ?? PLAIN;
-}
-
 export interface AccessLook {
   words: string;
   /** What it means, as a sentence about the agent. */

@@ -43,7 +43,7 @@ import { answerChatQuestionsInPlan } from './plan/plan-questions.js';
 import { applyForApp, planDbParts, readPlanDb } from './plan/plan-db-app.js';
 import { changePlan } from './plan/plan.js';
 import { generateContextFiles } from '../generators/index.js';
-import { dbFilePath, getItem, ID_PATTERN, listBackups, listBlocks, maybeBackup, WorkspaceDbError } from './workspace-db/index.js';
+import { dbFilePath, getItem, listBackups, listBlocks, maybeBackup, WorkspaceDbError } from './workspace-db/index.js';
 import { dbPollToken } from './board/screen-events.js';
 import { renderPlanFileInstructions } from './plan/plan-file-text.js';
 import { askCommand } from '../commands/ask.js';
@@ -981,10 +981,9 @@ describe('moved CLI and MCP entry points', () => {
     const feature = (await loadFeatureConfig(root))!;
     const rendered = await buildContextContent({ feature, repos: [], analysis: new Map() });
     const moved = rendered.match(/## Plan[\s\S]*?(?=\n\n## Where to look)/)![0];
-    expect(Buffer.byteLength(moved)).toBeLessThanOrEqual(2100); // DB4c: 2012 bytes now (1355 before the op shapes, +657 on purpose so an AI need not learn them from refusals); about 100 bytes of room
+    // Every session reads this. How to write a change is in `ctxspace plan apply --help`.
+    expect(Buffer.byteLength(moved)).toBeLessThanOrEqual(1000);
     expect(moved).toMatch(/ctxspace plan.*ctxspace plan apply/s);
-    const example = JSON.parse(moved.match(/ctxspace plan apply '({[^\n]+})'/)![1]!);
-    expect(example.ops[0]).toEqual({ op: 'tick', id: expect.stringMatching(ID_PATTERN) });
     await closeAppDb(root);
     await restoreWorkspace(root, archive, { by: 'user' });
     expect(await buildContextContent({ feature, repos: [], analysis: new Map() })).toContain(renderPlanFileInstructions());

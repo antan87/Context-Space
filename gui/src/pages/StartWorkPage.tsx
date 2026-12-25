@@ -70,8 +70,6 @@ import { isLibrarySkill, skillStatus, toggleSkill, type SkillChoice } from '../f
 /** Sentinel select value for ad-hoc repo picking. */
 const AD_HOC = '__ad-hoc__';
 
-const isVsCode = new URLSearchParams(window.location.search).get('env') === 'vscode';
-
 /** The card the form's main steps sit in: the same as the cards on the Overview. */
 const FORM_CARD = 'rounded-xl border border-border bg-card px-4 py-3 shadow-xs';
 
@@ -808,8 +806,6 @@ export function StartWorkPage() {
               {displayedProgress.workspacePath && (
                 <WorkspaceLauncher
                   workspaceId={displayedProgress.workspaceId}
-                  workspacePath={displayedProgress.workspacePath}
-                  isVsCode={isVsCode}
                   className="w-full min-w-0 whitespace-normal sm:w-auto"
                 />
               )}

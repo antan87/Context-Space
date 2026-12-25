@@ -152,8 +152,12 @@ export function registerDeliveryRoutes(app: Hono): void {
   app.post('/api/workspace/:id/finish', async (c) => {
     try {
       const body = await c.req.json().catch(() => null) as {
-        message?: unknown; skipPush?: unknown; createPrs?: unknown; overrideReason?: unknown; dryRun?: unknown;
+        message?: unknown; skipPush?: unknown; createPrs?: unknown; overrideReason?: unknown; dryRun?: unknown; reviewed?: unknown;
       } | null;
+      const reviewed = body?.reviewed;
+      if (reviewed !== undefined && (!reviewed || typeof reviewed !== 'object' || Array.isArray(reviewed) || Object.values(reviewed).some((seen) => typeof seen !== 'string'))) {
+        return c.json({ error: '"reviewed" must map repository names to what a preview returned.' }, 400);
+      }
       const config = await loadConfig();
       const workspacePath = resolveWorkspacePath(config.workspacesDir, c.req.param('id'));
       const overrideReason = typeof body?.overrideReason === 'string' ? body.overrideReason : undefined;
@@ -163,6 +167,7 @@ export function registerDeliveryRoutes(app: Hono): void {
         createPrs: body?.createPrs === true,
         override: overrideReason !== undefined ? { reason: overrideReason } : undefined,
         dryRun: body?.dryRun === true,
+        reviewed: reviewed as Record<string, string> | undefined,
       });
       return c.json(report, report.blocked ? 409 : 200);
     } catch (error) {

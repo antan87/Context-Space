@@ -1,6 +1,8 @@
 /**
  * Guided finish: verification evidence → preview of remote effects → commit,
- * push and PR links per repository → cleanup readiness. Multi-repository Git
+ * push and PR links per repository → cleanup readiness. Finish opens after the
+ * preview and sends what it showed: a repository that changed since is refused,
+ * with nothing done in any of them. Multi-repository Git
  * effects are not atomic, so a partial run is shown as partial, recorded, and
  * resumed by finishing again; nothing already done is repeated.
  */
@@ -8,7 +10,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Flag } from 'lucide-react';
 
-import type { Feature, FinishReport } from '../../types.js';
+import type { Feature, FinishRepoReport as RepoFinishReport, FinishReport } from '../../types.js';
 import { Button } from '../../components/ui/button.js';
 import { Checkbox } from '../../components/ui/checkbox.js';
 import { Input } from '../../components/ui/input.js';
@@ -22,6 +24,31 @@ import { PlanFinishList } from '../plan/PlanFinishList.js';
 import { useFinishDraft } from './finishDraftStore.js';
 
 const MIN_REASON = 8;
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** What finishing would do in one repository, in words. */
+function plannedWork(repo: RepoFinishReport): string {
+  if (repo.skipped) return `skipped — ${repo.skipped}`;
+  const base = repo.baseBranch ? ` into ${repo.baseBranch}` : '';
+  return [
+    repo.wouldCommit ? `commit${repo.changedFiles ? ` ${count(repo.changedFiles, 'file')}` : ''} on ${repo.branch}` : null,
+    repo.wouldPush ? `push ${repo.branch} → ${(repo.pushUrls ?? [repo.remoteUrl]).map(remoteLabel).join(' and ')}` : null,
+    repo.prError ? `cannot tell whether there is a pull request — ${repo.prError}` : null,
+    repo.wouldOpenPr ? `open a pull request${base}` : repo.prUrl || repo.prError ? null : repo.compareUrl ? 'PR link' : null,
+    repo.error ?? null,
+  ].filter(Boolean).join('; ') || 'nothing to do';
+}
+
+function doneWork(repo: Pick<RepoFinishReport, 'committed' | 'commitHash' | 'pushed' | 'pushUnknown' | 'error' | 'prError' | 'skipped'>): string {
+  if (repo.skipped) return `skipped — ${repo.skipped}`;
+  return [
+    repo.committed ? `committed ${repo.commitHash ?? ''}`.trim() : null,
+    repo.pushed ? 'pushed' : null,
+    repo.pushUnknown ? `not known — ${repo.error}` : repo.error ? `failed — ${repo.error}` : null,
+    repo.prError ? `no pull request — ${repo.prError}` : null,
+  ].filter(Boolean).join(', ') || 'nothing to do';
+}
 
 interface Props {
   ws: Feature;
@@ -44,7 +71,7 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
   const setReason = (value: string) => patchDraft({ reason: value });
   const [busy, setBusy] = useState<null | 'verify' | 'preview' | 'finish'>(null);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<FinishReport | null>(null);
+  const [lookedAt, setPreview] = useState<(FinishReport & { withPrs: boolean; withMessage: boolean }) | null>(null);
   const [result, setResult] = useState<FinishReport | null>(null);
 
   const policy = progression.data;
@@ -53,7 +80,11 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
     ? lastFinish.data
     : null;
   const overrideReady = overriding && reason.trim().length >= MIN_REASON;
-  const canFinish = Boolean(policy) && (policy!.ready || overrideReady) && (!needsMessage || message.trim().length > 0);
+  // A preview for another choice about pull requests, or made before there was a commit message, shows other work than Finish would do.
+  const hasMessage = message.trim().length > 0;
+  const preview = lookedAt?.withPrs === createPrs && lookedAt.withMessage === hasMessage ? lookedAt : null;
+  const reviewed = Object.fromEntries((preview?.repos ?? []).flatMap((repo) => (repo.reviewed ? [[repo.name, repo.reviewed]] : [])));
+  const canPreview = Boolean(policy) && (policy!.ready || overrideReady) && (!needsMessage || hasMessage);
 
   const refresh = async () => {
     onGitChanged();
@@ -81,6 +112,7 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
       createPrs,
       overrideReason: !policy?.ready && overriding ? reason.trim() : undefined,
       dryRun,
+      ...(dryRun ? {} : { reviewed }),
     });
     setBusy(null);
     if (!outcome.ok) {
@@ -89,14 +121,15 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
       return;
     }
     if (dryRun) {
-      setPreview(outcome.data);
+      setPreview({ ...outcome.data, withPrs: createPrs, withMessage: hasMessage });
+      setResult(null);
       return;
     }
     setResult(outcome.data);
     setPreview(null);
     // What was typed is spent only by a finish that went through: a refused finish (blocked) or one where a repository failed
     // ("Finish again to retry what failed") keeps the message, the "Finish anyway" tick and its reason for the next try.
-    if (!outcome.data.blocked && outcome.data.repos.every((repo) => !repo.error)) patchDraft({ message: '', overriding: false, reason: '' });
+    if (!outcome.data.blocked && outcome.data.repos.every((repo) => !repo.error && !repo.prError)) patchDraft({ message: '', overriding: false, reason: '' });
     await refresh();
   };
 
@@ -116,12 +149,11 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
           <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
             {interrupted.repos.map((r) => (
               <li key={r.name}>
-                {r.name}: {r.commitHash ? `committed ${r.commitHash}` : r.committed ? 'committed' : 'not committed'}
-                {r.pushed ? ', pushed' : r.error ? `, failed — ${r.error}` : r.skipped ? ` (skipped: ${r.skipped})` : ''}
+                {r.name}: {doneWork(r)}
               </li>
             ))}
           </ul>
-          <p className="mt-1">Finishing again resumes from here; completed commits are not repeated.</p>
+          <p className="mt-1">Finishing again resumes from here; what is already done is not repeated.</p>
         </div>
       )}
 
@@ -180,12 +212,20 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
         <ul className="mb-3 space-y-1 font-mono text-[11px]" data-testid="finish-preview" aria-label="Finish preview">
           {preview.repos.map((r) => (
             <li key={r.name}>
-              {r.name}: {r.skipped ? `skipped — ${r.skipped}` : [
-                r.wouldCommit ? `commit on ${r.branch}` : null,
-                r.wouldPush ? `push ${r.branch} → ${remoteLabel(r.remoteUrl)}` : null,
-                r.compareUrl ? 'PR link' : null,
-                r.error ?? null,
-              ].filter(Boolean).join('; ') || 'nothing to do'}
+              {r.name}{r.headSha ? ` at ${r.headSha.slice(0, 7)}` : ''}: {plannedWork(r)}
+              {r.prUrl && <> · <a className="underline" href={r.prUrl} target="_blank" rel="noreferrer">pull request</a></>}
+              {r.baseMoved && (
+                <span className="block pl-3 text-muted-foreground">
+                  {r.baseBranch} has {count(r.baseMoved.commits, 'commit')} that this branch does not have
+                  {!r.baseMoved.files ? '. Whether they change the same files cannot be told here' : r.baseMoved.files.length > 0 && `, and changed ${r.baseMoved.files.length > 3
+                    ? `${count(r.baseMoved.files.length, 'file')} that you changed too` : `${r.baseMoved.files.join(', ')} too`}`}
+                </span>
+              )}
+              {r.baseUnread && (
+                <span className="block pl-3 text-muted-foreground">
+                  The remote gave no answer about {r.baseBranch}, so it may have newer commits
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -193,25 +233,25 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
 
       {result && (
         <div className="mb-3 space-y-1 text-xs" aria-live="polite" data-testid="finish-result">
-          {result.blocked ? (
+          {result.changedSince?.length ? (
+            <p role="alert" className="text-destructive-foreground">
+              {result.changedSince.join(' and ')} changed after you looked, so nothing was committed or pushed anywhere. Preview again to see what is there now.
+            </p>
+          ) : result.blocked ? (
             <p role="alert" className="text-destructive-foreground">Finish refused, nothing changed: {result.policy.blockers.join(' ')}</p>
           ) : (
             <>
               {result.override && <p className="text-amber-700">Finished anyway. Recorded reason: {result.override.reason}</p>}
               {result.repos.map((r) => (
                 <p key={r.name} className="font-mono text-[11px]">
-                  {r.name}: {r.skipped ? `skipped — ${r.skipped}` : [
-                    r.committed ? `committed ${r.commitHash ?? ''}`.trim() : null,
-                    r.pushed ? 'pushed' : null,
-                    r.error ? `failed — ${r.error}` : null,
-                  ].filter(Boolean).join(', ') || 'nothing to do'}
+                  {r.name}: {doneWork(r)}
                   {(r.prUrl || r.compareUrl) && (
                     <> · <a className="underline" href={r.prUrl ?? r.compareUrl} target="_blank" rel="noreferrer">{r.prUrl ? 'pull request' : 'open a pull request'}</a></>
                   )}
                 </p>
               ))}
               <p className={result.safeToCleanup ? 'text-success-foreground' : 'text-muted-foreground'}>
-                {result.safeToCleanup
+                {result.repos.some((r) => r.prError) ? 'Finish again to retry the pull request.' : result.safeToCleanup
                   ? 'Everything is committed and pushed. Remove the workspace with `ctxspace finish --cleanup` when you are done.'
                   : 'Cleanup is unavailable until every editable repository is committed and pushed. Finish again to retry what failed.'}
               </p>
@@ -222,10 +262,11 @@ export function FinishPanel({ ws, onClose, onGitChanged }: Props) {
 
       <div className="flex flex-wrap justify-end gap-2.5">
         <Button variant="outline" size="sm" onClick={onClose} disabled={busy !== null}>Close</Button>
-        <Button variant="outline" size="sm" onClick={() => void run(true)} disabled={busy !== null || !canFinish}>
+        <Button variant={preview ? 'outline' : 'default'} size="sm" onClick={() => void run(true)} disabled={busy !== null || !canPreview}>
           {busy === 'preview' ? <Spinner className="size-3" /> : null} Preview
         </Button>
-        <Button size="sm" onClick={() => void run(false)} disabled={busy !== null || !canFinish}>
+        <Button variant={preview ? 'default' : 'outline'} size="sm" onClick={() => void run(false)} disabled={busy !== null || !canPreview || !preview}
+          title={preview ? undefined : 'Preview first: Finish sends what the preview shows'}>
           {busy === 'finish' ? <Spinner className="size-3" /> : null}
           {interrupted ? 'Resume finish' : 'Finish'}
         </Button>

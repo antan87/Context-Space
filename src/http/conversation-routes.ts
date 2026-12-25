@@ -14,6 +14,7 @@ import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
 import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
 import type { SessionSource } from '../harnesses/registry.js';
+import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
 
 /** Finds a past main session of this workspace for the agent, with the folder it was recorded in. */
 export type FindResumableSession = (root: string, agent: ConversationAgent, sessionId: string) => Promise<{ cwd: string } | null>;
@@ -31,6 +32,15 @@ const findListedSession: FindResumableSession = async (root, agent, sessionId) =
   const cwd = await containedTerminalCwd(root, session.recordedCwd).catch(() => null);
   return cwd ? { cwd } : null;
 };
+
+/**
+ * An agent reads its instructions and tools once, when it starts. So a workspace an older version wrote is brought up to this
+ * one first, as for a terminal. That can take a while, and the workspace may have been archived meanwhile.
+ */
+async function prepareForAgent(root: string): Promise<void> {
+  await upgradeWorkspaceToRunningVersion(root);
+  assertWorkspaceActive(await loadWorkspaceManifest(root), 'start assistant sessions');
+}
 
 const route = '/api/workspace/:id/conversation';
 const maxMessageLength = 100_000;
@@ -208,7 +218,7 @@ export function registerConversationRoutes(
   });
 
   app.post(route, bodyLimit({ maxSize: 650_000 }), async (c) => {
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     const cwd = await resolveWorkspace(c.req.param('id'));
     if (body?.action === 'stop' && typeof body.id === 'string') {
       if (body.participantId !== undefined && (typeof body.participantId !== 'string' || !body.participantId.trim())) {
@@ -230,14 +240,13 @@ export function registerConversationRoutes(
         }
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
-          const sessionId: unknown = body.resume?.sessionId;
+          const sessionId = (body.resume as { sessionId?: unknown } | null)?.sessionId;
           if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
           const found = await findSession(cwd, body.agent, sessionId);
           if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
-          // The lookup took time: the workspace may have been archived meanwhile.
-          assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
           resume = { sessionId, cwd: found.cwd };
         }
+        await prepareForAgent(cwd);
         // Read right before the start: another window may just have written in the one before, and then it is kept.
         const before = conversations.get(cwd);
         const id = conversations.start(cwd, body.agent, body.id, resume);
@@ -299,13 +308,13 @@ export function registerConversationRoutes(
         }
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
-          const sessionId: unknown = body.resume?.sessionId;
+          const sessionId = (body.resume as { sessionId?: unknown } | null)?.sessionId;
           if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
           const found = await findSession(cwd, body.agent, sessionId);
           if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
-          assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
           resume = { sessionId, cwd: found.cwd };
         }
+        await prepareForAgent(cwd);
         const participantId = conversations.joinParticipant(cwd, body.id, {
           agent: body.agent,
           ...(body.model !== undefined ? { model: body.model } : {}),
@@ -388,7 +397,7 @@ export function registerConversationRoutes(
         });
         return c.json({});
       }
-      if (body.action === 'send' && validMessage) {
+      if (body.action === 'send' && validMessage && typeof body.text === 'string') {
         if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
           return c.json({ error: 'Invalid target participants.' }, 400);
         }
@@ -417,7 +426,7 @@ export function registerConversationRoutes(
       if (typeof body.action === 'string' && body.action.startsWith('queue')) {
         const queuedId = body.queuedId;
         const validId = typeof queuedId === 'string' && /^[\w-]{1,64}$/.test(queuedId);
-        if (body.action === 'queue' && validId && validMessage) {
+        if (body.action === 'queue' && validId && validMessage && typeof body.text === 'string') {
           if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
             return c.json({ error: 'Invalid target participants.' }, 400);
           }
@@ -540,7 +549,7 @@ export function registerConversationRoutes(
     c.header('Cache-Control', 'no-store');
     const token = extractBearerToken(c.req.header('authorization'));
     if (!token) return c.json({ error: 'Missing room bearer token.' }, 401);
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ error: 'Invalid JSON request body.' }, 400);
     }

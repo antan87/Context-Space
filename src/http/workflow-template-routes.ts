@@ -26,7 +26,7 @@ export function registerWorkflowTemplateRoutes(app: Hono): void {
   // Save or update custom teamwork template
   app.post('/api/workflows/templates', async (c) => {
     try {
-      const { id, name, content } = await c.req.json();
+      const { id, name, content } = await c.req.json<{ id?: string; name?: string; content?: string }>();
       if (!name || !content) {
         return c.json({ error: 'Name and content are required.' }, 400);
       }
@@ -59,7 +59,7 @@ export function registerWorkflowTemplateRoutes(app: Hono): void {
   // Analyze teamwork template rules via selected AI coding assistant harness
   app.post('/api/workflows/templates/:id/analyze', async (c) => {
     try {
-      const { content, assistant, comment } = await c.req.json();
+      const { content, assistant, comment } = await c.req.json<{ content?: string; assistant?: string; comment?: string }>();
       if (!content) {
         return c.json({ error: 'Content is required.' }, 400);
       }

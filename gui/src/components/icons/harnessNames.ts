@@ -1,15 +1,4 @@
-/** The short names of the tools the app knows, by id and by the longer labels the API sends. */
-const CLEAN_NAMES: Record<string, string> = {
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-  'antigravity (agy)': 'Antigravity',
-  claude: 'Claude Code',
-  'claude code': 'Claude Code',
-  copilot: 'GitHub Copilot',
-  cursor: 'Cursor Agent',
-  pi: 'Pi',
-  shell: 'Shell',
-};
+import { harnessLook } from '../../harnesses/catalogue.js';
 
 const withoutParenthetical = (name: string) => name.replace(/\s*\([^)]*\)$/, '').trim();
 
@@ -20,9 +9,9 @@ const withoutParenthetical = (name: string) => name.replace(/\s*\([^)]*\)$/, '')
 export const harnessName = (id: string, known?: ReadonlyArray<{ id: string; name: string }>) => {
   if (!id) return '';
   const key = id.toLowerCase().trim();
-  if (CLEAN_NAMES[key]) return CLEAN_NAMES[key];
-  const stripped = key.replace(/\s*\([^)]*\)$/, '');
-  if (CLEAN_NAMES[stripped]) return CLEAN_NAMES[stripped];
+  if (key === 'shell') return 'Shell';
+  const look = harnessLook(key) ?? harnessLook(key.replace(/\s*\([^)]*\)$/, ''));
+  if (look) return look.product;
   const registered = known?.find((harness) => harness.id === key)?.name;
   if (registered) return withoutParenthetical(registered) || registered;
   return withoutParenthetical(id) || id;

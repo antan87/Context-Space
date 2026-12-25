@@ -5,10 +5,11 @@
  * shown are its own suggestions and questions, labelled as such by the caller.
  */
 
-import type { MilestoneFact, OpenQuestion, ProgressFacts, PullRequestTab, ScreenEvent, SessionAssistant, WorkGuidance } from '../../types';
+import type { MilestoneFact, OpenQuestion, ProgressFacts, PullRequestTab, ScreenEvent, WorkGuidance } from '../../types';
 import type { RingMilestone } from './ringGeometry';
 import { checkpointProgressText, checkpointReadyToFinish } from '../plan/planLabels.js';
 import { focusText, type Focus } from '../plan/focus';
+import { isHarnessId } from '../../../../src/shared/harness-ids.js';
 
 export type NextEvent = Extract<ScreenEvent, { event: 'next' }>;
 export type ProposalEvent = Extract<ScreenEvent, { event: 'milestone_proposal' }>;
@@ -113,8 +114,6 @@ export function goalLine(guidance: WorkGuidance | undefined, facts: ProgressFact
 
 // ─── Replies ────────────────────────────────────────────────────────────────
 
-const ASSISTANTS: readonly SessionAssistant[] = ['claude', 'antigravity', 'codex', 'copilot', 'cursor', 'pi'];
-
 /**
  * Whether a line sent to the CLI running `target` (claude, codex, antigravity-cli...) answers an open question. A
  * question that names another assistant waits for that one; one that names none, or an unknown one, any CLI answers.
@@ -123,7 +122,7 @@ export function answersQuestion(target: string, questions: readonly Pick<OpenQue
   if (target === 'shell') return false;
   return questions.some(({ harness }) => {
     const name = harness.trim().toLowerCase();
-    return !ASSISTANTS.includes(name as SessionAssistant) || target === name || target.startsWith(`${name}-`);
+    return !isHarnessId(name) || target === name || target.startsWith(`${name}-`);
   });
 }
 

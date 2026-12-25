@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { harnessLook } from '../../harnesses/catalogue.js';
 import { AgentSign } from './AgentSign.js';
 import { formatElapsed } from './chatWork.js';
 import { useNow } from './useNow.js';
@@ -28,7 +29,7 @@ export function AgentWorking({ id, agent, name, since, detail, step, showName = 
   return (
     <div className="relative flex items-center gap-3 text-xs text-muted-foreground" data-agent-working="">
       <p id={id} role="status" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-        <span className="agent-working-sign" data-agent={agent}><AgentSign agent={agent} /></span>
+        <span className="agent-working-sign" data-motion={harnessLook(agent)?.working ?? 'breathe'}><AgentSign agent={agent} /></span>
         {step ? <>
           <span className="min-w-0 truncate font-medium text-foreground" aria-hidden="true" title={step} data-agent-working-step="">{showName && `${name} · `}{step}</span>
           <span className="sr-only">{name} is working</span>

@@ -11,7 +11,7 @@ export function useWorkspaceRoute() {
   const [activeWsId, setActiveWsId] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<WorkspaceSection>('chat');
 
-  // VS Code and saved links name the workspace before the "#", so it becomes the address once, at the start.
+  // Saved links name the workspace before the "#", so it becomes the address once, at the start.
   useEffect(() => {
     const linked = new URLSearchParams(window.location.search).get('workspaceId');
     if (linked) navigate(`/workspaces/${encodeURIComponent(linked)}`);
@@ -45,5 +45,5 @@ export function useWorkspaceRoute() {
     navigate(toKnowledge.to, { replace: true });
   }, [location.pathname, navigate]);
 
-  return { activeWsId, setActiveWsId, subTab };
+  return { activeWsId, subTab };
 }
