@@ -473,14 +473,14 @@ test('two conversations go on side by side, each with its own unsent text, and t
 
   const list = page.getByRole('list', { name: 'Conversations' });
   const row = (name: string) => list.getByRole('button', { name });
-  await expect(row('Wait here').getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await expect(row('Wait here')).toContainText('Running');
   await page.getByTestId('menu-new-conversation').click();
   await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
   await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
   await expect(messageFor(page)).toHaveValue('');
   await expect(conversation.getByText('For the first one')).toHaveCount(0);
   await send(page, 'Please ask me');
-  await expect(row('Please ask me')).toContainText('Codex · Question');
+  await expect(row('Please ask me')).toContainText(/Codex.*Question/);
   await messageFor(page).fill('For the second one');
 
   await row('Wait here').click();

@@ -25,6 +25,7 @@ import {
   IconButton,
 } from '../../design/index.js';
 import { formatElapsed } from './chatWork.js';
+import { RunningRing } from '../../components/icons/RunningRing.js';
 import { RunningSign } from './RunningSign.js';
 
 function helperLabel(helper: ConversationSubagent): string {
@@ -46,7 +47,7 @@ function helperStatusText(status: ConversationSubagentStatus): string {
 function HelperStatusIcon({ status }: { status: ConversationSubagentStatus }) {
   const label = helperStatusText(status);
   const icon = status === 'running'
-    ? <LoaderCircle className="size-3.5 shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true" />
+    ? <RunningRing size={14} />
     : status === 'needs-input'
       ? <AlertCircle className="size-3.5 shrink-0 text-state-needs" aria-hidden="true" />
       : status === 'done'
