@@ -35,7 +35,7 @@ export function WorkingLines({ snapshot, room, steps, clock, statusId }: {
       const step = runningStep(steps.liveOf(agent.id));
       return (
         <AgentWorking key={agent.id} id={id} agent={agent.agent} name={agent.alias} since={step.startedAt ?? clock.startOf(agent.turnId)}
-          step={step.words} showName silent={!step.words && clock.isSilent(agent.turnId, agent.id)} detail={DETAIL}>
+          step={step.words} waits={step.waits} showName silent={!step.words && clock.isSilent(agent.turnId, agent.id)} detail={DETAIL}>
           {stepsButton(agent.id)}
         </AgentWorking>
       );
@@ -46,7 +46,7 @@ export function WorkingLines({ snapshot, room, steps, clock, statusId }: {
   const step = runningStep(steps.liveOf());
   return (
     <AgentWorking id={statusId} agent={snapshot.agent} name={room.name} since={step.startedAt ?? clock.startOf(snapshot.turnId)}
-      step={step.words} silent={!step.words && clock.isSilent(snapshot.turnId)} detail={DETAIL}>
+      step={step.words} waits={step.waits} silent={!step.words && clock.isSilent(snapshot.turnId)} detail={DETAIL}>
       {stepsButton()}
     </AgentWorking>
   );

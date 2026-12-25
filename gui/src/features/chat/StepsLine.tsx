@@ -20,7 +20,8 @@ export function StepsLine({ turn, name, open, onToggle }: { turn: TurnWork; name
   return (
     <div className="relative flex items-center gap-3 text-xs text-muted-foreground" data-steps-line="">
       {turn.helpers.some(({ status }) => status === 'running') && <RunningSign className="-mr-1" />}
-      <span className="min-w-0 flex-1 truncate">{name && `${name} · `}{did}</span>
+      {/* Helpers can go on after the answer, so what this says can still change. */}
+      <span role={turn.helpers.length > 0 ? 'status' : undefined} className="min-w-0 flex-1 truncate">{name && `${name} · `}{did}</span>
       <StepsButton turn={turn} open={open} onToggle={onToggle} />
     </div>
   );

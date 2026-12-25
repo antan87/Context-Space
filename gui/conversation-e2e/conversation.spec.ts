@@ -1755,7 +1755,7 @@ test('the line of a finished turn says that a helper goes on, until it is done',
   const line = conversation.locator('[data-steps-line]');
   await send(page, 'Run background subagent approval');
   await expect(conversation.getByText('Parent done while helper works.', { exact: true })).toBeVisible();
-  await expect(line).toContainText('A helper is waiting for your answer');
+  await expect(line.getByRole('status')).toHaveText('A helper is waiting for your answer');
   await conversation.getByRole('button', { name: 'Allow once', exact: true }).click();
   await expect(line).toHaveText(/^Worked for \d+s1 helper$/);
 });

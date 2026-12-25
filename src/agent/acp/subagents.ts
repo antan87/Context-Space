@@ -40,6 +40,9 @@ interface InternalSubagentState {
   truncated?: boolean;
 }
 
+const isStep = (entry: ConversationSubagentTraceEntry | undefined, id: string) => entry?.kind === 'activity' && entry.id === id;
+const isOpen = (entry: ConversationSubagentTraceEntry) => entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress');
+
 /** What the sub-agents need to know from the chat with their agent. */
 export interface SubagentHost {
   /** The session of the agent itself. */
@@ -365,8 +368,11 @@ export class Subagents {
     const activity = onlyMeta ? child.activities.get(update.toolCallId) : upsertActivity(child.activities, update);
     if (!activity) return;
     const output = SHOWS_OUTPUT.has(activity.kind) ? stepOutput(update) : undefined;
-    const index = child.trace.findIndex((entry) => entry.kind === 'activity' && entry.id === activity.id);
-    const before = child.trace[index] as ConversationSubagentStep | undefined;
+    let index = child.trace.length - 1;
+    while (index >= 0 && !isStep(child.trace[index], activity.id)) index -= 1;
+    const known = child.trace[index] as ConversationSubagentStep | undefined;
+    // An agent can use an id again: a call that comes after the last one ended is another step, with output of its own.
+    const before = update.sessionUpdate === 'tool_call' && known && !isOpen(known) ? undefined : known;
     if (onlyMeta && (!output || !before)) return;
 
     const now = Date.now();
@@ -385,7 +391,8 @@ export class Subagents {
     };
     if (output) {
       step.output = (step.output ?? 0) + 1;
-      // Claude leaves a command at pending until it ends, but one that writes is running.
+      // Claude leaves a command at pending until it ends, but one that writes is running. Its clock stays as it is: the
+      // first output can come long after the command began, also only with its end.
       if (step.status === 'pending') step.status = activity.status = 'in_progress';
     }
     if (before) child.trace[index] = step;
@@ -416,10 +423,9 @@ export class Subagents {
   }
 
   private addToTrace(child: InternalSubagentState, entry: ConversationSubagentTraceEntry): number {
-    child.trace.push(entry);
-    if (child.trace.length > MAX_SUBAGENT_TRACE_ENTRIES) {
-      // What it was asked says what the rest is about, so that stays.
-      const drop = Math.max(0, child.trace.findIndex((kept) => kept.kind !== 'task'));
+    if (child.trace.length >= MAX_SUBAGENT_TRACE_ENTRIES) {
+      // What it was asked says what the rest is about, and a step that still runs can have more to say, so those stay.
+      const drop = Math.max(0, child.trace.findIndex((kept) => kept.kind !== 'task' && !isOpen(kept)));
       const [removed] = child.trace.splice(drop, 1);
       child.truncated = true;
       for (const [key, ref] of this.messages) {
@@ -427,10 +433,9 @@ export class Subagents {
         if (ref.entryIndex === drop) this.messages.delete(key);
         else if (ref.entryIndex > drop) ref.entryIndex -= 1;
       }
-      if (removed?.kind === 'activity' && (removed.status === 'completed' || removed.status === 'failed' || removed.status === 'stopped')) {
-        child.activities.delete(removed.id);
-      }
+      if (removed?.kind === 'activity' && ![...child.trace, entry].some((kept) => isStep(kept, removed.id))) child.activities.delete(removed.id);
     }
+    child.trace.push(entry);
     return child.trace.length - 1;
   }
 

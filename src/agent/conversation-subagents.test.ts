@@ -387,6 +387,47 @@ describe('subagent helpers visibility', () => {
     subagents.update('root', { sessionId: 'c-lost', state: { state: 'unknown' } });
     expect(subagents.byId.get('c-lost')).toMatchObject({ status: 'unknown', endedAt: expect.any(Number), trace: [{ status: 'stopped' }] });
 
+    // A long history lets go of what is over, never of a task or of a command that still runs: its output stays one.
+    const steps = (sessionId: string, id: string) => (subagents.byId.get(sessionId)!.trace as { kind: string; id?: string; outputId?: string; output?: number; status?: string }[])
+      .filter((entry) => entry.kind === 'activity' && entry.id === id);
+    const write = (id: string, data: string, sessionId = 'c-long') => subagents.ownUpdate(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, _meta: { terminal_output_delta: { data } } });
+    const call = (id: string, status: string, sessionId = 'c-long') => subagents.ownUpdate(sessionId, { sessionUpdate: 'tool_call', toolCallId: id, title: id, kind: 'execute', status });
+    subagents.update('root', { sessionId: 'c-long', state: { state: 'running' } });
+    call('server', 'in_progress');
+    write('server', 'starting');
+    const [server] = steps('c-long', 'server');
+    for (let i = 0; i < 130; i += 1) call(`short-${i}`, 'completed');
+    write('server', 'ready');
+    expect(steps('c-long', 'server')).toMatchObject([{ outputId: server!.outputId, output: 2 }]);
+    expect(subagents.byId.get('c-long')!.trace).toHaveLength(120);
+
+    // The same id for another command is another step, and what it writes goes to that one, also when the first makes room for it.
+    subagents.ownUpdate('c-long', { sessionUpdate: 'tool_call_update', toolCallId: 'server', status: 'completed' });
+    call('server', 'in_progress');
+    write('server', 'again');
+    expect(steps('c-long', 'server')).toMatchObject([{ status: 'in_progress', output: 1 }]);
+    expect(steps('c-long', 'server')[0]!.outputId).not.toBe(server!.outputId);
+    subagents.update('root', { sessionId: 'c-again', state: { state: 'running' } });
+    call('build', 'in_progress', 'c-again');
+    write('build', 'one', 'c-again');
+    write('build', 'two', 'c-again');
+    subagents.ownUpdate('c-again', { sessionUpdate: 'tool_call_update', toolCallId: 'build', status: 'completed' });
+    call('build', 'in_progress', 'c-again');
+    write('build', 'three', 'c-again');
+    const both = steps('c-again', 'build');
+    expect(both).toMatchObject([{ status: 'completed', output: 2 }, { status: 'in_progress', output: 1 }]);
+    expect(both[1]!.outputId).not.toBe(both[0]!.outputId);
+
+    // With nothing but tasks, the oldest of them goes, and an answer that is still written does not run into one.
+    subagents.update('root', { sessionId: 'c-asked', state: { state: 'running' } });
+    const ask = (id: string, fields: Record<string, unknown>, text: string) =>
+      subagents.message('root', 'session_message', { messageId: id, ...fields, content: [{ type: 'text', text }] });
+    for (let i = 0; i < 120; i += 1) ask(`asked-${i}`, { recipientSessionId: 'c-asked' }, `Task ${i}`);
+    ask('found', { senderSessionId: 'c-asked' }, 'Found ');
+    subagents.message('root', 'session_message_chunk', { messageId: 'found', content: { type: 'text', text: 'it.' } });
+    expect(subagents.byId.get('c-asked')!.trace.slice(-2)).toMatchObject([{ kind: 'task', text: 'Task 119' }, { kind: 'finding', text: 'Found it.' }]);
+    expect(subagents.byId.get('c-asked')!.trace[0]).toMatchObject({ text: 'Task 1' });
+
     // Expired chunk buffers are discarded before replay when routing metadata arrives.
     subagents.pendingChunks.set('root:stale-replay', { text: 'Expired chunk', updatedAt: Date.now() - 60_000 });
     subagents.message('root', 'session_message', {

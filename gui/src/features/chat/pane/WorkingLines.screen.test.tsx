@@ -79,6 +79,7 @@ it('says that an agent waits for its helpers, and not that it shows nothing', as
   pass(67);
   await expect.element(line('Claude')).toMatchTextContent('Waiting for 2 helpers');
   await expect.element(line('Claude')).toMatchTextContent('1m 12s');
+  await expect.element(page.getByText('Claude is working. Waiting for 2 helpers', { exact: true })).toBeInTheDocument();
   await expect.element(page.getByRole('button', { name: '3 helpers', exact: true })).toBeVisible();
   expect(document.body.textContent).not.toContain('Nothing from');
   wait(helper('one', 'done', now), helper('two', 'done', now));

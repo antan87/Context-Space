@@ -196,7 +196,7 @@ function HelperView({ helper, now, outputPath, onBack }: {
     )}
     {helper.truncated && <p className="mb-1 pl-7.5 text-xs text-muted-foreground">It did a lot, so not all of it is kept.</p>}
     <ul aria-label={`Steps of ${helperName(helper)}`}>
-      {stepRows(steps).map((row) => <Step key={row.key} row={row} now={now} outputPath={outputPath(row.steps[0].outputId)} />)}
+      {stepRows(steps).map((row) => <Step key={row.steps[0].outputId} row={row} now={now} outputPath={outputPath(row.steps[0].outputId)} />)}
     </ul>
   </>;
 }

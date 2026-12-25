@@ -57,11 +57,11 @@ export function useTurnSteps(workspaceId: string, snapshot: ConversationSnapshot
 export type TurnSteps = ReturnType<typeof useTurnSteps>;
 
 /** What the working line says about a turn: the step it is at and when that step began, else the helpers it waits for. */
-export function runningStep(turn: TurnWork | undefined): { startedAt?: number; words?: string } {
+export function runningStep(turn: TurnWork | undefined): { startedAt?: number; words?: string; waits?: boolean } {
   const step = turn && currentStep(turn.steps)?.step;
   if (step) return { startedAt: step.startedAt, words: stepLabel(step) };
   const helpers = turn?.helpers.filter(isAtWork) ?? [];
   if (!helpers.length) return {};
   const [startedAt] = helpers.flatMap((helper) => helper.startedAt ?? []).sort((a, b) => a - b);
-  return { startedAt, words: `Waiting for ${helpers.length} ${helpers.length === 1 ? 'helper' : 'helpers'}` };
+  return { startedAt, words: `Waiting for ${helpers.length} ${helpers.length === 1 ? 'helper' : 'helpers'}`, waits: true };
 }
