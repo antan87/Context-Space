@@ -1,6 +1,7 @@
 /** Reads what an agent sends: words, pictures, steps and token counts. Anything unexpected is left out, never guessed. */
 import type * as acp from '@agentclientprotocol/sdk/unstable';
 import type { NormalizedUsage } from '../../types.js';
+import type { ConversationModel } from '../conversation-types.js';
 
 const MAX_ACTIVITY_PATHS = 50;
 
@@ -64,6 +65,9 @@ function commandDescription(kind: acp.ToolKind, rawInput: unknown): string | und
   if (typeof text !== 'string') return undefined;
   return text.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_LENGTH) || undefined;
 }
+
+/** Steps whose output is worth reading: what a file holds is in the file. */
+export const SHOWS_OUTPUT: ReadonlySet<string> = new Set<acp.ToolKind>(['execute', 'search']);
 
 /** What a command wrote since the last update, or all of it when it `replaces` what came before. */
 export interface AcpStepOutput {
@@ -150,6 +154,22 @@ export function upsertActivity(
   };
   activities.set(rawId, activity);
   return activity;
+}
+
+type SelectOption = Extract<acp.SessionConfigOption, { type: 'select' }>;
+
+/** The model among an agent's settings. */
+export function modelOption(options: readonly acp.SessionConfigOption[]): SelectOption | undefined {
+  return options.find((option): option is SelectOption => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
+}
+
+/** What a setting is now, and what it can be. */
+export function optionChoices(option: SelectOption): ConversationModel {
+  return {
+    current: option.currentValue,
+    options: option.options.flatMap((item) => 'options' in item ? item.options : [item])
+      .map(({ value, name }) => ({ value, label: name })),
+  };
 }
 
 export function extractAcpUsage(u: acp.Usage): NormalizedUsage {

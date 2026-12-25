@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import type { ConversationSnapshot, RoomParticipantSnapshot } from '../../../../../src/agent/conversation-types.js';
+import type { ConversationSnapshot, ConversationSubagent, RoomParticipantSnapshot } from '../../../../../src/agent/conversation-types.js';
+import { turnWork } from '../chatWork.js';
 import { roomView } from './roomView.js';
 import { useTurnClock } from './useTurnClock.js';
 import type { TurnSteps } from './useTurnSteps.js';
@@ -12,9 +13,9 @@ const noSteps: TurnSteps = { finished: [], liveOf: () => undefined, openKey: und
 type Said = { by: string; kind: 'agent' | 'permission' };
 let root: Root;
 
-function Lines({ snapshot }: { snapshot: ConversationSnapshot }) {
+function Lines({ snapshot, steps = noSteps }: { snapshot: ConversationSnapshot; steps?: TurnSteps }) {
   const room = roomView(snapshot, null);
-  return <WorkingLines snapshot={snapshot} room={room} steps={noSteps} clock={useTurnClock(snapshot, room)} statusId="status" />;
+  return <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={useTurnClock(snapshot, room)} statusId="status" />;
 }
 
 /** A chat in which each of these agents works, after these entries. */
@@ -63,4 +64,24 @@ it('says which agent waits for the person, and goes on for the other', async () 
   await expect.element(line('Claude')).toMatchTextContent('Claude is working');
   show(['Claude'], [{ by: 'Claude', kind: 'permission' }]);
   await expect.element(page.getByRole('status')).toMatchTextContent('Claude is waiting for your answer above.');
+});
+
+it('says that an agent waits for its helpers, and not that it shows nothing', async () => {
+  const helper = (sessionId: string, status: ConversationSubagent['status'], startedAt: number) =>
+    ({ sessionId, status, startedAt, participantId: 'Claude', anchorEntryIndex: 0, title: sessionId, trace: [] }) as unknown as ConversationSubagent;
+  const wait = (...helpers: ConversationSubagent[]) => {
+    const snapshot = { ...chat(['Claude'], []), subagents: helpers };
+    const [turn] = turnWork(snapshot.entries, snapshot.room?.entryMeta, helpers);
+    flushSync(() => root.render(<Lines snapshot={snapshot} steps={{ ...noSteps, liveOf: () => turn }} />));
+  };
+  const now = Date.now();
+  wait(helper('one', 'running', now - 5_000), helper('two', 'running', now), helper('three', 'done', now - 9_000));
+  pass(67);
+  await expect.element(line('Claude')).toMatchTextContent('Waiting for 2 helpers');
+  await expect.element(line('Claude')).toMatchTextContent('1m 12s');
+  await expect.element(page.getByText('Claude is working. Waiting for 2 helpers', { exact: true })).toBeInTheDocument();
+  await expect.element(page.getByRole('button', { name: '3 helpers', exact: true })).toBeVisible();
+  expect(document.body.textContent).not.toContain('Nothing from');
+  wait(helper('one', 'done', now), helper('two', 'done', now));
+  await expect.element(line('Claude')).toMatchTextContent('Claude is working');
 });

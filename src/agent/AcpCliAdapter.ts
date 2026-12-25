@@ -245,7 +245,10 @@ export class AcpCliAdapter extends EventEmitter {
         }
         if (update.sessionUpdate === 'config_option_update') {
           const expectedRoot = expectedRootSessionId();
-          if (expectedRoot && params.sessionId !== expectedRoot) return;
+          if (expectedRoot && params.sessionId !== expectedRoot) {
+            this.updates.subagents.settings(params.sessionId, update.configOptions);
+            return;
+          }
           const mode = update.configOptions.find((option) => option.type === 'select' && option.category === 'mode');
           if (mode?.type === 'select') updateMode(params.sessionId, mode.currentValue);
           this.emit('config', update.configOptions);

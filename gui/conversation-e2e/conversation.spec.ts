@@ -1691,6 +1691,75 @@ test('the output of a running command shows while it runs, follows its end until
   await expect(output).toContainText('✓ test 80');
 });
 
+test('helpers show among the steps of the agent that started them, and each opens to its own steps in the same place', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
+  const list = steps.getByRole('list', { name: 'Steps', exact: true });
+  const back = steps.getByRole('button', { name: 'All steps', exact: true });
+  const row = (name: string) => list.getByRole('button', { name: new RegExp(name) });
+  const allow = conversation.getByRole('button', { name: 'Allow once', exact: true });
+  await send(page, 'Ask three helpers');
+
+  // The chat keeps to one line, and the request of a helper is asked there.
+  await expect(allow).toBeVisible();
+  await expect(conversation.getByText('Claude is waiting for your answer above.', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('Check token expiry')).toHaveCount(0);
+  await conversation.getByRole('button', { name: '1 step · 3 helpers', exact: true }).click();
+  await expect(steps.getByText('Claude · 1 step · 3 helpers · 1 failed', { exact: true })).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveText([/^Search for verifyToken/, /^Look up how sessions end/, /^Check token expiry/, /^Look for other ways in/]);
+  await expect(row('Look up how sessions end')).toContainText('Explore');
+  await expect(row('Look up how sessions end')).toContainText('Sessions end after 30 days.');
+  await expect(row('Check token expiry')).toContainText('Waiting for your answer in the chat');
+  await expect(row('Look for other ways in')).toContainText('Failed: the account reached its limit');
+
+  // Going on in the chat: now the agent waits for the one helper that is left.
+  await allow.click();
+  await expect(conversation.locator('[data-agent-working-step]')).toHaveText('Waiting for 1 helper');
+  await expect(row('Check token expiry')).toContainText('Run the sign-in tests');
+  await row('Check token expiry').click();
+  await expect(page).toHaveURL(/helper=sub-expiry/);
+  await expect(back).toBeFocused();
+  await expect(steps.getByRole('heading', { name: 'Check token expiry', exact: true })).toBeVisible();
+  await expect(steps.getByText('general-purpose · Sonnet 5.6 · 2 steps', { exact: true })).toBeVisible();
+  await expect(steps.getByText(/^Task: Check that an expired token is refused everywhere/)).toBeVisible();
+  await expect(steps.getByRole('region', { name: 'Answer', exact: true })).toHaveCount(0);
+  await steps.getByRole('button', { name: /Run the sign-in tests/ }).click();
+  await expect(steps.getByText('cd app && npx vitest run src/auth', { exact: true })).toBeVisible();
+  await expect(steps.getByRole('region', { name: 'Output', exact: true })).toHaveText('✓ refuses a missing token\n✓ accepts a fresh token');
+
+  // The browser's Back and a reload know the helper that is open.
+  await page.reload();
+  await expect(steps.getByRole('heading', { name: 'Check token expiry', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(list).toBeVisible();
+  await row('Look up how sessions end').click();
+  const answer = steps.getByRole('region', { name: 'Answer', exact: true });
+  await expect(answer).toContainText('Nothing ends them earlier: endSession is never called.');
+  await expect(steps.getByText('Thirty days, it seems.')).toHaveCount(0);
+  await back.click();
+  await expect(row('Look up how sessions end')).toBeFocused();
+
+  // Stopping the agent stops its helper. The line stays, and closes what it opened.
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(row('Check token expiry').getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
+  await row('Check token expiry').click();
+  await expect(back).toBeVisible();
+  await conversation.getByRole('button', { name: '1 step · 3 helpers', exact: true }).click();
+  await expect(steps).toHaveCount(0);
+});
+
+test('the line of a finished turn says that a helper goes on, until it is done', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const line = conversation.locator('[data-steps-line]');
+  await send(page, 'Run background subagent approval');
+  await expect(conversation.getByText('Parent done while helper works.', { exact: true })).toBeVisible();
+  await expect(line.getByRole('status')).toHaveText('A helper is waiting for your answer');
+  await conversation.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect(line).toHaveText(/^Worked for \d+s1 helper$/);
+});
+
 test('steps opened over Review give Review back when they close, from the line and from the panel', async ({ page }) => {
   await startConversation(page);
   const steps = page.getByRole('region', { name: 'Steps', exact: true });

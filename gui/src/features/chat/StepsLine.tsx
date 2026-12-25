@@ -1,12 +1,13 @@
 import { ChevronRight } from 'lucide-react';
-import { formatElapsed, summarizeWork, type TurnWork } from './chatWork.js';
+import { formatElapsed, helpersStillAtWork, summarizeWork, workCount, type TurnWork } from './chatWork.js';
+import { RunningSign } from './RunningSign.js';
 
 /** Opens a turn's steps beside the chat, or closes them again. The whole line it sits in can be pressed. */
-export function StepsButton({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+export function StepsButton({ turn, open, onToggle }: { turn: TurnWork; open: boolean; onToggle: () => void }) {
   return (
     <button type="button" aria-expanded={open} onClick={onToggle}
       className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm text-xs text-muted-foreground after:absolute after:-inset-x-2 after:inset-y-0 after:rounded-md hover:text-foreground hover:after:bg-foreground/5 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring aria-expanded:after:bg-foreground/5">
-      {count} {count === 1 ? 'step' : 'steps'}
+      {workCount(turn)}
       <ChevronRight className="size-3.5" aria-hidden="true" />
     </button>
   );
@@ -14,11 +15,14 @@ export function StepsButton({ count, open, onToggle }: { count: number; open: bo
 
 /** A finished turn's work in one quiet line. What it ran, and what failed on the way, is in the steps beside the chat. */
 export function StepsLine({ turn, name, open, onToggle }: { turn: TurnWork; name?: string; open: boolean; onToggle: () => void }) {
-  const did = turn.seconds !== undefined ? `Worked for ${formatElapsed(turn.seconds)}` : summarizeWork(turn.steps) || 'Worked';
+  const busy = helpersStillAtWork(turn);
+  const did = busy ?? (turn.seconds !== undefined ? `Worked for ${formatElapsed(turn.seconds)}` : summarizeWork(turn.steps) || 'Worked');
   return (
     <div className="relative flex items-center gap-3 text-xs text-muted-foreground" data-steps-line="">
-      <span className="min-w-0 flex-1 truncate">{name && `${name} · `}{did}</span>
-      <StepsButton count={turn.steps.length} open={open} onToggle={onToggle} />
+      {turn.helpers.some(({ status }) => status === 'running') && <RunningSign className="-mr-1" />}
+      {/* Helpers can go on after the answer, so what this says can still change. */}
+      <span role={turn.helpers.length > 0 ? 'status' : undefined} className="min-w-0 flex-1 truncate">{name && `${name} · `}{did}</span>
+      <StepsButton turn={turn} open={open} onToggle={onToggle} />
     </div>
   );
 }

@@ -69,6 +69,7 @@ the rest to these files. They reach back only through `chat-host.ts`, so none of
 | `conversation-limits.ts` | Going on after a usage limit |
 | `conversation-answers.ts` | What the person answers to a permission, a question or a sign-in |
 | `agent-events.ts` | Turns what an agent reports into messages and state |
+| `step-clock.ts` `step-output.ts` | When a step began and ended, and what it wrote |
 | `agent-messages.ts` | Messages agents send each other |
 | `agent-settings.ts` | An agent's model, effort and mode |
 | `room-tokens.ts` | The secret by which the chat's tools know which agent is calling |
