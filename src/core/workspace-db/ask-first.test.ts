@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { answerHeld, exportPlanMarkdown, planView, readAskFirst, readAsksSeq, readHeld, writeAskFirst, type AskFirst, type ChangedRow, type Op, type WorkspaceDb } from './index.js';
+import { closeHeld } from './ask-first.js';
 import { apply, applyBatch, cleanTemp, idOf, openTest, rev, seeded, undo } from './testing.js';
 
 const PLAN = `# Export
@@ -137,7 +138,28 @@ describe('the question a refused change leaves', () => {
     expect(answers.filter((one) => one.status === 'fulfilled' && one.value?.ok)).toHaveLength(1);
     expect(await answer(false, which)).toBeNull();
     expect(planView(db)).not.toContain('They said no');
-    expect(await answerHeld(db, { dbId: 'another', id: which, yes: true })).toBeNull();
+  });
+
+  it('keeps the first answer when a second one was on its way, whatever they were', async () => {
+    for (const [first, said] of [['no', 'They said no to this'], ['yes', 'They said yes on the Board']] as const) {
+      await refused([DROP(first === 'no' ? 'Add the Export button' : 'Write a guide')]);
+      const which = readHeld(db.sqlite)[0]!.id;
+      const other = openTest(workspace, 'server');
+      const tries = vi.spyOn(other.sqlite, 'exec');
+      db.sqlite.exec('BEGIN IMMEDIATE');
+      closeHeld(db.sqlite, which, first, new Date().toISOString());
+      const late = answerHeld(other, { dbId: dbIdOf(), id: which, yes: true });
+      await vi.waitFor(() => expect(tries).toHaveBeenCalledWith('BEGIN IMMEDIATE'));
+      db.sqlite.exec('COMMIT');
+      expect(await late).toBeNull();
+      expect(planView(db)).toContain(said);
+    }
+  });
+
+  it('is not taken for a question of another database', async () => {
+    await refused([DROP('Add the Export button')]);
+    for (const yes of [true, false]) await expect(answerHeld(db, { dbId: 'another', id: readHeld(db.sqlite)[0]!.id, yes })).rejects.toMatchObject({ code: 'replaced' });
+    expect(readHeld(db.sqlite)).toHaveLength(1);
   });
 
   it('adds a step, moves one and rewrites one the same way, with the ops they need', async () => {

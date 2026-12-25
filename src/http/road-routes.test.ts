@@ -224,6 +224,7 @@ describe('asked first', () => {
     expect((await answer(dbId, 'h1', 'maybe')).status).toBe(400);
     expect((await answer(dbId, '')).status).toBe(400);
     expect((await answer(dbId, 'h1')).status).toBe(200);
+    expect((await answer('another', 'h1')).status).toBe(409);
   });
 
   it('stays when something is answered', async () => {

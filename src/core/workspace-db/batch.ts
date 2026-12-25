@@ -26,7 +26,7 @@ import { OpError, effectiveCheck, rangeEnd, runOp, LIMITS, type Op, type OpConte
 import { structureProblems } from './plan-text.js';
 import { Recorder, flushDoc, loadDoc, type ChangedRow, type DocBlock } from './store.js';
 import { maybeBackup } from './backup.js';
-import { ASK_FIRST, askFirstRefusal, closeHeld, doesOnly, keepHeld, needsAsking, opsNow, opsThatAsk, readAskFirst, readHeld, type HeldChange, type ToAsk } from './ask-first.js';
+import { SAID_ON_BOARD, ASK_FIRST, askFirstRefusal, closeHeld, doesOnly, keepHeld, needsAsking, opsNow, opsThatAsk, readAskFirst, readHeld, type HeldChange, type ToAsk } from './ask-first.js';
 
 export interface BatchInput {
   ops: Op[];
@@ -309,9 +309,6 @@ async function applyLocked(db: WorkspaceDb, batch: BatchInput, options: BatchOpt
   return result;
 }
 
-/** The person's yes on the Board has no words of its own. */
-const SAID_ON_BOARD = 'Yes, on the Board';
-
 /** Keeps the ops that need a yes as a question, after the batch was rolled back, and returns what to tell the agent. */
 async function holdForPerson(db: WorkspaceDb, { batch, asks, madeBy, by, at }: { batch: BatchInput; asks: ToAsk[]; madeBy: Map<string, number>; by: string; at: string }): Promise<string> {
   const { sqlite } = db;
@@ -342,22 +339,30 @@ async function holdForPerson(db: WorkspaceDb, { batch, asks, madeBy, by, at }: {
   return askFirstRefusal(kept.outcome === 'said no' ? kept.asks : asks, kept.outcome, { waits, others: waits.length < batch.ops.length });
 }
 
-/** The person's answer to a question that waits. A yes runs its ops, as the agent, when they still do what was asked. */
+/**
+ * The person's answer to a question that waits. A yes runs its ops, as the agent, when they still do what was asked. Null when there is
+ * nothing to answer any more: the first answer stands, whichever window or process it came from.
+ */
 export function answerHeld(db: WorkspaceDb, { dbId, id, yes }: { dbId: string; id: string; yes: boolean }): Promise<BatchResult | null> {
   return db.serialize(async () => {
-    const question = readDbId(db.sqlite) === dbId ? readHeld(db.sqlite).find((one) => one.id === id) : undefined;
+    const waiting = () => {
+      if (readDbId(db.sqlite) !== dbId) throw new WorkspaceDbError('replaced', 'The plan was replaced since you read it. Look at the Board again.');
+      return readHeld(db.sqlite).find((one) => one.id === id);
+    };
+    const question = waiting();
     if (!question) return null;
     const result = yes ? await applyLocked(db, { ops: opsNow(db.sqlite, question), ifRevision: readRevision(db.sqlite), dbId }, { by: question.by, answers: question }) : null;
     if (result?.ok) return result;
     await beginImmediate(db);
     try {
-      closeHeld(db.sqlite, id, yes ? 'gone' : 'no', new Date().toISOString());
+      const still = waiting();
+      if (still) closeHeld(db.sqlite, id, yes ? 'gone' : 'no', new Date().toISOString());
       await commitTransaction(db);
+      return still ? result : null;
     } catch (error) {
       try { db.sqlite.exec('ROLLBACK'); } catch { /* already ended */ }
       throw error;
     }
-    return result;
   });
 }
 

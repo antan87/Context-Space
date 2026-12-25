@@ -16,7 +16,9 @@ interface RepoSteps { merged: string[]; ahead: string[] }
 
 async function stepsIn(repoPath: string, range: string[]): Promise<string[]> {
   const log = await git(repoPath, ['log', ...NAMES_STEP, ...range, '--']);
-  return log.ok ? [...new Set(log.stdout.split('\x00').flatMap(parsePlanStepTrailers))] : [];
+  // Thrown, so that no answer is not remembered as none
+  if (!log.ok) throw new Error(log.reason);
+  return [...new Set(log.stdout.split('\x00').flatMap(parsePlanStepTrailers))];
 }
 
 /** The main branch as the remote has it. Only a repository without one has nothing but its own. */

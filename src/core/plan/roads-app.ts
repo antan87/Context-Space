@@ -38,27 +38,27 @@ function readRecord(view: WorkspaceDb): RoadsRecord {
   } catch { return {}; }
 }
 
-interface Read { dbId: string; revision: number; record: RoadsRecord; askFirst: AskFirst[]; held: HeldChange[]; blocks: RoadBlock[]; changes: LoggedChange[] }
+interface Read { dbId: string; revision: number; log: RoadLog; record: RoadsRecord; askFirst: AskFirst[]; held: HeldChange[]; blocks: RoadBlock[]; changes: LoggedChange[] }
 
 function read(view: WorkspaceDb, root: string): Read {
   const { dbId, revision } = getRevision(view);
-  const held = logs.get(root);
-  const after = held?.dbId === dbId ? held.log.seq : 0;
+  // The log these changes go on from. It goes along with them: by the time the read has ended, the map may hold another one.
+  const log = logOf(root, dbId);
   // Only changes that touched the plan's items or Now are parsed; moving cards around the Board leaves no road.
   const changes = view.sqlite.prepare(`SELECT seq, at, by, kind, rows FROM changes
     WHERE seq > ? AND kind IN ('batch', 'undo') AND (instr(rows, '"table":"blocks"') > 0 OR instr(rows, '"table":"now"') > 0) ORDER BY seq`)
-    .all(after) as unknown as LoggedChange[];
+    .all(log.seq) as unknown as LoggedChange[];
   const blocks = view.sqlite.prepare(`SELECT id, kind, parent_id AS parentId, checkpoint_id AS goal, name, detail, done, created_at AS createdAt,
     created_by AS createdBy, updated_at AS updatedAt FROM blocks WHERE kind IN ('checkpoint', 'step', 'decision') ORDER BY ord, id`)
     .all() as unknown as Array<Omit<RoadBlock, 'done' | 'name'> & { done: number; name: string | null }>;
-  return { dbId, revision, record: readRecord(view), askFirst: readAskFirst(view.sqlite), held: readHeld(view.sqlite), changes, blocks: blocks.map((b) => ({ ...b, name: b.name ?? '', done: b.done === 1 })) };
+  return { dbId, revision, log, record: readRecord(view), askFirst: readAskFirst(view.sqlite), held: readHeld(view.sqlite), changes, blocks: blocks.map((b) => ({ ...b, name: b.name ?? '', done: b.done === 1 })) };
 }
 
-async function viewOf(root: string, now: number): Promise<{ view: RoadsView; read: Read; log: RoadLog }> {
+async function viewOf(root: string, now: number): Promise<{ view: RoadsView; read: Read }> {
   const got = await readAppDb(root, (view) => read(view, root));
   // Folded after the read has ended: a read that has to start over must not leave half a change in the log.
-  const log = foldChanges(logOf(root, got.dbId), got.changes);
-  return { view: roadsView({ ...got, log, now }), read: got, log };
+  foldChanges(got.log, got.changes);
+  return { view: roadsView({ ...got, now }), read: got };
 }
 
 export const roadsForApp = async (root: string, now = Date.now()): Promise<RoadsView> => (await viewOf(root, now)).view;

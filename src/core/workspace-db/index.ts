@@ -19,7 +19,7 @@ export { answerHeld, applyBatch, actorName, pruneHistory, readRequestReplay } fr
 export type { BatchInput, BatchResult, Issue } from './batch.js';
 export type { Op, IssueCode } from './ops.js';
 export { OP_FIELDS, MARKS_HELP, LIMITS } from './ops.js';
-export { ASK_FIRST, SITTING_MS, askFirstNote, needsAsking, readAskFirst, readAsksSeq, readHeld, saysTheSame, writeAskFirst } from './ask-first.js';
+export { ASK_FIRST, SAID_ON_BOARD, SITTING_MS, askFirstNote, needsAsking, readAskFirst, readAsksSeq, readHeld, saysTheSame, writeAskFirst } from './ask-first.js';
 export type { AskFirst, HeldChange, ToAsk } from './ask-first.js';
 export { undo } from './undo.js';
 export type { UndoResult } from './undo.js';

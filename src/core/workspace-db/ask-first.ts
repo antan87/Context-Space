@@ -32,6 +32,8 @@ export function writeAskFirst(db: DatabaseSync, kinds: readonly AskFirst[]): voi
   setMeta(db, SAID_KEY, readAsksSeq(db) + 1);
 }
 
+/** The person's yes on the Board has no words of its own. */
+export const SAID_ON_BOARD = 'Yes, on the Board';
 /** A step an agent wrote is its own to change for as long as a sitting. After that the person may count on it. */
 export const SITTING_MS = 8 * 3_600_000;
 /** Under this share of the old words left, a step says something else. */
