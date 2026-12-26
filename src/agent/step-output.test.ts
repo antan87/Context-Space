@@ -95,6 +95,31 @@ describe('what a step wrote', () => {
     await failing.flush('/w');
     expect(failing.read('/w', 'keep-me')?.text).toBe('still here');
   });
+
+  it('uses monotonic versions across eviction and prevents stale async writes from overwriting saveAll()', async () => {
+    const folder = join(dir, 'mono-output');
+    const outputs = new StepOutputs(() => folder);
+    outputs.write('/w', 'entry-a', 'a1\n', false);
+    outputs.write('/w', 'entry-b', 'b1\n', false);
+    await outputs.flush('/w');
+    // Re-add entry-a after eviction and flush again; must persist even though it is freshly inserted.
+    outputs.write('/w', 'entry-a', 'a2\n', false);
+    await outputs.flush('/w');
+    expect(new StepOutputs(() => folder).read('/w', 'entry-a')).toEqual({ text: 'a1\na2', cut: false });
+
+    // Trigger an async save, immediately append more text and call saveAll(), then flush and confirm newest wins.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      outputs.write('/w', 'race', 'first\n', true);
+      vi.advanceTimersByTime(1_000);
+      outputs.write('/w', 'race', 'second\n', false);
+      outputs.saveAll();
+      await outputs.flush('/w');
+      expect(new StepOutputs(() => folder).read('/w', 'race')).toEqual({ text: 'first\nsecond', cut: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('the output of a conversation\'s steps', () => {

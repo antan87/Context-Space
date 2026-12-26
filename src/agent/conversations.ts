@@ -175,6 +175,11 @@ export class Conversations {
     await Promise.all([this.records.flush(cwd), this.outputs.flush(cwd)]);
   }
 
+  /** Serializes a synchronous room handoff against queued async record writes for the workspace. */
+  async withSerializedRecords<T>(cwd: string, fn: () => T): Promise<T> {
+    return this.records.runSerialized(cwd, fn);
+  }
+
   /** Only live rooms can have actionable prompts. Tracked incrementally on publish(). */
   waitingRooms() {
     const waiting = new Map<string, ReturnType<typeof waitingPrompts>>();

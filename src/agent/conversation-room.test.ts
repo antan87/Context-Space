@@ -948,6 +948,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     finishTurn(claude, 'Queued reply');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
 
+    await conversations.flush();
     const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
     expect(legacyFiles).toHaveLength(1);
     expect(JSON.parse(readFileSync(join(records, legacyFiles[0]!), 'utf8'))).toEqual({
@@ -961,7 +962,6 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
 
     // Hydrate room after restart and reconnect original participant without duplicating entries,
     // and resetting delivery state when no resume session is passed.
-    await conversations.flush();
     const fresh = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     const restored = fresh.get(cwd);
     expect(restored?.status).toBe('ended');

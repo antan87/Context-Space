@@ -3,6 +3,24 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const fsMock = vi.hoisted(() => ({
+  openGate: null as null | (() => Promise<void>),
+  onOpen: null as null | ((path: string) => void),
+}));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      fsMock.onOpen?.(String(args[0]));
+      if (fsMock.openGate) await fsMock.openGate();
+      return actual.open(...args);
+    },
+  };
+});
+
 import { ConversationRecords } from './conversation-record.js';
 import { createParticipant, syncSnapshot, type ConversationRoom } from './conversation-room.js';
 import type { ConversationSnapshot } from './conversation-types.js';
@@ -52,6 +70,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  fsMock.openGate = null;
+  fsMock.onOpen = null;
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -84,19 +104,31 @@ describe('ConversationRecords async write queue', () => {
   it('keeps the event loop responsive while persisting a ~1 MB room record asynchronously', async () => {
     const records = new ConversationRecords(() => dir);
     const room = makeRoom('room-big', 'x'.repeat(1_000_000));
-    records.writeRecord(cwd, room.id, 'claude');
+    records.writeRecord(cwd, room.id, 'claude', undefined, { sync: true });
+
+    let releaseOpen!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    let openStarted!: () => void;
+    const enteredOpen = new Promise<void>((resolve) => { openStarted = resolve; });
+    fsMock.onOpen = () => { openStarted(); };
+    fsMock.openGate = () => gate;
 
     let ticks = 0;
-    const heartbeat = setInterval(() => { ticks += 1; }, 1);
+    const heartbeat = setInterval(() => { ticks += 1; }, 5);
     try {
       records.writeRoomRecord(cwd, room, true);
       expect(records.getRoomSnapshotFromRecord(cwd)?.entries[0]).toEqual({ kind: 'user', text: 'x'.repeat(1_000_000) });
+      await enteredOpen;
+      await vi.waitFor(() => { expect(ticks).toBeGreaterThanOrEqual(2); });
+      fsMock.openGate = null;
+      fsMock.onOpen = null;
+      releaseOpen();
       await records.flush(cwd);
-      expect(ticks).toBeGreaterThanOrEqual(0);
       const disk = JSON.parse(readFileSync(records.roomRecordPath(cwd)!, 'utf8')) as { entries: Array<{ text: string }> };
       expect(disk.entries[0]?.text).toHaveLength(1_000_000);
     } finally {
       clearInterval(heartbeat);
+      releaseOpen();
     }
   });
 
@@ -155,5 +187,119 @@ describe('ConversationRecords async write queue', () => {
     if (existsSync(roomsDir)) {
       expect(readdirSync(roomsDir)).toEqual([]);
     }
+  });
+
+  it('preserves unrelated background room saves across startRoom and showRoom', async () => {
+    const records = new ConversationRecords(() => dir);
+    const roomA = makeRoom('room-a', 'initial-a');
+    records.startRoom(cwd, roomA, 'claude', undefined, false);
+
+    // Hold the queue open while queueing updates to both roomA (shown) and roomBg (unrelated).
+    let releaseOpen!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    fsMock.openGate = () => gate;
+
+    roomA.entries = [{ kind: 'user', text: 'updated-a' }];
+    records.writeRoomRecord(cwd, roomA, true);
+
+    const roomBg = makeRoom('room-bg', 'bg-latest');
+    records.writeRoomRecord(cwd, roomBg, false);
+
+    const roomB = makeRoom('room-b', 'started-b');
+    records.startRoom(cwd, roomB, 'claude', undefined, false);
+
+    // Queue another unrelated update before switching back to roomA via showRoom.
+    roomBg.entries = [{ kind: 'user', text: 'bg-after-start' }];
+    records.writeRoomRecord(cwd, roomBg, false);
+    records.showRoom(cwd, 'room-a', 'claude');
+
+    fsMock.openGate = null;
+    releaseOpen();
+    await records.flush(cwd);
+
+    const fresh = new ConversationRecords(() => dir);
+    expect(fresh.getRoomSnapshotFromRecord(cwd)).toMatchObject({ id: 'room-a', entries: [{ kind: 'user', text: 'updated-a' }] });
+    expect(fresh.getRoomSnapshotFromRecord(cwd, 'room-b')).toMatchObject({ id: 'room-b', entries: [{ kind: 'user', text: 'started-b' }] });
+    expect(fresh.getRoomSnapshotFromRecord(cwd, 'room-bg')).toMatchObject({ id: 'room-bg', entries: [{ kind: 'user', text: 'bg-after-start' }] });
+  });
+
+  it('serializes handoffs via runSerialized and resumes queued background writes afterward', async () => {
+    const records = new ConversationRecords(() => dir);
+    const roomA = makeRoom('room-a', 'first');
+    records.startRoom(cwd, roomA, 'claude', undefined, false);
+
+    const events: string[] = [];
+    let releaseOpen!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    let openStarted!: () => void;
+    const enteredOpen = new Promise<void>((resolve) => { openStarted = resolve; });
+    fsMock.onOpen = (filePath) => {
+      events.push(`open:${filePath.includes('room-b') ? 'b' : 'other'}`);
+      openStarted();
+    };
+    fsMock.openGate = () => gate;
+
+    roomA.entries = [{ kind: 'user', text: 'in-flight' }];
+    records.writeRoomRecord(cwd, roomA, true);
+    await enteredOpen;
+
+    const roomBg = makeRoom('room-bg', 'bg-queued');
+    const serialized = records.runSerialized(cwd, () => {
+      events.push('handoff');
+      records.writeRoomRecord(cwd, roomBg, false);
+      return 'done';
+    });
+
+    // While openGate is still held, runSerialized must not have executed handoff yet.
+    await Promise.resolve();
+    expect(events).not.toContain('handoff');
+
+    // Release the active write so runSerialized can proceed.
+    fsMock.openGate = null;
+    fsMock.onOpen = null;
+    releaseOpen();
+    await expect(serialized).resolves.toBe('done');
+    await records.flush(cwd);
+
+    expect(events.indexOf('open:other')).toBeLessThan(events.indexOf('handoff'));
+    const fresh = new ConversationRecords(() => dir);
+    expect(fresh.getRoomSnapshotFromRecord(cwd, 'room-bg')).toMatchObject({ id: 'room-bg', entries: [{ kind: 'user', text: 'bg-queued' }] });
+  });
+
+  it('reconciles shown and pointer targets even when showRoom fails and rolls back during an active write', async () => {
+    const records = new ConversationRecords(() => dir);
+    const roomA = makeRoom('room-a', 'a-v1');
+    records.startRoom(cwd, roomA, 'claude', undefined, false);
+
+    let releaseOpen!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    let openStarted!: () => void;
+    const enteredOpen = new Promise<void>((resolve) => { openStarted = resolve; });
+    fsMock.onOpen = () => { openStarted(); };
+    fsMock.openGate = () => gate;
+
+    roomA.entries = [{ kind: 'user', text: 'a-v1' }];
+    records.writeRoomRecord(cwd, roomA, true);
+    await enteredOpen;
+
+    // Queue a newer snapshot for roomA, then fail showRoom on writeRecord so it rolls back to a-v2.
+    roomA.entries = [{ kind: 'user', text: 'a-v2' }];
+    records.writeRoomRecord(cwd, roomA, true);
+    const writeRecordSpy = vi.spyOn(records, 'writeRecord').mockImplementationOnce(() => {
+      throw new Error('pointer write failed');
+    });
+    expect(() => records.showRoom(cwd, 'room-missing', 'claude')).toThrow('pointer write failed');
+    writeRecordSpy.mockRestore();
+
+    fsMock.openGate = null;
+    fsMock.onOpen = null;
+    releaseOpen();
+    await records.flush(cwd);
+
+    const fresh = new ConversationRecords(() => dir);
+    expect(fresh.getRoomSnapshotFromRecord(cwd)).toMatchObject({
+      id: 'room-a',
+      entries: [{ kind: 'user', text: 'a-v2' }],
+    });
   });
 });
