@@ -11,18 +11,30 @@
  * NexusFlow must not infer Claude login from private credential-file shapes:
  * newer installations may use a keychain or host-managed subscription login.
  *
- * Checks are synchronous because `ProviderAdapter.isConfigured()` is. Probe output
- * is reduced to a closed setup state so account and credential details never cross
- * the server boundary.
+ * Status probes run asynchronously with in-flight coalescing, short negative
+ * caching, and process-tree termination on timeout so the event loop never
+ * stalls. Probe output is reduced to a closed setup state so account and
+ * credential details never cross the server boundary.
  */
-import { spawnSync } from 'node:child_process';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import { posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_PROBE_TIMEOUT_MS, runProcessProbe, type ProcessProbeResult } from '../utils/process-probe.js';
 import { findExecutable, getAugmentedPath, type FindExecutableFs } from '../utils/user-paths.js';
 import { HARNESSES } from './registry.js';
 export { findExecutable, getAugmentedPath };
+
+export const CLI_PROBE_POSITIVE_TTL_MS = 5_000;
+export const CLI_PROBE_NEGATIVE_TTL_MS = 1_000;
+const STATUS_CACHE_MAX_ENTRIES = 64;
+
+const PROBE_ENV_KEYS = [
+  'PATH', 'Path', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME',
+  'CLAUDE_CODE_EXECUTABLE', 'CODEX_PATH',
+  'COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
+] as const;
 
 export type InstalledAgent = 'claude' | 'codex';
 
@@ -40,13 +52,11 @@ export interface AgentLaunch {
   shell: boolean;
 }
 
-type ProbeSpawn = (command: string, args: string[], options: {
-  env: NodeJS.ProcessEnv;
-  encoding: 'utf-8';
-  timeout: number;
-  windowsHide: boolean;
-  shell: boolean;
-}) => { status: number | null; stdout?: string; error?: Error };
+export type AsyncProbeFn = (
+  command: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv; timeoutMs: number; shell: boolean },
+) => Promise<Pick<ProcessProbeResult, 'exitCode' | 'stdout' | 'stderr' | 'error'>>;
 
 export interface CliStatus {
   /** Whether a turn stands a chance of succeeding. */
@@ -69,21 +79,30 @@ interface AgentLookupOptions {
   arch?: string;
   fs?: CliLookupFs;
   appRoots?: readonly string[];
-  spawnSyncFn?: ProbeSpawn;
 }
 
 export interface DetectOptions extends AgentLookupOptions {
   /** Skips the PATH scan when availability is already known. */
   hasBinary?: boolean;
   launch?: AgentLaunch;
+  probeFn?: AsyncProbeFn;
+  timeoutMs?: number;
+  /** Bypasses cached status entries (still coalesces with an identical in-flight probe). */
+  refresh?: boolean;
 }
 
 export interface ResolveInstalledAgentOptions extends AgentLookupOptions {
   home?: string;
   /** Set false when the caller supplied a scoped PATH. Defaults to true. */
   augmentPath?: boolean;
-  /** Also run the CLI's auth status probe. Defaults to false. */
+}
+
+export interface ResolveInstalledAgentAsyncOptions extends ResolveInstalledAgentOptions {
+  /** Also run the CLI's async auth status probe. Defaults to false. */
   requireUsable?: boolean;
+  probeFn?: AsyncProbeFn;
+  timeoutMs?: number;
+  refresh?: boolean;
 }
 
 export interface ResolvedInstalledAgent {
@@ -441,8 +460,27 @@ export function resolveDirectExecutable(binary: string, options: ResolveInstalle
   return resolved ? { launch: resolved.launch, path } : null;
 }
 
+function missingCliStatus(agent: InstalledAgent): CliStatus {
+  if (agent === 'claude') {
+    return {
+      usable: false,
+      message: 'Claude Code was not found on PATH. Install Claude Code, then try again.',
+      setupIssue: 'missing-cli',
+      recoveryCommand: 'npm install -g @anthropic-ai/claude-code',
+      recoveryLabel: 'Copy install command',
+    };
+  }
+  return {
+    usable: false,
+    message: 'Codex was not found on PATH. Install Codex, then try again.',
+    setupIssue: 'missing-cli',
+    recoveryCommand: 'npm install -g @openai/codex',
+    recoveryLabel: 'Copy install command',
+  };
+}
+
 /**
- * Single shared lookup-and-launch helper for installed Claude Code / Codex executables.
+ * Single shared synchronous lookup-and-launch helper for installed Claude Code / Codex executables.
  * Reused by ACP conversations, SDK harness adapters, CLI adapters, terminal launches,
  * MCP Connect, and auth status probes.
  */
@@ -456,8 +494,7 @@ export function resolveInstalledAgent(
   const fsOps = options.fs ?? defaultCliLookupFs;
   const appRoots = options.appRoots ?? getOwnAppRoots();
   let cleanPath = getInstalledCliPath(rawEnv, options.home, platform, options.augmentPath !== false, appRoots);
-  let cliEnv = withCleanPathEnv(rawEnv, cleanPath, platform);
-  const detect = agent === 'claude' ? detectClaudeCliStatus : detectCodexCliStatus;
+  const cliEnv = withCleanPathEnv(rawEnv, cleanPath, platform);
 
   const located = findAgentExecutableAndLaunch(
     agent,
@@ -473,7 +510,7 @@ export function resolveInstalledAgent(
       executable: null,
       launch: null,
       path: cleanPath,
-      status: detect({ hasBinary: false }),
+      status: missingCliStatus(agent),
     };
   }
 
@@ -505,18 +542,37 @@ export function resolveInstalledAgent(
     // Keep the shim's selected Node ahead of other Node installs on PATH.
     const entries = cleanPath.split(p.delimiter).filter(Boolean);
     cleanPath = [nodeDir, ...entries.filter((entry) => entry !== nodeDir)].join(p.delimiter);
-    cliEnv = withCleanPathEnv(rawEnv, cleanPath, platform);
   }
 
-  const status = options.requireUsable
-    ? detect({
-      env: cliEnv,
-      hasBinary: true,
-      launch: located.launch,
-      spawnSyncFn: options.spawnSyncFn,
-    })
-    : { usable: true };
-  return { executable: located.executable, launch: located.launch, path: cleanPath, status };
+  return { executable: located.executable, launch: located.launch, path: cleanPath, status: { usable: true } };
+}
+
+/**
+ * Resolves an installed Claude Code / Codex executable and optionally runs its
+ * async, coalesced sign-in status probe when `requireUsable` is true.
+ */
+export async function resolveInstalledAgentAsync(
+  agent: InstalledAgent,
+  options: ResolveInstalledAgentAsyncOptions = {},
+): Promise<ResolvedInstalledAgent> {
+  const resolved = resolveInstalledAgent(agent, options);
+  if (!options.requireUsable || !resolved.executable || !resolved.launch || !resolved.status.usable) {
+    return resolved;
+  }
+  const rawEnv = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const cliEnv = withCleanPathEnv(rawEnv, resolved.path, platform);
+  const detect = agent === 'claude' ? detectClaudeCliStatus : detectCodexCliStatus;
+  const status = await detect({
+    env: cliEnv,
+    hasBinary: true,
+    launch: resolved.launch,
+    fs: options.fs,
+    probeFn: options.probeFn,
+    timeoutMs: options.timeoutMs,
+    refresh: options.refresh,
+  });
+  return { ...resolved, status };
 }
 
 /**
@@ -594,12 +650,93 @@ function resolveProbe(agent: InstalledAgent, options: DetectOptions) {
   };
 }
 
-function runLoginProbe(launch: AgentLaunch, args: string[], env: NodeJS.ProcessEnv, run: ProbeSpawn) {
-  return run(launch.shell ? `"${launch.command}"` : launch.command, [...launch.args, ...args], {
+const statusCache = new Map<string, { status: CliStatus; expiresAt: number }>();
+const inFlightProbes = new Map<string, Promise<CliStatus>>();
+let cacheGeneration = 0;
+
+/** Clears cached CLI availability statuses and in-flight probe tracking. */
+export function clearCliStatusCache(): void {
+  cacheGeneration += 1;
+  statusCache.clear();
+  inFlightProbes.clear();
+}
+
+function statSignature(filePath: string): string {
+  try {
+    const stat = fsSync.statSync(filePath);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+function buildProbeCacheKey(
+  agent: 'claude' | 'codex' | 'copilot',
+  launch: AgentLaunch,
+  env: NodeJS.ProcessEnv,
+  useRealFs: boolean,
+): string {
+  const fileSigs = useRealFs
+    ? [statSignature(launch.command), ...(launch.args.length > 0 ? [statSignature(launch.args[0]!)] : [])]
+    : [];
+  return JSON.stringify([
+    agent,
+    launch.command,
+    launch.args,
+    Boolean(launch.shell),
+    ...PROBE_ENV_KEYS.map((key) => env[key] ?? ''),
+    ...fileSigs,
+  ]);
+}
+
+function runCachedStatusProbe(
+  key: string,
+  options: { refresh?: boolean },
+  execute: () => Promise<CliStatus>,
+): Promise<CliStatus> {
+  const inFlight = inFlightProbes.get(key);
+  if (inFlight) return inFlight;
+
+  if (!options.refresh) {
+    const cached = statusCache.get(key);
+    if (cached && Date.now() < cached.expiresAt) {
+      return Promise.resolve(cached.status);
+    }
+  }
+
+  const generation = cacheGeneration;
+  const pending = execute().then((status) => {
+    if (generation === cacheGeneration) {
+      const ttl = status.usable ? CLI_PROBE_POSITIVE_TTL_MS : CLI_PROBE_NEGATIVE_TTL_MS;
+      statusCache.delete(key);
+      statusCache.set(key, { status, expiresAt: Date.now() + ttl });
+      while (statusCache.size > STATUS_CACHE_MAX_ENTRIES) {
+        const oldest = statusCache.keys().next().value;
+        if (oldest === undefined) break;
+        statusCache.delete(oldest);
+      }
+    }
+    return status;
+  }).finally(() => {
+    if (inFlightProbes.get(key) === pending) {
+      inFlightProbes.delete(key);
+    }
+  });
+
+  inFlightProbes.set(key, pending);
+  return pending;
+}
+
+function runLoginProbe(
+  launch: AgentLaunch,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  options: DetectOptions,
+): Promise<Pick<ProcessProbeResult, 'exitCode' | 'stdout' | 'stderr' | 'error'>> {
+  const run = options.probeFn ?? runProcessProbe;
+  return run(launch.command, [...launch.args, ...args], {
     env,
-    encoding: 'utf-8',
-    timeout: 5_000,
-    windowsHide: true,
+    timeoutMs: options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
     shell: launch.shell,
   });
 }
@@ -617,38 +754,9 @@ export function hasClaudeAuthEnv(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
-/**
- * Whether `claude` can be driven in print mode.
- *
- * `claude auth status --json` is the provider-owned authority. NexusFlow only
- * inspects the boolean `loggedIn` field and never reads or returns credential,
- * account, auth-method, or provider values.
- */
-export function detectClaudeCliStatus(options: ClaudeDetectOptions = {}): CliStatus {
-  const { hasBinary, launch, env, status } = resolveProbe('claude', options);
-  if (status && !status.usable) return status;
-  if (!hasBinary) {
-    return {
-      usable: false,
-      message: 'Claude Code was not found on PATH. Install Claude Code, then try again.',
-      setupIssue: 'missing-cli',
-      recoveryCommand: 'npm install -g @anthropic-ai/claude-code',
-      recoveryLabel: 'Copy install command',
-    };
-  }
-
-  if (hasClaudeAuthEnv(env)) return { usable: true };
-
-  let authStatus = options.authStatus;
-  if (!authStatus) {
-    const result = runLoginProbe(launch, ['auth', 'status', '--json'], env, options.spawnSyncFn ?? spawnSync);
-    authStatus = {
-      exitCode: result.status,
-      stdout: result.stdout ?? '',
-      error: result.error?.message,
-    };
-  }
-
+function classifyClaudeAuthStatus(
+  authStatus: { exitCode: number | null; stdout?: string; error?: string },
+): CliStatus {
   if (!authStatus.error && typeof authStatus.stdout === 'string') {
     try {
       const parsed = JSON.parse(authStatus.stdout) as { loggedIn?: unknown };
@@ -677,6 +785,35 @@ export function detectClaudeCliStatus(options: ClaudeDetectOptions = {}): CliSta
   };
 }
 
+/**
+ * Whether `claude` can be driven in print mode.
+ *
+ * `claude auth status --json` is the provider-owned authority. NexusFlow only
+ * inspects the boolean `loggedIn` field and never reads or returns credential,
+ * account, auth-method, or provider values.
+ */
+export async function detectClaudeCliStatus(options: ClaudeDetectOptions = {}): Promise<CliStatus> {
+  const { hasBinary, launch, env, status } = resolveProbe('claude', options);
+  if (status && !status.usable) return status;
+  if (!hasBinary) return missingCliStatus('claude');
+
+  if (hasClaudeAuthEnv(env)) return { usable: true };
+
+  if (options.authStatus) {
+    return classifyClaudeAuthStatus(options.authStatus);
+  }
+
+  const key = buildProbeCacheKey('claude', launch, env, !options.fs);
+  return runCachedStatusProbe(key, options, async () => {
+    const result = await runLoginProbe(launch, ['auth', 'status', '--json'], env, options);
+    return classifyClaudeAuthStatus({
+      exitCode: result.exitCode,
+      stdout: result.stdout ?? '',
+      error: result.error,
+    });
+  });
+}
+
 /** Whether the Antigravity CLI is present. It manages its own auth. */
 export function detectAntigravityCliStatus(options: DetectOptions = {}): CliStatus {
   const env = options.env ?? { ...process.env, PATH: getAugmentedPath(process.env) };
@@ -697,36 +834,9 @@ export function hasCodexAuthEnv(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.OPENAI_API_KEY || env.CODEX_API_KEY);
 }
 
-/**
- * Whether Codex can run non-interactively with the user's existing CLI login.
- * `codex login status` is the supported auth probe and does not expose or copy
- * the credential store. A ChatGPT subscription login is sufficient; no API key
- * is required.
- */
-export function detectCodexCliStatus(options: CodexDetectOptions = {}): CliStatus {
-  const { hasBinary, launch, env, status } = resolveProbe('codex', options);
-  if (status && !status.usable) return status;
-  if (!hasBinary) {
-    return {
-      usable: false,
-      message: 'Codex was not found on PATH. Install Codex, then try again.',
-      setupIssue: 'missing-cli',
-      recoveryCommand: 'npm install -g @openai/codex',
-      recoveryLabel: 'Copy install command',
-    };
-  }
-
-  if (hasCodexAuthEnv(env)) return { usable: true };
-
-  let loginStatus = options.loginStatus;
-  if (!loginStatus) {
-    const result = runLoginProbe(launch, ['login', 'status'], env, options.spawnSyncFn ?? spawnSync);
-    loginStatus = {
-      exitCode: result.status,
-      error: result.error?.message,
-    };
-  }
-
+function classifyCodexLoginStatus(
+  loginStatus: { exitCode: number | null; error?: string },
+): CliStatus {
   if (!loginStatus.error && loginStatus.exitCode === 0) return { usable: true };
 
   if (!loginStatus.error && loginStatus.exitCode === 1) {
@@ -749,13 +859,58 @@ export function detectCodexCliStatus(options: CodexDetectOptions = {}): CliStatu
 }
 
 /**
+ * Whether Codex can run non-interactively with the user's existing CLI login.
+ * `codex login status` is the supported auth probe and does not expose or copy
+ * the credential store. A ChatGPT subscription login is sufficient; no API key
+ * is required.
+ */
+export async function detectCodexCliStatus(options: CodexDetectOptions = {}): Promise<CliStatus> {
+  const { hasBinary, launch, env, status } = resolveProbe('codex', options);
+  if (status && !status.usable) return status;
+  if (!hasBinary) return missingCliStatus('codex');
+
+  if (hasCodexAuthEnv(env)) return { usable: true };
+
+  if (options.loginStatus) {
+    return classifyCodexLoginStatus(options.loginStatus);
+  }
+
+  const key = buildProbeCacheKey('codex', launch, env, !options.fs);
+  return runCachedStatusProbe(key, options, async () => {
+    const result = await runLoginProbe(launch, ['login', 'status'], env, options);
+    return classifyCodexLoginStatus({
+      exitCode: result.exitCode,
+      error: result.error,
+    });
+  });
+}
+
+function classifyCopilotHelpStatus(
+  helpStatus: { exitCode: number | null; output?: string; error?: string },
+): CliStatus {
+  if (helpStatus.exitCode === 0 && /--acp\b/.test(helpStatus.output ?? '')) {
+    return { usable: true };
+  }
+
+  return {
+    usable: false,
+    message: helpStatus.error
+      ? `NexusFlow could not inspect GitHub Copilot CLI ACP support (${helpStatus.error}). Update Copilot CLI and try again.`
+      : 'The installed GitHub Copilot CLI does not expose ACP. Update it, then run `copilot login`.',
+    setupIssue: 'probe-failed',
+    recoveryCommand: helpStatus.error ? 'copilot help' : 'copilot login',
+    recoveryLabel: helpStatus.error ? 'Copy status command' : 'Copy sign-in command',
+  };
+}
+
+/**
  * Whether the installed Copilot CLI exposes its supported ACP server.
  *
  * Copilot has no documented non-interactive login-status command. Session
  * creation is therefore the authentication authority; this probe only avoids
  * advertising older installations that cannot speak ACP at all.
  */
-export function detectCopilotCliStatus(options: CopilotDetectOptions = {}): CliStatus {
+export async function detectCopilotCliStatus(options: CopilotDetectOptions = {}): Promise<CliStatus> {
   const env = options.env ?? { ...process.env, PATH: getAugmentedPath(process.env) };
   const executable = options.hasBinary === false ? null : findExecutable('copilot', env);
   const hasBinary = options.hasBinary ?? executable !== null;
@@ -783,33 +938,27 @@ export function detectCopilotCliStatus(options: CopilotDetectOptions = {}): CliS
     };
   }
 
-  let helpStatus = options.helpStatus;
-  if (!helpStatus) {
-    const result = spawnSync(executable ?? 'copilot', ['help'], {
-      env,
-      encoding: 'utf-8',
-      timeout: 5_000,
-      windowsHide: true,
-      shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable ?? ''),
-    });
-    helpStatus = {
-      exitCode: result.status,
-      output: `${result.stdout ?? ''}\n${result.stderr ?? ''}`,
-      error: result.error?.message,
-    };
+  if (options.helpStatus) {
+    return classifyCopilotHelpStatus(options.helpStatus);
   }
 
-  if (helpStatus.exitCode === 0 && /--acp\b/.test(helpStatus.output ?? '')) {
-    return { usable: true };
-  }
-
-  return {
-    usable: false,
-    message: helpStatus.error
-      ? `NexusFlow could not inspect GitHub Copilot CLI ACP support (${helpStatus.error}). Update Copilot CLI and try again.`
-      : 'The installed GitHub Copilot CLI does not expose ACP. Update it, then run `copilot login`.',
-    setupIssue: 'probe-failed',
-    recoveryCommand: helpStatus.error ? 'copilot help' : 'copilot login',
-    recoveryLabel: helpStatus.error ? 'Copy status command' : 'Copy sign-in command',
+  const launch: AgentLaunch = options.launch ?? {
+    command: executable ?? 'copilot',
+    args: [],
+    shell: (options.platform ?? process.platform) === 'win32' && /\.(cmd|bat)$/i.test(executable ?? ''),
   };
+  const key = buildProbeCacheKey('copilot', launch, env, !options.fs);
+  return runCachedStatusProbe(key, options, async () => {
+    const run = options.probeFn ?? runProcessProbe;
+    const result = await run(launch.command, [...launch.args, 'help'], {
+      env,
+      timeoutMs: options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
+      shell: launch.shell,
+    });
+    return classifyCopilotHelpStatus({
+      exitCode: result.exitCode,
+      output: `${result.stdout ?? ''}\n${result.stderr ?? ''}`,
+      error: result.error,
+    });
+  });
 }

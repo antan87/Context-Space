@@ -7,12 +7,14 @@ import * as path from 'node:path';
 import { AcpCliAdapter, type AcpConnection } from '../AcpCliAdapter.js';
 import { CHAT_HARNESSES } from './catalogue.js';
 import {
+  clearCliStatusCache,
   detectClaudeCliStatus,
   detectCodexCliStatus,
   findExecutable,
   formatInstalledAgentError,
   getInstalledCliPath,
   resolveInstalledAgent,
+  resolveInstalledAgentAsync,
   setAppRootsForTests,
 } from '../../harnesses/cliAvailability.js';
 import { inspectAgentMcp, registerAgentMcp } from '../../core/app/agent-mcp.js';
@@ -96,6 +98,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  clearCliStatusCache();
   nativeProbeResults.clear();
   vi.unstubAllEnvs();
   setAppRootsForTests(null);
@@ -179,11 +182,11 @@ describe('ACP and shared executable lookup', () => {
     await writeFakeCli(bundledBin, 'claude', 0, '{"loggedIn":true}');
     await writeFakeCli(bundledBin, 'codex', 0);
 
-    const claudeStatus = detectClaudeCliStatus({ env: { PATH: bundledBin, ANTHROPIC_API_KEY: 'sk-ant-test' } });
+    const claudeStatus = await detectClaudeCliStatus({ env: { PATH: bundledBin, ANTHROPIC_API_KEY: 'sk-ant-test' } });
     expect(claudeStatus.usable).toBe(false);
     expect(claudeStatus.message).toMatch(/Install Claude Code/i);
 
-    const codexStatus = detectCodexCliStatus({ env: { PATH: bundledBin, OPENAI_API_KEY: 'sk-openai-test' } });
+    const codexStatus = await detectCodexCliStatus({ env: { PATH: bundledBin, OPENAI_API_KEY: 'sk-openai-test' } });
     expect(codexStatus.usable).toBe(false);
     expect(codexStatus.message).toMatch(/Install Codex/i);
   });
@@ -258,7 +261,7 @@ describe('ACP and shared executable lookup', () => {
   });
 });
 describe('seq9vp fix round 1 regressions', () => {
-  it('Finding 1: Windows npm shim layout prefers .exe then .cmd/.bat (never extensionless sh shim), resolves Claude JS entry & Codex native .exe, and runs auth probes with the same launch', () => {
+  it('Finding 1: Windows npm shim layout prefers .exe then .cmd/.bat (never extensionless sh shim), resolves Claude JS entry & Codex native .exe, and runs auth probes with the same launch', async () => {
     const npmDir = 'C:\\Users\\dev\\AppData\\Roaming\\npm';
     const claudeCmd = `${npmDir}\\claude.cmd`;
     const claudeJs = `${npmDir}\\node_modules\\@anthropic-ai\\claude-code\\cli.js`;
@@ -302,16 +305,16 @@ describe('seq9vp fix round 1 regressions', () => {
 
     // 2. Claude npm shim resolves to JS entry for SDK/ACP and launches via node.exe (no shell) for auth probes
     const claudeProbeCalls: Array<{ cmd: string; args: string[]; shell?: boolean }> = [];
-    const claudeResolved = resolveInstalledAgent('claude', {
+    const claudeResolved = await resolveInstalledAgentAsync('claude', {
       env: winEnv,
       platform: 'win32',
       arch: 'x64',
       augmentPath: false,
       requireUsable: true,
       fs: winFs,
-      spawnSyncFn: (cmd, args, opts) => {
+      probeFn: async (cmd, args, opts) => {
         claudeProbeCalls.push({ cmd, args, shell: opts.shell });
-        return { status: 0, stdout: '{"loggedIn":true}', stderr: '' };
+        return { exitCode: 0, stdout: '{"loggedIn":true}', stderr: '' };
       },
     });
     expect(claudeResolved.executable).toBe(claudeJs);
@@ -321,16 +324,16 @@ describe('seq9vp fix round 1 regressions', () => {
 
     // 3. Codex npm shim resolves through @openai/codex to the real codex.exe binary (no shell)
     const codexProbeCalls: Array<{ cmd: string; args: string[]; shell?: boolean }> = [];
-    const codexResolved = resolveInstalledAgent('codex', {
+    const codexResolved = await resolveInstalledAgentAsync('codex', {
       env: winEnv,
       platform: 'win32',
       arch: 'x64',
       augmentPath: false,
       requireUsable: true,
       fs: winFs,
-      spawnSyncFn: (cmd, args, opts) => {
+      probeFn: async (cmd, args, opts) => {
         codexProbeCalls.push({ cmd, args, shell: opts.shell });
-        return { status: 0, stdout: 'Logged in', stderr: '' };
+        return { exitCode: 0, stdout: 'Logged in', stderr: '' };
       },
     });
     expect(codexResolved.executable).toBe(codexExe);
@@ -466,21 +469,21 @@ describe('seq9vp fix round 2', () => {
     expect(resolveInstalledAgent('codex', options).launch).toEqual({ command: native, args: [], shell: false });
   });
 
-  it.each(['claude', 'codex'] as const)('Astra 1 refuses an unknown Windows batch wrapper for %s SDK sessions even with credentials', (agent) => {
+  it.each(['claude', 'codex'] as const)('Astra 1 refuses an unknown Windows batch wrapper for %s SDK sessions even with credentials', async (agent) => {
     const bin = 'C:\\Dev & Tools\\npm';
     const fs = makeVirtualWinFs({ [`${bin}\\${agent}.cmd`]: '@echo off\r\nexit /b 0\r\n' });
-    const probe = vi.fn(() => ({ status: 0 }));
+    const probe = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
     const options = {
       platform: 'win32' as const, env: { Path: bin, ANTHROPIC_API_KEY: 'test', OPENAI_API_KEY: 'test' },
-      augmentPath: false, fs, requireUsable: true, spawnSyncFn: probe, sdk: true,
+      augmentPath: false, fs, requireUsable: true, probeFn: probe, sdk: true,
     };
-    expect(resolveInstalledAgent(agent, options)).toMatchObject({
+    expect(await resolveInstalledAgentAsync(agent, options)).toMatchObject({
       executable: null, launch: null, status: { usable: false, message: expect.stringMatching(/Windows batch.*SDK/i) },
     });
     expect(probe).not.toHaveBeenCalled();
   });
 
-  it('Astra 3 anchors relative override and PATH executables before probing or handing them to ACP', () => {
+  it('Astra 3 anchors relative override and PATH executables before probing or handing them to ACP', async () => {
     const bin = './portable tools';
     const expected = path.posix.resolve(bin, 'claude');
     const fs = {
@@ -490,13 +493,13 @@ describe('seq9vp fix round 2', () => {
     const seen: string[] = [];
     const options = {
       platform: 'linux' as const, augmentPath: false, fs, requireUsable: true,
-      spawnSyncFn: (command: string) => {
+      probeFn: async (command: string) => {
         seen.push(command);
-        return { status: 0, stdout: '{"loggedIn":true}' };
+        return { exitCode: 0, stdout: '{"loggedIn":true}', stderr: '' };
       },
     };
-    expect(resolveInstalledAgent('claude', { ...options, env: { PATH: '', CLAUDE_CODE_EXECUTABLE: `${bin}/claude` } }).executable).toBe(expected);
-    expect(resolveInstalledAgent('claude', { ...options, env: { PATH: bin } }).executable).toBe(expected);
+    expect((await resolveInstalledAgentAsync('claude', { ...options, env: { PATH: '', CLAUDE_CODE_EXECUTABLE: `${bin}/claude` } })).executable).toBe(expected);
+    expect((await resolveInstalledAgentAsync('claude', { ...options, env: { PATH: bin } })).executable).toBe(expected);
     expect(seen).toEqual([expected, expected]);
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ChildProcess } from 'node:child_process';
 import * as childProcess from 'node:child_process';
 
-import { killTree } from './kill-tree.js';
+import { killTree, terminateProcessTree } from './kill-tree.js';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -228,6 +228,84 @@ describe('killTree', () => {
       expect(killSpy).toHaveBeenCalledWith(6543, 0);
       expect(killSpy).toHaveBeenCalledWith(-6543, 'SIGKILL');
       expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      killSpy.mockRestore();
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('sends immediate SIGKILL without scheduling a grace timer when signal is SIGKILL', () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true as any);
+
+    try {
+      const child = {
+        pid: 3210,
+        exitCode: null,
+        killed: false,
+        kill: vi.fn(),
+      } as unknown as ChildProcess;
+
+      killTree(child, { detached: true, signal: 'SIGKILL' });
+      expect(killSpy).toHaveBeenCalledWith(-3210, 'SIGKILL');
+      expect(killSpy).not.toHaveBeenCalledWith(-3210, 'SIGTERM');
+
+      vi.advanceTimersByTime(10_000);
+      expect(killSpy).not.toHaveBeenCalledWith(3210, 0);
+    } finally {
+      killSpy.mockRestore();
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('escalates to SIGKILL for orphaned detached process-group members after direct child exits', () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: any) => {
+      if (pid === 4444 && signal === 0) {
+        const err = new Error('ESRCH') as any;
+        err.code = 'ESRCH';
+        throw err;
+      }
+      return true as any;
+    });
+
+    try {
+      const child = {
+        pid: 4444,
+        exitCode: null,
+        killed: false,
+        kill: vi.fn(),
+      } as unknown as ChildProcess;
+
+      killTree(child, { detached: true, gracePeriodMs: 250 });
+      vi.advanceTimersByTime(250);
+
+      expect(killSpy).toHaveBeenCalledWith(4444, 0);
+      expect(killSpy).toHaveBeenCalledWith(-4444, 0);
+      expect(killSpy).toHaveBeenCalledWith(-4444, 'SIGKILL');
+    } finally {
+      killSpy.mockRestore();
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('terminateProcessTree resolves after signaling orphaned POSIX group even if direct child exited', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true as any);
+
+    try {
+      const child = {
+        pid: 5555,
+        exitCode: 0,
+        signalCode: null,
+        kill: vi.fn(),
+      } as unknown as ChildProcess;
+
+      await terminateProcessTree(child, { detached: true });
+      expect(killSpy).toHaveBeenCalledWith(-5555, 'SIGKILL');
     } finally {
       killSpy.mockRestore();
       Object.defineProperty(process, 'platform', { value: originalPlatform });
