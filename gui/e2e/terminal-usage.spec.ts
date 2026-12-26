@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { chooseTerminal, test, expect } from './fixtures';
 
 const feature = { id: 'feature-x', branchName: 'feature-x', description: 'CLI usage', repos: [], assistants: ['codex'], workspacePath: 'C:/ws/feature-x', createdAt: '2026-09-20T00:00:00Z' };
 const sessionId = '0199a213-81c0-7800-8aa1-bbab2a035a50';
@@ -19,7 +19,7 @@ test('first-run history folds reported usage behind Usage and leaves missing usa
   await page.route('**/api/terminals/feature-x/status', route => route.fulfill({ json: { available: true, sessions: [], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] } }));
   await page.route('**/api/workspace/feature-x/sessions*', route => route.fulfill({ json: { sessions: [saved, unknown] } }));
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const history = page.getByRole('region', { name: 'Continue a conversation' });
   const savedRow = history.getByTestId('resume-session-row').filter({ hasText: saved.title });
   const unknownRow = history.getByTestId('resume-session-row').filter({ hasText: unknown.title });
@@ -47,7 +47,7 @@ test('CLI chat shows exact saved-session usage and quota without a passive launc
     { ...saved, quota: { ...saved.quota, requests: { unit: 'requests', remaining } } }, unknown,
   ] } }));
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const openPaneOptions = () => chat.getByRole('button', { name: 'Pane options' }).click();
   // The overflow popup is portalled to the document body, so it is not a
@@ -82,7 +82,7 @@ test('a new terminal does not borrow another conversation’s usage', async ({ p
   await page.route('**/api/terminals/feature-x/status', route => route.fulfill({ json: { available: true, sessions: [terminal], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] } }));
   await page.route('**/api/workspace/feature-x/sessions*', route => route.fulfill({ json: { sessions: [saved] } }));
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const usage = page.getByRole('region', { name: 'CLI session usage' });
   await chat.getByRole('button', { name: 'Pane options' }).click();
@@ -95,7 +95,7 @@ test('a new terminal finds usage after its harness saves one matching conversati
   await page.route('**/api/terminals/feature-x/status', route => route.fulfill({ json: { available: true, sessions: [terminal], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] } }));
   await page.route('**/api/workspace/feature-x/sessions*', route => route.fulfill({ json: { sessions } }));
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const openPaneOptions = () => chat.getByRole('button', { name: 'Pane options' }).click();
   const usage = page.getByRole('region', { name: 'CLI session usage' });
@@ -114,7 +114,7 @@ test('parallel fresh terminals do not claim the same saved usage', async ({ page
   await page.route('**/api/terminals/feature-x/status', route => route.fulfill({ json: { available: true, sessions: [terminal, otherTerminal], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] } }));
   await page.route('**/api/workspace/feature-x/sessions*', route => route.fulfill({ json: { sessions: [matchingSession] } }));
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const usage = page.getByRole('region', { name: 'CLI session usage' });
   await chat.getByRole('button', { name: 'Pane options' }).click();
@@ -129,7 +129,7 @@ for (const target of ['claude', 'antigravity', 'copilot'] as const) {
     await page.route('**/api/terminals/feature-x/status', route => route.fulfill({ json: { available: true, sessions: [matchingTerminal], targets: [{ id: target, name: target, available: true, reason: null }] } }));
     await page.route('**/api/workspace/feature-x/sessions*', route => route.fulfill({ json: { sessions: [matchingSession, { ...matchingSession, assistant: 'codex', id: '0199a213-81c0-7800-8aa1-bbab2a035a54', usage: { inputTokens: 99_999, outputTokens: 9_999 } }] } }));
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const usage = page.getByRole('region', { name: 'CLI session usage' });
     await page.getByRole('region', { name: 'CLI Chat', exact: true }).getByRole('button', { name: 'Pane options' }).click();
     await expect(usage).toContainText('Input 1,000 · Output 240 · Cached input 300 tokens');

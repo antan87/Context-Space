@@ -5,8 +5,6 @@
  */
 export const KNOWN_SMALL_TEXT: readonly string[] = [
   '10.0px "inline code"',
-  '10.3px "Ask in CLI"',
-  '10.3px "↗"',
   '10.8px "+48"',
   '10.8px ","',
   '10.8px "-12"',
@@ -34,7 +32,6 @@ export const KNOWN_SMALL_TEXT: readonly string[] = [
   '10.8px "Anton"',
   '10.8px "Approved"',
   '10.8px "Archived"',
-  '10.8px "Ask in CLI"',
   '10.8px "Captured at 1440x900."',
   '10.8px "Changed since"',
   '10.8px "Defines the design modul"',
@@ -73,7 +70,6 @@ export const KNOWN_SMALL_TEXT: readonly string[] = [
   '10.8px "· 10–12"',
   '10.8px "· 1–3"',
   '10.8px "·"',
-  '10.8px "↗"',
   '11.0px "Behind"',
   '11.0px "Idle"',
   '11.0px "Now"',

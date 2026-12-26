@@ -1,7 +1,7 @@
 import { allWork, closeAllWork, openAllWork, openWorkspaceMenu, placeLink, workspaceMenu } from './workspaceMenu';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { chooseTerminal, test, expect } from './fixtures';
 import { planFile } from './planData';
 
 /**
@@ -150,7 +150,7 @@ async function checkChatStrip(page: Page, label: string) {
     startedAt: new Date(Date.now() - 60_000).toISOString(), lastOutputAt: new Date().toISOString(),
   }] } }));
   await page.goto('/#/workspaces/demo/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const strip = page.getByRole('region', { name: 'Where are we', exact: true });
   await expect(strip).toContainText('Needs you');
   await expect(strip.getByRole('button', { name: /^Next: / })).toBeVisible();
@@ -186,7 +186,7 @@ async function checkStartScreen(page: Page, label: string) {
     createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z', messageCount: 12,
   }] } }));
   await page.goto('/#/workspaces/demo/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await expect(chat.getByRole('group', { name: 'CLI tools' }).getByRole('button')).toHaveCount(3);
   await expect(chat.getByRole('region', { name: 'Continue a conversation' }).getByTestId('resume-session-row')).toHaveCount(1);

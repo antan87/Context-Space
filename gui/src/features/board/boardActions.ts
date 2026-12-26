@@ -81,12 +81,6 @@ export interface BoardActions {
   decisionErrors?: Record<string, string>;
   /** Toggles a plan step (or checkpoint) done state directly from the board. */
   toggleStep?: (key: string, done: boolean, expected?: string, rev?: number) => Promise<boolean>;
-  /** Says which step is worked on now (its key), or that none is (null). Local to the workspace: PLAN.md is not changed. Returns true if it worked. */
-  setNow?: (key: string | null) => Promise<boolean>;
-  /** The keys of the open steps that can be worked on now (not headings). */
-  nowKeys?: Set<string>;
-  /** The step someone said they work on now, when it is set. */
-  nowKey?: string | null;
   /** Runs a verification check for a checkpoint directly from the board. */
   runCheck?: (checkpointKey: string) => Promise<boolean>;
   /** Step keys currently busy mutating. */
@@ -122,7 +116,7 @@ export interface BoardActions {
     steps?: Array<{ key: string; text: string; done?: boolean }>;
   }>;
   /** Prefills the CLI terminal with a card context and switches to split view if needed. */
-  askInCLI?: (context: string | AskLine) => void;
+  askAbout?: (context: string | AskLine) => void;
   /** Adds a step to a checkpoint (`checkpoint` is its key; none: the plan's own frame) from the card's own "Add step" form. Without it the form writes to the plan itself, as the Board does. Returns true if it worked. */
   addStep?: (change: { step: string; checkpoint?: string }) => Promise<boolean>;
   /** Where a card's picture comes from, when it is not the workspace's own file (the design page's made-up cards have none). Default: the server's file route. */

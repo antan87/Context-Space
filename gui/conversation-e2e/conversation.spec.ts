@@ -957,8 +957,6 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await page.goto('/#/workspaces/gamma/board');
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Drafts' }).click();
   await page.getByRole('option', { name: /Store the draft/ }).click();
-  const nowBtn = page.getByTestId('story-step-now');
-  await expect(nowBtn).toHaveText('Work on this now');
   const askBtn = page.getByRole('button', { name: 'Ask in chat about "Store the draft"', exact: true });
   await expect(askBtn).toBeVisible();
   await expect(askBtn).toHaveAttribute('title', 'Ask in chat about "Store the draft"');
@@ -966,21 +964,13 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await expect(askBtn.locator('svg.lucide-message-square')).toHaveCount(1);
   await expect(askBtn.locator('svg.lucide-terminal')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Ask about this' })).toHaveCount(0);
-  const nowBox = (await nowBtn.boundingBox())!;
   const askBox = (await askBtn.boundingBox())!;
   expect(askBox.width).toBeGreaterThanOrEqual(24);
   expect(askBox.height).toBeGreaterThanOrEqual(24);
-  expect(askBox.width).toBeLessThan(nowBox.width); // one short word, smaller than "Work on this now"
   expect(Math.round(askBox.height)).toBe(28);
-  expect(nowBox.x + nowBox.width).toBeLessThanOrEqual(askBox.x);
   for (const side of ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'] as const) {
     await expect(askBtn).toHaveCSS(side, '0px');
   }
-  const [nowColor, askColor] = await Promise.all([
-    nowBtn.evaluate((el) => getComputedStyle(el).color),
-    askBtn.evaluate((el) => getComputedStyle(el).color),
-  ]);
-  expect(askColor).not.toBe(nowColor);
   await askBtn.click();
 
   const conversation = conversationFor(page);

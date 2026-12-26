@@ -240,7 +240,7 @@ export function freshnessLine(answer: Pick<AnswerView, 'parts'>): string | null 
   return `${matching} ${matching === 1 ? 'part matches' : 'parts match'} the code, ${changed} changed since`;
 }
 
-/** A request sent by the same terminal path as Ask in CLI. */
+/** A request that is put in the chat, like Ask on a step. */
 export function refreshRequest(answer: AnswerView): string | null {
   const copies = answer.parts.flatMap((part) => part.cards.flatMap(({ data }) => {
     if (data.variant !== 'code' || (data.check.status !== 'changed' && data.check.status !== 'gone')) return [];
@@ -250,7 +250,7 @@ export function refreshRequest(answer: AnswerView): string | null {
   return copies.length ? `Refresh the answer ${answer.path} ("${answer.question}"): these copies no longer match: ${copies.join(', ')}. Follow the contextspace-explain skill and run ctxspace explain until all copies match.` : null;
 }
 
-/** Plain repair request for the reader's existing Ask in CLI path; nothing starts or submits an AI. */
+/** Plain repair request the reader puts in the chat; nothing starts or submits an AI. */
 export function diagramFixRequest(answer: { path: string; question: string; heading?: string | null }, error: string): string {
   const part = answer.heading ? `, part "${answer.heading}"` : '';
   return `Fix the diagram in ${answer.path} ("${answer.question}")${part}: Mermaid says: ${error}. Follow the diagram rules of the contextspace-explain skill.`;

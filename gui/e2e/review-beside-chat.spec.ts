@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures';
+import { chooseTerminal, test, expect, type Page } from './fixtures';
 import { boardFile, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 import { openSessionHistory, boardIn } from './workspaceMenu.js';
 
@@ -687,7 +687,7 @@ test.describe('after review 2', () => {
     // Another page (Sessions), then the Terminal view: it sits at the index the old chat entry had
     await openSessionHistory(page);
     await expect(page).toHaveURL(/#\/workspaces\/demo\/sessions/);
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await page.getByTestId('review-parked').getByRole('button', { name: 'Show Review' }).click();
     await expect(review(page)).toBeVisible();

@@ -80,7 +80,7 @@ export interface CodeSectionProps {
    * none to take it (nothing open, disconnected, or a plain shell), and then the request is copied instead.
    */
   onAskAI?: (message: string, onSaved?: () => void) => Promise<boolean>;
-  onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
+  onAskAbout?: (path: string, range: LineRange) => void | Promise<unknown>;
   /** Back-to-Board control placed at the left of the Review toolbar. */
   backAction?: ReactNode;
   /**
@@ -1298,7 +1298,7 @@ export function CodeSection(props: CodeSectionProps) {
                   onPrevFile={currentIndex > 0 ? () => step(-1) : undefined}
                   onOpenDefinition={openDefinition}
                   onAskAI={props.onAskAI}
-                  onAskInCLI={props.onAskInCLI}
+                  onAskAbout={props.onAskAbout}
                   showToast={showToast}
                   onDiff={reportDiff}
                   onRetry={() => setRevision((value) => value + 1)}

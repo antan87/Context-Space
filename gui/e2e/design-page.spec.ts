@@ -194,8 +194,7 @@ test.describe('DS7: the design page', () => {
     const dialog = page.getByRole('dialog');
     await dialog.getByPlaceholder('Note title...').fill('Changed on the design page');
     await dialog.getByRole('button', { name: /^(Save|Add note)/ }).click();
-    // Ask in CLI and the external link of a document
-    await page.getByTestId('design-card-file.fullImage').getByRole('button', { name: /Ask in CLI/ }).first().click();
+    // The external link of a document
     await page.getByTestId('design-card-document.compact').getByRole('link').first().click();
     await page.waitForTimeout(500);
     expect(popups, 'no other tab opened').toEqual([]);

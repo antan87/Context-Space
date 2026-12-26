@@ -15,11 +15,11 @@ export interface CodeFileLineNotesProps {
   editor: monaco.editor.IStandaloneCodeEditor; workspace: string; path: string; repo?: string;
   content: string; active: boolean; openNoteId?: string; request?: number;
   onJumpNote?: (note: LineNote | undefined) => void;
-  onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
+  onAskAbout?: (path: string, range: LineRange) => void | Promise<unknown>;
 }
 
 /** Notes decorate the existing editor/model. Polls never create, replace, or select a Monaco model. */
-export function CodeFileLineNotes({ editor, workspace, path, repo, content, active, openNoteId, request, onAskInCLI, onJumpNote }: CodeFileLineNotesProps) {
+export function CodeFileLineNotes({ editor, workspace, path, repo, content, active, openNoteId, request, onAskAbout, onJumpNote }: CodeFileLineNotesProps) {
   const [selection, setSelection] = useState<LineRange | null>(null);
   const [openId, setOpenId] = useState<string | null>(openNoteId ?? null);
   const [listOpen, setListOpen] = useState(false);
@@ -40,8 +40,8 @@ export function CodeFileLineNotes({ editor, workspace, path, repo, content, acti
   const opened = placed.find(n => n.note.id === openId);
   const jumpNote = placed.find(n => n.note.id === openNoteId)?.note;
   useEffect(() => { onJumpNote?.(jumpNote); }, [onJumpNote, jumpNote]);
-  const live = useRef({ selection, opened, listOpen, placed, onAskInCLI });
-  useLayoutEffect(() => { live.current = { selection, opened, listOpen, placed, onAskInCLI }; });
+  const live = useRef({ selection, opened, listOpen, placed, onAskAbout });
+  useLayoutEffect(() => { live.current = { selection, opened, listOpen, placed, onAskAbout }; });
   const decorations = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const focusNote = useRef(openNoteId !== undefined);
   useEffect(() => {
@@ -88,9 +88,9 @@ export function CodeFileLineNotes({ editor, workspace, path, repo, content, acti
         event.preventDefault(); event.stopImmediatePropagation();
       } else if (event.altKey && event.key.toLowerCase() === 'n') {
         event.preventDefault(); setListOpen(true); markerList.current?.focus();
-      } else if (event.altKey && event.key === 'Enter' && live.current.selection && live.current.onAskInCLI) {
+      } else if (event.altKey && event.key === 'Enter' && live.current.selection && live.current.onAskAbout) {
         event.preventDefault();
-        void live.current.onAskInCLI(repo ? `${repo}/${path}` : path, live.current.selection); setSelection(null);
+        void live.current.onAskAbout(repo ? `${repo}/${path}` : path, live.current.selection); setSelection(null);
       }
     };
     window.addEventListener('keydown', key, true);
@@ -103,7 +103,7 @@ export function CodeFileLineNotes({ editor, workspace, path, repo, content, acti
   return <div ref={root} data-code-line-tools="" className="contents">
     <style>{countRules}</style>
     <div role="toolbar" aria-label="File questions and notes" className="order-first flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-card px-2 py-1 text-xs">
-      {selection && onAskInCLI && <button type="button" className={button} title="Ask about selected source lines (Alt+Enter)" onClick={() => { void onAskInCLI(repo ? `${repo}/${path}` : path, selection); setSelection(null); }}>Ask about {selection.line === selection.endLine ? `line ${selection.line}` : `lines ${selection.line}-${selection.endLine}`}</button>}
+      {selection && onAskAbout && <button type="button" className={button} title="Ask about selected source lines (Alt+Enter)" onClick={() => { void onAskAbout(repo ? `${repo}/${path}` : path, selection); setSelection(null); }}>Ask about {selection.line === selection.endLine ? `line ${selection.line}` : `lines ${selection.line}-${selection.endLine}`}</button>}
       <button ref={markerList} type="button" className={button} title="Notes for this file (Alt+N)" aria-expanded={listOpen} onClick={() => setListOpen(v => !v)}>Notes ({notes.length})</button>
       {query.isError && <span role="status">Notes could not be read.</span>}
     </div>

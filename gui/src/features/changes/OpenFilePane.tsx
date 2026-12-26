@@ -59,7 +59,7 @@ interface OpenFilePaneProps {
   onPrevFile?: () => void;
   onOpenDefinition: (repoName: string, filePath: string, line?: number) => void;
   onAskAI?: (message: string, onSaved?: () => void) => Promise<boolean>;
-  onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
+  onAskAbout?: (path: string, range: LineRange) => void | Promise<unknown>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** Tells what the file turned out to be: its diff (empty for a file with no change), or null while there is nothing to say. */
   onDiff: (key: string, diff: string | null) => void;
@@ -67,7 +67,7 @@ interface OpenFilePaneProps {
 }
 
 /** One open file: reads its diff, shows it (or the file itself when nothing changed), and keeps everything the viewer holds while hidden. */
-export function OpenFilePane({ base, workspace, draftWorkspace, legacyDraftWorkspace, file, visible, active, version, defaultEditor, viewMode, onToggleViewMode, onNextFile, onPrevFile, onOpenDefinition, onAskAI, onAskInCLI, showToast, onDiff, onRetry }: OpenFilePaneProps) {
+export function OpenFilePane({ base, workspace, draftWorkspace, legacyDraftWorkspace, file, visible, active, version, defaultEditor, viewMode, onToggleViewMode, onNextFile, onPrevFile, onOpenDefinition, onAskAI, onAskAbout, showToast, onDiff, onRetry }: OpenFilePaneProps) {
   const [diff, setDiff] = useState<{ target: RepoFile; data: FileDiff; revision: string } | null>(null);
   const [error, setError] = useState('');
   const key = fileKey(file.repoName, file.file);
@@ -161,7 +161,7 @@ export function OpenFilePane({ base, workspace, draftWorkspace, legacyDraftWorks
           ) : shown.fileContent !== undefined ? (
             <div className="min-h-0 flex-1">
               <MonacoFileViewer filePath={file.file} repoName={file.repoName} repoPath={file.repoPath}
-                notesWorkspaceId={workspace} active={active && visible} openNoteId={file.lineNoteId} onAskInCLI={onAskInCLI} content={shown.fileContent} targetLine={file.line} jumpKey={file.jump} onOpenFile={onOpenDefinition} />
+                notesWorkspaceId={workspace} active={active && visible} openNoteId={file.lineNoteId} onAskAbout={onAskAbout} content={shown.fileContent} targetLine={file.line} jumpKey={file.jump} onOpenFile={onOpenDefinition} />
             </div>
           ) : !notice ? (
             <p className="p-3 text-xs text-muted-foreground">This file is empty.</p>

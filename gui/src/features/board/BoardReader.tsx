@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   PanelRight,
   SquareArrowOutUpRight,
-  Terminal,
   X,
 } from 'lucide-react';
 
@@ -31,7 +30,7 @@ import { DocumentViewer } from '../work-guidance/DocumentViewer.js';
 import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from '../documents/artifactAuthor.js';
 import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
 import { DiagramFixContext, DiagramFullScreenContext } from '../../components/diagramFixContext.js';
-import { askCard, fileAskCard, type AskLine } from './askText.js';
+import type { AskLine } from './askText.js';
 import { diagramFixRequest, isQuestionFile } from './questionsArea.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { isKnowledgeFile } from '../knowledge/knowledgeIndex.js';
@@ -84,7 +83,7 @@ export function BoardReader({
   nextTitle,
   previousTitle,
   indexInfo,
-  onAskInCLI,
+  onAskAbout,
   readOnly = false,
 }: {
   /** Whether the board section is currently active and visible. */
@@ -113,7 +112,7 @@ export function BoardReader({
   nextTitle?: string;
   previousTitle?: string;
   indexInfo?: { current: number; total: number };
-  onAskInCLI?: (context: string | AskLine, range?: LineRange) => void | Promise<unknown>;
+  onAskAbout?: (context: string | AskLine, range?: LineRange) => void | Promise<unknown>;
   readOnly?: boolean;
 }) {
   const codeOpen = useCodeWindowOpen(workspaceId);
@@ -127,12 +126,12 @@ export function BoardReader({
   // The canvas is out of reach, under the reader: in the window, and where the dock covers it.
   const covering = large || covers;
   const { path, source, repo } = target;
-  const fixDiagram = useMemo(() => !readOnly && !source && !repo && isQuestionFile(path) && onAskInCLI
-    ? (error: string) => onAskInCLI({
+  const fixDiagram = useMemo(() => !readOnly && !source && !repo && isQuestionFile(path) && onAskAbout
+    ? (error: string) => onAskAbout({
       line: `Regarding ${diagramFixRequest({ path, question: target.title, heading: target.heading }, error)}: `,
       preserveFocus: true,
     })
-    : undefined, [readOnly, source, repo, path, onAskInCLI, target.title, target.heading]);
+    : undefined, [readOnly, source, repo, path, onAskAbout, target.title, target.heading]);
   // Knowledge is read as entries, not as a document: the target says so, and so does a link to the knowledge file of the workspace
   const isKnowledge = Boolean(target.knowledge) || (!source && !repo && !target.commit && isKnowledgeFile(path, workspacePath));
   const shownTitle = isKnowledge ? 'Knowledge' : target.title;
@@ -187,8 +186,8 @@ export function BoardReader({
   });
   const notes = preview.isError ? [] : lineNotes.data?.notes?.filter(n => n.path === path && (n.repo ?? '') === (repo?.name ?? '')) ?? [];
   const askLines = useCallback((range: LineRange) => {
-    onAskInCLI?.(repo ? `${repo.name}/${path}` : path, range);
-  }, [onAskInCLI, repo, path]);
+    onAskAbout?.(repo ? `${repo.name}/${path}` : path, range);
+  }, [onAskAbout, repo, path]);
   const finishNote = useCallback(async (id: string) => {
     await apiFetch(`/api/workspace/${encodeURIComponent(workspaceId)}/line-notes/${encodeURIComponent(id)}/done`, { method: 'POST' });
     queryClient.setQueryData<{ notes: LineNote[] }>(['line-notes', workspaceId], old => old ? { notes: old.notes.filter(n => n.id !== id) } : old);
@@ -665,20 +664,6 @@ export function BoardReader({
               <span>Copy picture</span>
             </button>
           )}
-          {onAskInCLI && (
-            <button
-              type="button"
-              onClick={() => {
-                onAskInCLI(askCard(fileAskCard(target, target.card)));
-              }}
-              className="nodrag nopan inline-flex h-7 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
-              title="Ask about this document in CLI"
-            >
-              <Terminal className="size-3.5" aria-hidden="true" />
-              <span>Ask in CLI</span>
-              <span aria-hidden="true">↗</span>
-            </button>
-          )}
           <Menu>
             <MenuTrigger className={quiet} aria-label="More actions" title="More actions">{copied === 'done' ? <Check aria-hidden="true" className="size-4" /> : copied === 'failed' ? <CircleAlert aria-hidden="true" className="size-4 opacity-70" /> : <MoreHorizontal aria-hidden="true" className="size-4" />}</MenuTrigger>
             <MenuPopup align="end" className="w-56" positionerClassName={maximized ? 'z-[110]' : undefined}>
@@ -838,7 +823,7 @@ export function BoardReader({
                 fillFrame
                 chromeless
                 title={path}
-                lineTools={!isKnowledge ? { notes, request, active, readOnly, onDone: finishNote, onAsk: !readOnly && onAskInCLI ? askLines : undefined, openNoteId: target.lineNoteId } : undefined}
+                lineTools={!isKnowledge ? { notes, request, active, readOnly, onDone: finishNote, onAsk: !readOnly && onAskAbout ? askLines : undefined, openNoteId: target.lineNoteId } : undefined}
                 preview={data}
                 raw={raw}
                 fileUrl={fileUrl}

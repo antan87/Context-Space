@@ -16,9 +16,7 @@ const ACTIONS: BoardActions = {
   readOnly: false,
   repos: [],
   openFile: () => {},
-  askInCLI: () => {},
-  setNow: async () => true,
-  nowKeys: new Set(['store-the-draft', 'db4b']),
+  askAbout: () => {},
 };
 
 const AREA: BoardArea = {
@@ -79,7 +77,7 @@ function renderStory(entry: StoryEntry, actions: BoardActions = ACTIONS): string
 }
 
 describe('AreaStoryPanel Ask button', () => {
-  it('renders a quiet, small "Ask" chat button after "Work on this now" on a step', () => {
+  it('renders a quiet, small "Ask" chat button on a step, and nothing to say which step is worked on', () => {
     const html = renderStory({
       id: 'row:step:store-the-draft',
       group: 'open',
@@ -106,8 +104,7 @@ describe('AreaStoryPanel Ask button', () => {
     expect(buttonHtml).not.toContain('lucide-terminal');
     // One short visible word beside the icon; the accessible name says what it asks about and starts with that word.
     expect(textContent(parseFragment(buttonHtml)).trim()).toBe('Ask');
-    // Placed after "Work on this now".
-    expect(html.indexOf(buttonHtml)).toBeGreaterThan(html.indexOf('data-testid="story-step-now"'));
+    expect(html).not.toContain('Work on this now');
   });
 
   it('uses the visible step headline in the Ask accessible name and tooltip when shortened', () => {

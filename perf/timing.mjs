@@ -152,7 +152,18 @@ async function measureRun(d) {
     const start = await pageNow(page);
     await page.evaluate((id) => { location.hash = `#/workspaces/${id}/sessions`; }, TARGETS.sessions);
     await waitForMark(page, 'cs:ws-header', { match: { id: TARGETS.sessions, tab: 'sessions' }, since: start });
-    const since = await timedClick(page.getByRole('button', { name: 'Open CLI Chat', exact: true }));
+    // The terminal is opened from the chat's options. A chat that already shows it needs only the first click.
+    const nav = page.getByRole('navigation', { name: 'This work', exact: true });
+    const menu = page.getByRole('button', { name: 'Menu', exact: true });
+    if (await menu.getAttribute('aria-expanded') === 'false') await menu.click();
+    let since = await timedClick(nav.getByRole('button', { name: 'Conversation', exact: true }));
+    const terminal = page.getByRole('region', { name: 'CLI Chat', exact: true });
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    await terminal.or(conversation).waitFor({ timeout: 15_000 });
+    if (await conversation.isVisible()) {
+      await conversation.getByRole('button', { name: 'Conversation options' }).click();
+      since = await timedClick(page.getByRole('menuitem', { name: 'Open terminal' }));
+    }
     const first = await waitForMark(page, 'cs:sessions-first', { match: { workspace: TARGETS.sessions }, since });
     const settled = await waitForMark(page, 'cs:sessions-settled', { match: { workspace: TARGETS.sessions }, since, timeout: 120_000 });
     if (!(settled.detail.sources > 0) || settled.detail.failed !== 0) {

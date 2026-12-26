@@ -403,32 +403,6 @@ test.describe('the search and the key', () => {
 });
 
 test.describe('saying which step is worked on, and a live change', () => {
-  test('the step shown large has "Work on this now", which sends it and moves the line', async ({ page }) => {
-    const state = await routeNow(page);
-    await openBoard(page, false);
-    await areaCard(page, AREA_TWO).click();
-    await settled(page, '#board-area');
-    // AS1: the step is shown large in the story, with the action that was in its dialog
-    await showStoryEntry(page, 'row:step:f1');
-    const now = page.locator('[data-story-step="row:step:f1"]').getByTestId('story-step-now');
-    await expect(now).toHaveText('Work on this now');
-    await now.click();
-    await expect.poll(() => state.posts).toEqual([{ key: 'f1' }]);
-    await expect(main(page)).toContainText('Now');
-    await expect(main(page)).toContainText(SET_STEP);
-    // once set, it offers to let go of it instead
-    await expect(now).toHaveText('Stop working on this');
-    await now.click();
-    await expect.poll(() => state.posts).toEqual([{ key: 'f1' }, { clear: true }]);
-    await expect(main(page)).toContainText('Next up');
-    // another Area's step that can be worked on has it too
-    await page.locator('#board-area').getByRole('button', { name: 'Board ›' }).click();
-    await areaCard(page, AREA_ONE).click();
-    await settled(page, '#board-area');
-    await showStoryEntry(page, 'row:step:c1-bug');
-    await expect(page.locator('[data-story-step="row:step:c1-bug"]').getByTestId('story-step-now')).toHaveText('Work on this now');
-  });
-
   test('moves the line when the plan changes under it, with no reload', async ({ page }) => {
     const state = await routeNow(page, { gate: true });
     await openBoard(page, false);

@@ -188,20 +188,6 @@ export function useTickPlanStep(workspace: string) {
   });
 }
 
-/** Say which step is being worked on now (`key`), or that none is (`null`). Local state: the plan file is not changed. */
-export function useSetPlanNow(workspace: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    scope: { id: `plan-now:${workspace}` },
-    mutationFn: (key: string | null) => apiFetch<{ message: string; plan: PlanFileView }>(
-      `/api/workspace/${encodeURIComponent(workspace)}/plan/now`,
-      { method: 'POST', body: JSON.stringify(key === null ? { clear: true } : { key }) },
-    ),
-    onSuccess: (result) => { queryClient.setQueryData(planFileKey(workspace), result.plan); },
-    onError: () => { void queryClient.invalidateQueries({ queryKey: planFileKey(workspace) }); },
-  });
-}
-
 /** Run a verification check for a checkpoint. */
 export function useRunCheckpointCheck(workspace: string) {
   const queryClient = useQueryClient();

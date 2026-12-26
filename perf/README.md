@@ -86,7 +86,7 @@ the GUI's `cs:` marks with checks of the visible screen.
 - **S4 diff** measures a click on a different file from the one Code opened
   automatically. The ready signal must match the repository and full path.
 - **S5 saved sessions** switches to Sessions in that same workspace, then times
-  the Open CLI Chat click to the first and last sources. All sources must
+  the Open terminal click in the chat's options to the first and last sources. All sources must
   succeed and a saved conversation must appear.
 - **S6 idle:** requests, git runs, backend CPU and memory drift, on the overview and on a workspace.
   The idle window starts after ten seconds without a new API route. Repeated

@@ -322,7 +322,9 @@ test.describe('the address says which chat is showing', () => {
   test('asking to see a chat from elsewhere in the app goes to it', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/plan');
     await page.goto('/#/workspaces/beta/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    // The menu follows the address a moment later; pressed before that, it still means alpha.
+    await expect(workspaceNav(page).getByRole('link', { name: 'beta', exact: true })).toBeVisible();
+    await chooseTerminal(page);
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await current(page, 'beta');
   });

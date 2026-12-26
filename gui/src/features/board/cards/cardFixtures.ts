@@ -63,12 +63,9 @@ export const FIXTURE_ACTIONS: BoardActions = {
   selectThread: () => {},
   answerDecision: async () => true,
   toggleStep: async () => true,
-  setNow: async () => true,
-  nowKeys: new Set(['step-now', 'step-open']),
-  nowKey: 'step-now',
   runCheck: async () => true,
   updateNote: async () => true,
-  askInCLI: () => {},
+  askAbout: () => {},
   activeAreaTitle: 'Safety net',
   availableAreas: [{ id: 'checkpoint:cp-1', title: 'Safety net' }],
 };

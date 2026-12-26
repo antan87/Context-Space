@@ -76,14 +76,14 @@ import { backBoardTarget, canGoBackBoard } from './boardTrail.js';
  * Area surface grows smoothly from the clicked card's transform-origin to fit all items whole on one
  * screen without scrolling.
  */
-export function BoardSection({ workspaceId, workspacePath, workspaceName, active, panelActions, readOnly = false, askInCLI, rememberPlace }: {
+export function BoardSection({ workspaceId, workspacePath, workspaceName, active, panelActions, readOnly = false, askAbout, rememberPlace }: {
   workspaceId: string;
   workspacePath?: string;
   workspaceName?: string;
   active: boolean;
   panelActions?: ReactNode;
   readOnly?: boolean;
-  askInCLI?: (context: string | AskLine, range?: LineRange) => void;
+  askAbout?: (context: string | AskLine, range?: LineRange) => void;
   rememberPlace?: RememberBoardPlace;
 }) {
   const { pathname, search, state } = useLocation();
@@ -170,7 +170,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   });
 
   // The Now line: what is happening, what waits, what is new, and the way to search
-  const { focus, nowParts, newsLines, markSeen, goToNow, goToQuestion, goToNews, returnNewsLine, backToNews } = useBoardNews({
+  const { nowParts, newsLines, markSeen, goToNow, goToQuestion, goToNews, returnNewsLine, backToNews } = useBoardNews({
     workspaceId, active, plan, clock, newsView, areas, knowledgeEntries, stepped, root, recordBoardJump, jumpToItem, jumpToArea, show,
   });
 
@@ -619,7 +619,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [stepped, threadSelectedId, reader, active, drawerOpen]);
 
-  const planChanges = usePlanChanges(workspaceId, planView, focus);
+  const planChanges = usePlanChanges(workspaceId, planView);
 
   const { noteActions, openCreateNoteDialog, noteDialogs } = useBoardNotes({ workspaceId, board, areas, openArea: stepped ? activeArea : undefined, jumpToItem });
 
@@ -698,8 +698,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     selectThread: (id) => setThreadSelectedId((curr) => (curr === id ? null : id)),
     ...planChanges,
     ...noteActions,
-    askInCLI,
-  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
+    askAbout,
+  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askAbout, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.
   const openCode = useCallback<NonNullable<BoardActions['openCode']>>((target, from) => {
@@ -722,7 +722,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     setRowPage,
     setRowTab,
     selectThread,
-    askInCLI,
+    askAbout,
     planChanges,
     noteActions,
   });
@@ -766,7 +766,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       nextTitle={nextTarget?.title}
       previousTitle={previousTarget?.title}
       indexInfo={readerIndexInfo}
-      onAskInCLI={askInCLI}
+      onAskAbout={askAbout}
       readOnly={readOnly}
     />
   );
@@ -976,11 +976,11 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                           key={activeArea.id}
                           answer={answerDoc}
                           covered={Boolean(reader) && (layout === 'large' || areaDock.covers)}
-                          onRefresh={refreshText && askInCLI && !readOnly ? () => askInCLI(refreshText) : undefined}
+                          onRefresh={refreshText && askAbout && !readOnly ? () => askAbout(refreshText) : undefined}
                           refreshRef={refreshButtonRef}
                           onRefreshFocus={keepAnswerTitle}
                           onRefreshBlur={leaveAnswerTitle}
-                          onFixDiagram={askInCLI && !readOnly ? (heading, error) => askInCLI({
+                          onFixDiagram={askAbout && !readOnly ? (heading, error) => askAbout({
                             line: `Regarding ${diagramFixRequest({ path: answerDoc.path, question: answerDoc.question, heading }, error)}: `,
                             preserveFocus: true,
                           }) : undefined}

@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { chooseTerminal, test, expect } from './fixtures';
 
 const feature = {
   id: 'feature-x',
@@ -132,9 +132,9 @@ test.describe('Multi-Harness Sessions and Launcher', () => {
     await expect(page.getByRole('button', { name: /Copy CLI Command/i })).toBeVisible();
   });
 
-  test('keeps the CLI entry visible while workspace Chat is hidden', async ({ page }) => {
+  test('the terminal opened from the chat offers its tools and starts nothing by itself', async ({ page }) => {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     await expect(chat).toBeVisible();
     await expect(chat.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);

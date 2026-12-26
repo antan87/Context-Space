@@ -1,5 +1,6 @@
 import { test as base, expect, type Page, type Route } from '@playwright/test';
 import { boardFile, planFile, whatsNew } from './planData';
+import { HIDE_CHAT, openConversationFromMenu } from './workspaceMenu';
 
 export async function rememberTerminalChoices(page: Page, workspaces: string[]) {
   await page.addInitScript(ids => {
@@ -8,9 +9,14 @@ export async function rememberTerminalChoices(page: Page, workspaces: string[]) 
   }, workspaces);
 }
 
+/** Shows the chat's terminal, as a person does: the chat first (from the menu when Sessions hides it), then "Open terminal" in its options. */
 export async function chooseTerminal(page: Page) {
   const terminal = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  if (/\/sessions(?:$|[/?#])/.test(page.url())) {
+    await expect(page.getByRole('region', { name: 'Session history', exact: true })).toBeVisible();
+    if (!(await page.getByRole('button', { name: HIDE_CHAT }).isVisible())) await openConversationFromMenu(page);
+  }
   await expect(terminal.or(conversation)).toBeVisible();
   if (await terminal.isVisible()) return;
   await conversation.getByRole('button', { name: 'Conversation options' }).click();

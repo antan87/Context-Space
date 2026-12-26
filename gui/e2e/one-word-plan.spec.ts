@@ -1,6 +1,6 @@
 import { openAllWork, boardIn, boardWithChat, HIDE_CHAT, SHOW_CHAT } from './workspaceMenu';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { chooseTerminal, expect, test } from './fixtures';
 import { routeBoard, routeCards, routeFacts, terminal, workspace } from './boardHelpers';
 import { boardFile, boardNote, checkpoint, planFile, step } from './planData';
 
@@ -60,7 +60,7 @@ async function openCliChat(page: Page) {
     });
   });
   await page.goto('/#/workspaces/demo/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
 }
 
 const awaitingTick = [

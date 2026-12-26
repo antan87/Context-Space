@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Check, Code2, Copy, Download, Edit3, ExternalLink, Eye, FolderInput, Maximize2, Minimize2, MoreHorizontal, Save, Terminal, X } from 'lucide-react';
+import { ArrowLeft, Check, Code2, Copy, Download, Edit3, ExternalLink, Eye, FolderInput, Maximize2, Minimize2, MoreHorizontal, Save, X } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -103,7 +103,6 @@ export interface DocumentViewerProps {
   leading?: ReactNode;
   backLabel?: string;
   hideBackWide?: boolean;
-  onAskInCLI?: () => void;
   notice?: ReactNode;
   className?: string;
   /** Live watch status and toggle handler */
@@ -180,7 +179,6 @@ export function DocumentViewer({
   leading,
   backLabel,
   hideBackWide,
-  onAskInCLI,
   notice,
   className,
   watching = false,
@@ -201,7 +199,7 @@ export function DocumentViewer({
 }: DocumentViewerProps) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(initialEditing);
-  const [autoFocusEditor, setAutoFocusEditor] = useState(initialEditing);
+  const [autoFocusEditor] = useState(initialEditing);
   const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   const [editContent, setEditContent] = useState(() => initialDraft?.draft ?? preview?.content ?? '');
   const typingVersion = useRef(0);
@@ -239,7 +237,6 @@ export function DocumentViewer({
   const pendingEditExitFocusRef = useRef(false);
   const viewerAlertExitModeRef = useRef<'keep' | 'exit-edit' | 'leave-doc'>('keep');
   const wasExpanded = useRef(false);
-  const handingFocusToChat = useRef(false);
   const mountedRef = useRef(true);
   const saveStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyPathTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -657,12 +654,6 @@ export function DocumentViewer({
       }
       return;
     }
-    if (handingFocusToChat.current) {
-      handingFocusToChat.current = false;
-      wasExpanded.current = false;
-      pendingEditExitFocusRef.current = false;
-      return;
-    }
     if (discardPrompt) {
       return;
     }
@@ -798,15 +789,6 @@ export function DocumentViewer({
         },
       }
     : undefined;
-
-  const handleAskInCLI = () => {
-    if (expanded) {
-      handingFocusToChat.current = true;
-      setAutoFocusEditor(false);
-      setExpanded(false);
-    }
-    onAskInCLI?.();
-  };
 
   const editorKind = preview?.kind ?? inferKindFromPath(title);
   const editorView = (
@@ -944,11 +926,6 @@ export function DocumentViewer({
             Cancel
           </Button>
         </>
-      )}
-      {onAskInCLI && (
-        <Button size="xs" variant="ghost" className="size-7 shrink-0 p-0" aria-label="Ask in CLI" title="Ask in CLI" onClick={handleAskInCLI}>
-          <Terminal aria-hidden="true" size={13} />
-        </Button>
       )}
       {share && downloadHref && !editing && (expandedNow || !expanded) && (
         <ShareDocumentMenu
