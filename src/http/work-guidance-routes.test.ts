@@ -56,6 +56,18 @@ it('rejects absent workspaces, malformed metadata, oversized input, and stale wr
   expect((await request({ revision: 0, title: 'First', role: 'reference', content: 'hello' })).status).toBe(200);
   expect((await request({ revision: 0, title: 'Stale', role: 'reference', content: 'world' })).status).toBe(409);
 });
+it('adds a document once when the same one is sent again', async () => {
+  const send = (revision: number, id: string) => app.request('/api/workspace/test/work/documents', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, id, title: 'Start', role: 'reference', content: 'hello' }),
+  });
+  const id = '7b0c1c1e-3f5e-4a55-9b52-0d8f6c6f2a10';
+  const first = await (await send(0, id)).json();
+  expect(first.guidance.documents.map((doc: { id: string }) => doc.id)).toEqual([id]);
+  const again = await send(first.guidance.revision, id.toUpperCase());
+  expect(again.status).toBe(200);
+  expect((await again.json()).guidance.documents).toEqual(first.guidance.documents);
+  expect((await send(first.guidance.revision + 1, '../escape')).status).toBe(400);
+});
 it('serves authored planning notes and returns a conflict without replacing newer content', async () => {
   const initial = await (await app.request('/api/workspace/test/planning-notes')).json();
   const save = (content: string) => app.request('/api/workspace/test/planning-notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: initial.revision, content }) });

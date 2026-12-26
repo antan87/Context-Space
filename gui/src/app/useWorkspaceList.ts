@@ -27,8 +27,10 @@ export function useWorkspaceList({ ready, statusShown }: { ready: boolean; statu
   const workspaces = workspacesQuery.data ?? NO_WORKSPACES;
   // Archived workspaces are records: pages that start work only offer active ones.
   const activeWorkspaces = useMemo(() => workspaces.filter((workspace) => !workspace.archivedAt), [workspaces]);
-  const workspaceStatuses: Record<string, WorkspaceStatus> = Object.assign({},
-    ...(statusesQuery.data?.pages.map((page) => page.statuses) ?? []));
+  const workspaceStatuses: Record<string, WorkspaceStatus> = useMemo(
+    () => Object.assign({}, ...(statusesQuery.data?.pages.map((page) => page.statuses) ?? [])),
+    [statusesQuery.data],
+  );
   const lastStatusPage = statusesQuery.data?.pages.at(-1);
 
   const refresh = useCallback(async () => {

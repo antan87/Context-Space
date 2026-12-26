@@ -149,7 +149,7 @@ export function registerTerminalRoutes(app: Hono, upgrade: UpgradeWebSocket, res
           .map(async s => ({ cwd: await containedTerminalCwd(root, s.recordedCwd!).catch(() => ''), createdAt: s.createdAt })));
         manager.claimSession({ owner: getCookie(c, COOKIE)!, workspace: id, target: input.target, cwd, sessionId: input.sessionId, createdAt: found.createdAt, others: others.filter(other => other.cwd) });
       }
-      const terminal = await manager.create({ owner: getCookie(c, COOKIE)!, workspace: id, cwd, target: input.target, sessionId: input.sessionId, launchId: input.launchId, launch: withWorkspaceCli(resolveLaunch(input.target, input.sessionId, undefined, undefined, input.prompt), root) });
+      const terminal = await manager.create({ owner: getCookie(c, COOKIE)!, workspace: id, root, cwd, target: input.target, sessionId: input.sessionId, launchId: input.launchId, launch: withWorkspaceCli(resolveLaunch(input.target, input.sessionId, undefined, undefined, input.prompt), root) });
       return c.json({ terminal });
     } catch (error) { return c.json({ error: error instanceof z.ZodError ? 'Invalid terminal launch parameters.' : (error as Error).message }, 400); }
   });

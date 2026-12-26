@@ -22,6 +22,12 @@ export interface ConversationSummary {
   otherRunning?: true;
 }
 
+/** What the AIs of a workspace do, for a list of workspaces: its chat when it has one, and its CLIs. */
+export interface WorkSummary extends Partial<ConversationSummary> {
+  /** When a CLI last worked in a terminal of the workspace (ms). It is known also when the terminal is gone. */
+  cliAt?: number;
+}
+
 /** One of the conversations of a workspace, for its menu. */
 export interface ConversationListItem extends ConversationSummary {
   /** The one the workspace shows now. */

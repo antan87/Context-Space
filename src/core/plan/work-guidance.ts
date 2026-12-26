@@ -135,14 +135,16 @@ export async function addWorkDocument(
   workspacePath: string,
   revision: number,
   input: unknown,
-  options?: { actor?: string; onAuthorWarning?: (warning: string) => void },
+  /** `id` is the caller's own (a UUID): sending the same one again, after an answer that was lost, adds nothing. */
+  options?: { id?: string; actor?: string; onAuthorWarning?: (warning: string) => void },
 ): Promise<WorkGuidance> {
   const doc = documentInputSchema.parse(input);
   if (doc.url && !['http:', 'https:'].includes(new URL(doc.url).protocol)) throw new Error('Document links must use HTTP or HTTPS.');
+  const id = options?.id?.toLowerCase() ?? randomUUID();
   const { guidance } = await mutateGuidance(workspacePath, revision, async (current) => {
+    if (current.documents.some((known) => known.id === id)) return;
     await checkScope(workspacePath, doc.scope.milestoneId, doc.scope.project);
     if (current.documents.length >= 100) throw new Error('This workspace already has 100 documents.');
-    const id = randomUUID();
     const feature = await requireFeature(workspacePath);
     const now = new Date().toISOString();
     const entry: WorkDocument = { ...metadataSchema.parse(doc), id, createdAt: now, updatedAt: now };

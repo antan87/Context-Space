@@ -15,6 +15,9 @@ export interface StartArtifactProgress {
   error?: string;
   /** There was a file of this name already. */
   taken?: boolean;
+  /** The id of the note that names it to the AI, and whether that note is there. */
+  note?: string;
+  told?: boolean;
 }
 
 let lastId = 0;
@@ -83,11 +86,22 @@ export interface StartArtifactsJob {
   running: boolean;
   /** The workspace does not exist yet. */
   creating?: boolean;
+  /** The browser has saved it as it is now, so a reload does not lose it. */
+  kept?: boolean;
 }
 
 export interface StartArtifactsApi {
   upload: (workspaceId: string, file: File, name: string) => Promise<unknown>;
-  addNote: (workspaceId: string, content: string) => Promise<unknown>;
+  /** Adding a note with the same id again adds nothing. */
+  addNote: (workspaceId: string, id: string, content: string) => Promise<unknown>;
+}
+
+/** Where jobs are saved until they are done. */
+export interface StartArtifactsKeep {
+  save: (job: StartArtifactsJob) => Promise<void>;
+  forget: (workspaceId: string) => Promise<void>;
+  /** The jobs an earlier page did not finish and no other window works on. */
+  load: () => Promise<StartArtifactsJob[]>;
 }
 
 /** How long the notice of a finished job stays. */
@@ -101,12 +115,13 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  */
 export class StartArtifactsStore {
   private jobs: readonly StartArtifactsJob[] = [];
-  private readonly noted = new Map<string, Set<string>>();
   private readonly listeners = new Set<() => void>();
   private readonly api: StartArtifactsApi;
+  private readonly keep: StartArtifactsKeep;
 
-  constructor(api: StartArtifactsApi) {
+  constructor(api: StartArtifactsApi, keep: StartArtifactsKeep) {
     this.api = api;
+    this.keep = keep;
   }
 
   readonly subscribe = (listener: () => void) => {
@@ -115,9 +130,10 @@ export class StartArtifactsStore {
   };
   readonly snapshot = () => this.jobs;
 
-  /** Holds the artifacts while the workspace is created, so the page can warn before it is closed. */
+  /** Holds the artifacts while the workspace is created. */
   expect(workspaceId: string, artifacts: readonly StartArtifact[]) {
     this.put({ workspaceId, running: true, creating: true, items: artifacts.map((artifact) => ({ artifact, state: 'waiting' })) });
+    void this.save(workspaceId);
   }
 
   /** The workspace was not created, so there is nothing to add them to. */
@@ -129,13 +145,24 @@ export class StartArtifactsStore {
   async add(workspaceId: string, artifacts: readonly StartArtifact[]): Promise<void> {
     const known = this.job(workspaceId);
     if (!artifacts.length || (known?.running && !known.creating)) return;
-    this.noted.set(workspaceId, new Set());
     this.put({ workspaceId, running: true, items: artifacts.map((artifact) => ({ artifact, state: 'waiting' })) });
-    await this.run(workspaceId, false);
+    await this.run(workspaceId);
   }
 
   async retry(workspaceId: string): Promise<void> {
-    if (this.job(workspaceId)?.running === false) await this.run(workspaceId, true);
+    if (this.job(workspaceId)?.running === false) await this.run(workspaceId);
+  }
+
+  /** Takes over what an earlier page did not finish. The caller goes on with the ones that were running. */
+  async restore(): Promise<StartArtifactsJob[]> {
+    const saved = (await this.keep.load().catch(() => [])).filter((job) => !this.job(job.workspaceId));
+    for (const job of saved) this.put({ ...job, kept: true });
+    return saved;
+  }
+
+  /** Goes on with a restored job where the earlier page was. */
+  async resume(workspaceId: string): Promise<void> {
+    if (this.job(workspaceId)) await this.run(workspaceId);
   }
 
   dismiss(workspaceId: string) {
@@ -149,7 +176,7 @@ export class StartArtifactsStore {
 
   private remove(workspaceId: string) {
     this.jobs = this.jobs.filter((job) => job.workspaceId !== workspaceId);
-    this.noted.delete(workspaceId);
+    void this.keep.forget(workspaceId).catch(() => {});
     this.emit();
   }
 
@@ -170,35 +197,53 @@ export class StartArtifactsStore {
     this.update(workspaceId, (job) => ({ ...job, items: job.items.map((item) => item.artifact.id === id ? { artifact: item.artifact, ...now } : item) }));
   }
 
-  private async run(workspaceId: string, again: boolean) {
+  /** Without room to save it the artifacts are still added; the page then warns before it is closed. */
+  private async save(workspaceId: string) {
+    const kept = await this.keep.save(this.job(workspaceId)!).then(() => true, () => false);
+    if (kept !== Boolean(this.job(workspaceId)?.kept)) this.update(workspaceId, (job) => ({ ...job, kept }));
+  }
+
+  private async run(workspaceId: string) {
     this.update(workspaceId, (job) => ({ ...job, running: true, noteError: undefined }));
     for (const { artifact, state, taken: takenBefore } of this.job(workspaceId)!.items) {
       if (state === 'added') continue;
-      this.setItem(workspaceId, artifact.id, { state: 'adding' });
+      this.setItem(workspaceId, artifact.id, { state: 'adding', taken: takenBefore });
+      // Saved before it is sent, so a page that takes over knows that it may be there.
+      await this.save(workspaceId);
       try {
         if (artifact.file) await this.api.upload(workspaceId, artifact.file, artifact.name);
         this.setItem(workspaceId, artifact.id, { state: 'added' });
       } catch (error) {
         // The try before can have saved the file and lost only the answer. A name that was taken then too is another's file.
         const taken = error instanceof DocumentConflictError && error.code === 'ALREADY_EXISTS';
-        this.setItem(workspaceId, artifact.id, again && taken && !takenBefore ? { state: 'added' } : { state: 'failed', error: message(error), taken });
+        this.setItem(workspaceId, artifact.id, state !== 'waiting' && taken && !takenBefore ? { state: 'added' } : { state: 'failed', error: message(error), taken });
       }
     }
-    const noted = this.noted.get(workspaceId)!;
-    const added = this.job(workspaceId)!.items.flatMap(({ artifact, state }) => state === 'added' && !noted.has(artifact.id) ? [artifact] : []);
-    let noteError: string | undefined;
-    if (added.length) {
-      try {
-        await this.api.addNote(workspaceId, startArtifactsNote(added));
-        for (const artifact of added) noted.add(artifact.id);
-      } catch (error) {
-        noteError = message(error);
-      }
-    }
+    const noteError = await this.tell(workspaceId);
     this.update(workspaceId, (job) => ({ ...job, running: false, noteError }));
     const ended = this.job(workspaceId)!;
+    if (noteError || ended.items.some((item) => item.state !== 'added')) return this.save(workspaceId);
     // Here and not in the notice, which is not drawn while the person is in another workspace.
-    if (!noteError && ended.items.every((item) => item.state === 'added')) setTimeout(() => { if (this.job(workspaceId) === ended) this.remove(workspaceId); }, DONE_SHOWN_MS);
+    await this.keep.forget(workspaceId).catch(() => {});
+    setTimeout(() => { if (this.job(workspaceId) === ended) this.remove(workspaceId); }, DONE_SHOWN_MS);
+  }
+
+  /** Tells the AI about what was added since the last note. A note keeps its id and its artifacts until it is known to be there. */
+  private async tell(workspaceId: string): Promise<string | undefined> {
+    const next = crypto.randomUUID();
+    this.update(workspaceId, (job) => ({ ...job, items: job.items.map((item) => item.state === 'added' && !item.note ? { ...item, note: next } : item) }));
+    const untold = this.job(workspaceId)!.items.filter((item) => item.note && !item.told);
+    if (!untold.length) return undefined;
+    await this.save(workspaceId);
+    for (const note of new Set(untold.map((item) => item.note!))) {
+      try {
+        await this.api.addNote(workspaceId, note, startArtifactsNote(untold.filter((item) => item.note === note).map((item) => item.artifact)));
+      } catch (error) {
+        return message(error);
+      }
+      this.update(workspaceId, (job) => ({ ...job, items: job.items.map((item) => item.note === note ? { ...item, told: true } : item) }));
+    }
+    return undefined;
   }
 }
 

@@ -3,7 +3,7 @@
  * look first. Pure, so the rules can be tested without a page.
  */
 import { conversationStatus, type ConversationState } from './useConversationMenuState.js';
-import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
+import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import type { RunningTerminal } from '../features/terminal/client.js';
 import { workingIn } from '../features/chat/liveSessions.js';
 
@@ -16,12 +16,12 @@ export interface WorkState {
 }
 
 /** What waits for the person comes first, then what runs. "Stopped" is an AI that worked here and does not now. */
-export function workState(chat: ConversationSummary | null | undefined, terminals: readonly RunningTerminal[], waitsSince: number | undefined, now: number): WorkState | undefined {
-  const { status, waiting } = conversationStatus(chat, false);
-  if (waiting || waitsSince !== undefined) return { group: 'needs', icon: waiting ? status! : 'Question', since: waitsSince || chat?.lastAt };
+export function workState(work: WorkSummary | null | undefined, terminals: readonly RunningTerminal[], waitsSince: number | undefined, now: number): WorkState | undefined {
+  const { status, waiting } = conversationStatus(work, false);
+  if (waiting || waitsSince !== undefined) return { group: 'needs', icon: waiting ? status! : 'Question', since: waitsSince || work?.lastAt };
   const workspace = terminals[0]?.workspace;
   if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) return { group: 'working', icon: 'Running' };
-  const last = Math.max(chat?.lastAt ?? 0, ...terminals.map((terminal) => Date.parse(terminal.lastOutputAt ?? '') || 0));
+  const last = Math.max(work?.lastAt ?? 0, work?.cliAt ?? 0, ...terminals.map((terminal) => Date.parse(terminal.lastOutputAt ?? '') || 0));
   return last ? { group: 'stopped', icon: 'Stopped', since: last } : undefined;
 }
 

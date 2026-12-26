@@ -20,6 +20,7 @@ import { loadConfig, getConfigDir } from './core/workspace/config.js';
 import { workspaceNeeds } from './core/questions/needs-you.js';
 import { drainDbWrites } from './core/database/workspace-db-write.js';
 import { dataRoutes } from './diagnostics/routes.js';
+import { CliWork } from './terminal/cli-work.js';
 import { registerTerminalRoutes, terminalManager } from './terminal/routes.js';
 import { BRAND_NAME } from './utils/constants.js';
 import { getErrorCode } from './utils/errors.js';
@@ -83,6 +84,9 @@ const conversations = new Conversations(undefined, undefined, () => path.join(ge
   (cwd) => workspaceNeeds('', cwd).then(({ questions }) => questions.filter(({ dbId }) => dbId).map(({ id, title }) => ({ id, title }))),
   () => loadConfig({ quiet: true }).then(({ continueAtReset }) => continueAtReset === true));
 
+const cliWork = new CliWork(() => path.join(getConfigDir(), 'cli-work.json'));
+terminalManager.onCliWork = (root, at) => cliWork.note(root, at);
+
 /** The folder of a workspace, or `null` when there is none with this id. */
 async function workspaceById(id: string): Promise<string | null> {
   const config = await loadConfig();
@@ -100,7 +104,7 @@ registerConfigRoutes(app);
 registerRepoRoutes(app);
 registerWorkspaceListRoutes(app);
 registerWorkspaceCreationRoutes(app);
-registerWorkspaceRoutes(app, conversations);
+registerWorkspaceRoutes(app, conversations, cliWork);
 registerLaunchRoutes(app);
 registerTerminalRoutes(app, upgradeWebSocket, async (id) => {
   const config = await loadConfig();
@@ -129,7 +133,7 @@ registerMcpRoutes(app);
 registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
   if (error instanceof PathAccessError) return null;
   throw error;
-}), conversations);
+}), conversations, undefined, undefined, undefined, () => cliWork.all());
 registerUsageRoutes(app, new AccountUsageReader({
   cwd: () => path.join(getConfigDir(), 'usage'),
   chatReports: () => conversations.reportedLimits(),
