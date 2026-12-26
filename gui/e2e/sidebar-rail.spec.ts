@@ -296,6 +296,27 @@ test('the menu shows which other workspaces wait, work or have stopped, and can 
   await expect(others.getByRole('link')).toHaveCount(4);
 });
 
+test("a question in an agent's last answer waits for you in the menu and at the top, here and elsewhere", async ({ page }, testInfo) => {
+  await chatIn(page, 'beta', { id: 'beta-chat', agent: 'claude', agentName: 'Claude', status: 'ready',
+    entries: [{ kind: 'user', text: 'Release' }, { kind: 'agent', text: 'All checks pass. Should I merge pull request #688?' }],
+    room: { entryMeta: [{ createdAt: Date.now() - 6 * 60_000 }, { createdAt: Date.now() - 5 * 60_000 }] } });
+  await chatIn(page, 'alpha', { id: 'alpha-chat', agent: 'claude', agentName: 'Claude', status: 'ready',
+    entries: [{ kind: 'user', text: 'Draw the export' }, { kind: 'agent', text: 'It is drawn.\n\n**Should I build it?**' }] });
+  await page.goto('/#/workspaces/alpha/overview');
+  const menu = await openWorkspaceMenu(page);
+  await expect(menu.getByRole('list', { name: 'Conversations' }).getByRole('button', { name: /Draw the export/ })).toContainText('Question');
+  await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
+  await expect(page.getByRole('button', { name: 'Waiting for you: 1' })).toBeVisible();
+
+  await page.getByRole('banner').getByRole('button', { name: /^Waiting for you/ }).click();
+  const waiting = page.getByRole('dialog', { name: 'Waiting for you' });
+  await expect(waiting.getByRole('article')).toHaveCount(2);
+  await expect(waiting.getByText('Should I build it?')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('waiting.png') });
+  await waiting.getByRole('article').filter({ hasText: 'Should I merge pull request #688?' }).getByRole('button', { name: 'Open conversation' }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
+});
+
 test('the menu and All work say what other chats are about without loading their messages', async ({ page }) => {
   await chatIn(page, 'beta', {
     id: 'beta-chat', agent: 'codex', agentName: 'Codex', status: 'working', entries: [{ kind: 'user', text: 'Rename the first step' }],

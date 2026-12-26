@@ -20,6 +20,50 @@ describe('summarizeConversation', () => {
   });
 });
 
+describe('a question in the last answer', () => {
+  const said = (text: string, status: ConversationSnapshot['status'] = 'ready', after: ConversationEntry[] = []) => summarizeConversation({
+    id: 'one', agent: 'claude', agentName: 'Claude', status, entries: [{ kind: 'user', text: 'Go' }, { kind: 'agent', text }, ...after],
+  } as unknown as ConversationSnapshot);
+
+  it('waits for a reply once the agent has stopped, also after a restart', () => {
+    const text = 'All checks pass.\n\nShould I merge pull request #688 into main?';
+    expect(said(text)).toMatchObject({ waitingFor: 'reply', asks: 'Should I merge pull request #688 into main?' });
+    expect(said(text, 'ended').waitingFor).toBe('reply');
+    expect(said(text, 'working')).not.toHaveProperty('waitingFor');
+  });
+
+  it('waits no longer when the person has replied or a message is on its way', () => {
+    expect(said('Should I merge?', 'ready', [{ kind: 'user', text: 'Yes' }])).not.toHaveProperty('waitingFor');
+    expect(summarizeConversation({ id: 'one', agent: 'claude', status: 'ready', queue: [{ id: 'q', text: 'Yes' }], entries: [{ kind: 'agent', text: 'Merge?' }] } as unknown as ConversationSnapshot))
+      .not.toHaveProperty('waitingFor');
+  });
+
+  it('finds the question in a list, in bold and before a few closing words', () => {
+    expect(said('**Two questions**\n\n1. **Should I merge #684?** All checks pass.\n2. Open a pull request? (I would.)\n\nAfter that I time the app.').asks)
+      .toBe('Open a pull request?');
+    expect(said('Did you mean "all of them?" I can wait.').asks).toBe('Did you mean "all of them?"');
+  });
+
+  it('takes no question from code, quotes, tables, headings, addresses or far back', () => {
+    for (const text of ['Done. See https://example.com/a?b=c for more.', 'It uses `a ? b : c` now.', '```\nReally?\n```\nDone.', '> Why?\n\nFixed.',
+      '| Ready? | Yes |\n\nDone.', '## What changed?\n\nThe menu.', 'Which one?\n' + 'A line.\n'.repeat(8), 'Done.']) {
+      expect(said(text), text).not.toHaveProperty('waitingFor');
+    }
+  });
+
+  it('is quick with a very long answer', () => {
+    const text = `${'word? '.repeat(1)}${'a.'.repeat(200_000)}`;
+    const start = performance.now();
+    said(text);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('lets a card that waits go first', () => {
+    const card = { kind: 'question', requestId: 'q', message: 'Which?', fields: [], answerable: true, status: 'waiting' } as unknown as ConversationEntry;
+    expect(said('Should I merge?', 'ready', [card])).toMatchObject({ waitingFor: 'question' });
+  });
+});
+
 describe('when a chat was last active', () => {
   it('is the time of its last words, also when a reply was written in parts', () => {
     const said = (...entryMeta: object[]) => summarizeConversation({

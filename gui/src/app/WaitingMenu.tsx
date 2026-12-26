@@ -127,7 +127,7 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
                 onClick={() => setExpanded(active ? undefined : item.key)}>{active ? 'Close reply' : 'Review & reply'}</Button>}
               {(item.kind !== 'plan' || item.question.waiting) &&
                 <SheetClose render={<Button variant="ghost" size="sm" />} 
-                  onClick={() => openChat(item.branch, cli || item.kind === 'plan', item.kind === 'conversation' ? item.prompt.conversationId : undefined)}>
+                  onClick={() => openChat(item.branch, cli || item.kind === 'plan', item.kind === 'conversation' ? item.prompt.conversationId : item.kind === 'reply' ? item.conversationId : undefined)}>
                   {cli || item.kind === 'plan' ? 'Open terminal' : 'Open conversation'}
                 </SheetClose>}
             </div>}

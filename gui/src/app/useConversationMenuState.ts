@@ -6,7 +6,7 @@ import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 
-const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question' } as const;
+const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question', reply: 'Question' } as const;
 export type ConversationState = typeof WAITING[keyof typeof WAITING] | 'Running' | 'Unsent';
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */

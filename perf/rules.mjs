@@ -373,11 +373,11 @@ const RULES = {
         await openWorkspace(ctx, page, WS[0], 'chat');
         await sleep(2_000);
         await ctx.backend.counters(true);
-        await sleep(25_000); // one round of the menu's 20 s checks
+        await sleep(15_000); // one round of the menu's 10 s checks
         const c = await ctx.backend.counters();
         const whole = Object.entries(c.requests)
           .filter(([request]) => /\/conversation(\?|$)/.test(request) && !request.includes(`/${WS[0]}/`)).map(([request, r]) => `${request} ×${r.count}`);
-        const summaries = requestsMatching(c, /\/conversation\/summary(\?|$)/);
+        const summaries = requestsMatching(c, /\/conversations\/summaries(\?|$)/);
         return {
           verdict: whole.length ? 'fail' : summaries ? 'pass' : 'inconclusive',
           observed: { summaries, wholeChats: whole },
