@@ -6,7 +6,7 @@ import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/workspace
 import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
-import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
+import { ConversationFileError, readConversationFile, saveConversationFileAsync } from '../agent/conversation-files.js';
 import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
 import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
@@ -204,7 +204,7 @@ export function registerConversationRoutes(
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
       assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'attach files');
-      return c.json(saveConversationFile(cwd, c.req.query('name') ?? '', new Uint8Array(await c.req.arrayBuffer())), 201);
+      return c.json(await saveConversationFileAsync(cwd, c.req.query('name') ?? '', new Uint8Array(await c.req.arrayBuffer())), 201);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
       if (error instanceof ConversationFileError) return c.json({ error: error.message }, 400);
@@ -258,6 +258,7 @@ export function registerConversationRoutes(
           resume = { sessionId, cwd: found.cwd };
         }
         await prepareForAgent(cwd);
+        await conversations.flush(cwd);
         // Read right before the start: another window may just have written in the one before, and then it is kept.
         const before = conversations.get(cwd);
         const id = conversations.start(cwd, body.agent, body.id, resume);
@@ -265,6 +266,7 @@ export function registerConversationRoutes(
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
       if (body.action === 'show') {
+        await conversations.flush(cwd);
         conversations.show(cwd, body.id);
         return c.json({});
       }

@@ -144,12 +144,94 @@ export function saveAgentPicture(root: string, data: string): ConversationFile {
   return saveConversationFile(root, known || `picture-${id.slice(0, 6)}${PICTURE_EXTENSIONS[type]}`, bytes);
 }
 
+async function statOrNullAsync(target: string) {
+  try {
+    return await fs.lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/** The file's folder, created on request (async). A link anywhere on the way is refused. */
+async function fileFolderAsync(root: string, id: string, create: boolean): Promise<string | null> {
+  let current = root;
+  for (const segment of [...FOLDER, id]) {
+    current = path.join(current, segment);
+    let stat = await statOrNullAsync(current);
+    if (!stat) {
+      if (!create) return null;
+      await fs.mkdir(current, { recursive: true, mode: 0o700 });
+      stat = await fs.lstat(current);
+    }
+    if (!stat.isDirectory()) throw new ConversationFileError('The folder for chat files is not a normal folder.');
+  }
+  return current;
+}
+
+async function findFileAsync(root: string, id: string, name: string): Promise<{ path: string; file: ConversationFile } | null> {
+  if (!FILE_ID.test(id) || safeFileName(name) !== name) return null;
+  const folder = await fileFolderAsync(root, id, false);
+  if (!folder) return null;
+  const target = path.join(folder, name);
+  const stat = await statOrNullAsync(target);
+  if (!stat?.isFile()) return null;
+  const head = Buffer.alloc(12);
+  const handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    await handle.read(head, 0, head.length, 0);
+  } finally {
+    await handle.close().catch(() => {});
+  }
+  const picture = pictureType(head);
+  return { path: target, file: { id, name, size: stat.size, ...(picture ? { picture } : {}) } };
+}
+
+async function isUnchangedAsync(target: string, id: string): Promise<boolean> {
+  const handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size < 1 || stat.size > MAX_CHAT_FILE_BYTES) return false;
+    return fileId(await readFileHandleAtMost(handle, stat.size)) === id;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** Saves a file asynchronously, or finds the same one saved before. */
+export async function saveConversationFileAsync(root: string, name: string, bytes: Uint8Array): Promise<ConversationFile> {
+  if (!bytes.byteLength) throw new ConversationFileError('This file is empty.');
+  if (bytes.byteLength > MAX_CHAT_FILE_BYTES) {
+    throw new ConversationFileError(`Files can be up to ${MAX_CHAT_FILE_BYTES / 1024 / 1024} MB.`);
+  }
+  const id = fileId(bytes);
+  const picture = pictureType(bytes);
+  const file: ConversationFile = { id, name: safeFileName(name), size: bytes.byteLength, ...(picture ? { picture } : {}) };
+  const saved = await findFileAsync(root, id, file.name);
+  if (saved?.file.size === file.size && await isUnchangedAsync(saved.path, id)) return file;
+
+  const folder = (await fileFolderAsync(root, id, true))!;
+  // The folder ignores itself, so an older workspace's .gitignore (or a repository that is the workspace) never commits it.
+  const ignore = path.join(path.dirname(folder), '.gitignore');
+  await fs.writeFile(ignore, '*\n', { mode: 0o600, flag: 'wx' }).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  });
+  const temporary = path.join(folder, `.${randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
+    await fs.rename(temporary, path.join(folder, file.name));
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+  }
+  return file;
+}
+
 /**
  * Reads a saved file, or null when it is not there any more. The bytes must still give the file's id: that refuses a file
  * something in the workspace replaced later, and one reached through a folder swapped for a link after it was looked up.
  */
 export async function readConversationFile(root: string, id: string, name: string): Promise<{ bytes: Buffer; file: ConversationFile } | null> {
-  const found = findFile(root, id, name);
+  const found = await findFileAsync(root, id, name);
   if (!found?.file.size || found.file.size > MAX_CHAT_FILE_BYTES) return null;
   const handle = await fs.open(found.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
