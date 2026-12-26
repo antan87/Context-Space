@@ -5,6 +5,7 @@ import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js'
 import { heldTitle } from '../features/plan/heldChange.js';
 import { whoName } from '../features/plan/planView.js';
 import { sameQuestion } from '../features/progress/stripPlan.js';
+import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature, InputRequest } from '../types.js';
 import { workspaceQueries } from './workspaceQueries.js';
 
@@ -41,11 +42,15 @@ export type WaitingItem = {
   | { kind: 'held'; held: WorkspaceNeeds['proposals'][number] }
   | { kind: 'cli' }
   | { kind: 'conversation'; prompt: Prompt }
+  /** A question in the agent's last answer. It is answered in the chat itself. */
+  | { kind: 'reply'; conversationId?: string }
 );
 
 export function waitingWork(
   workspaces: Feature[], needs: WorkspaceNeeds[], open: InputRequest[], live: LivePrompt[],
   current?: { branch: string; snapshot: ConversationSnapshot | null },
+  /** What the chat of each workspace says, by branch. */
+  chats: Record<string, Partial<WorkSummary> | null | undefined> = {},
 ) {
   const items: WaitingItem[] = [];
   const summaries = new Map(needs.map(summary => [summary.workspaceId, summary]));
@@ -63,8 +68,8 @@ export function waitingWork(
     }
     // A terminal question that the plan also holds is listed once, as the decision. Any other one stays listed.
     const asked = open.filter(request => request.workspaceId === branch || request.workspaceId === id);
-    const chats = asked.length ? asked : summary?.chatQuestion ? [summary.chatQuestion] : [];
-    for (const chat of chats) {
+    const terminalQuestions = asked.length ? asked : summary?.chatQuestion ? [summary.chatQuestion] : [];
+    for (const chat of terminalQuestions) {
       if (decisions.some(question => sameQuestion(question.title, chat.message))) continue;
       items.push({ key: JSON.stringify([branch, 'cli', chat.timestamp, chat.message]), kind: 'cli', branch,
         text: chat.message, by: chat.harness, at: Date.parse(chat.timestamp) || 0 });
@@ -77,6 +82,12 @@ export function waitingWork(
     for (const prompt of prompts) {
       items.push({ key: JSON.stringify([branch, 'conversation', prompt.conversationId, prompt.requestId]),
         kind: 'conversation', branch, prompt, text: prompt.text, by: prompt.by, at: prompt.at });
+    }
+    // An agent that sends an alert asks the same in its answer, so the answer counts only when nothing else is listed.
+    const chat = chats[branch];
+    if (chat?.waitingFor === 'reply' && chat.asks && !items.some(item => item.branch === branch)) {
+      items.push({ key: JSON.stringify([branch, 'reply', chat.id, chat.lastAt]), kind: 'reply', branch,
+        conversationId: chat.id, text: chat.asks, by: chat.agent, at: chat.lastAt ?? 0 });
     }
   }
   return items.sort((a, b) => (a.at || Infinity) - (b.at || Infinity));

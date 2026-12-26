@@ -46,6 +46,7 @@ import { WaitingMenu } from './WaitingMenu.js';
 import { UsageMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
 import { waitingWork, useWaitingPrompts } from './waitingWork.js';
+import { useWorkSummaries } from './useWorkSummaries.js';
 import { summarizeConversation } from '../../../src/agent/conversation-summary.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 
@@ -218,8 +219,11 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const other = workspaces.filter(entry => !entry.archivedAt && entry !== workspace);
   const previous = recentWorkspaces(other, places, 1)[0];
   const prompts = useWaitingPrompts(activeIds, attentive);
+  const summaries = useWorkSummaries(activeIds, attentive);
   const waiting = waitingWork(workspaces, needs.data?.workspaces ?? [], questions, prompts.data ?? [],
-    branch && view.known ? { branch, snapshot: view.snapshot } : undefined);
+    branch && view.known ? { branch, snapshot: view.snapshot } : undefined,
+    // The open chat is live here, so an answer that was just given takes its question away at once.
+    branch && view.known ? { ...summaries.data, [branch]: conversation } : summaries.data);
   // As text, so that a word in the open chat does not draw the list of the other workspaces again.
   const waitsElsewhere = waiting.filter(item => item.branch !== branch).map(item => `${item.at} ${item.branch}`).join('\n');
   const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);

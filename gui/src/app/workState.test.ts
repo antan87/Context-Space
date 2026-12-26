@@ -11,6 +11,7 @@ const terminal = (lastOutput: number) => ({ workspace: 'w', state: 'running', la
 describe('what goes on in a workspace', () => {
   it('puts what waits for the person before what runs', () => {
     expect(workState(chat({ status: 'working', waitingFor: 'permission' }), [terminal(NOW)], undefined, NOW)).toEqual({ group: 'needs', icon: 'Command request', since: minutes(5) });
+    expect(workState(chat({ waitingFor: 'reply' }), [], undefined, NOW)).toEqual({ group: 'needs', icon: 'Question', since: minutes(5) });
     expect(workState(chat({ status: 'working' }), [], minutes(9), NOW)).toEqual({ group: 'needs', icon: 'Question', since: minutes(9) });
   });
 

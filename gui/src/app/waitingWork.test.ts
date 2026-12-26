@@ -47,6 +47,12 @@ describe('Waiting for you', () => {
     // The poll still has a question that the live conversation says is answered.
     expect(ids('room')).toEqual([]);
   });
+  it("lists a question in an agent's last answer, unless the same workspace already lists what it asks", () => {
+    const asks = { id: 'room', agent: 'Claude', waitingFor: 'reply' as const, asks: 'Should I merge?', lastAt: Date.parse(at) };
+    const list = (needs: Parameters<typeof waitingWork>[1]) => waitingWork([alpha, beta], needs, [], [], undefined, { alpha: asks, beta: { ...asks, waitingFor: undefined, asks: undefined } });
+    expect(list([])).toMatchObject([{ kind: 'reply', branch: 'alpha', conversationId: 'room', text: 'Should I merge?', by: 'Claude', at: Date.parse(at) }]);
+    expect(list([summary]).map(item => item.kind)).toEqual(['plan']);
+  });
   it('does not reuse a pending answer for a revised decision', () => {
     const before = waitingWork([alpha], [summary], [], []);
     const after = waitingWork([alpha], [{ ...summary, questions: [{ ...summary.questions[0]!, rev: 2 }] }], [], []);

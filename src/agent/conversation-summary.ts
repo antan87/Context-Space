@@ -4,6 +4,7 @@
  * server sends this for chats that are not open, so the menu never receives their messages.
  */
 
+import { askedInWords } from './asked-in-words.js';
 import { isWaitingForPerson, type ConversationEntry, type ConversationSnapshot } from './conversation-types.js';
 
 export interface ConversationSummary {
@@ -12,8 +13,10 @@ export interface ConversationSummary {
   title: string;
   agent: string;
   status: ConversationSnapshot['status'];
-  /** The first thing that waits for the person. */
-  waitingFor?: 'permission' | 'question' | 'sign-in';
+  /** The first thing that waits for the person. A `reply` is a question in the agent's last answer, without a card. */
+  waitingFor?: 'permission' | 'question' | 'sign-in' | 'reply';
+  /** The question in that answer. */
+  asks?: string;
   /** When its first message was written (ms); none before there is one. */
   startedAt?: number;
   /** When anything was last said in it (ms), so a list can say since when it is still. */
@@ -38,6 +41,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
   const agent = snapshot.agentName ?? snapshot.agent;
   const first = snapshot.entries.find((entry) => entry.kind === 'user');
   const waiting = snapshot.entries.find(isWaitingForPerson);
+  const asks = waiting ? undefined : askedInWords(snapshot);
   const startedAt = first && snapshot.room?.entryMeta[snapshot.entries.indexOf(first)]?.createdAt;
   // Agents can write at the same time, so the newest words need not be in the last entry.
   const lastAt = (snapshot.room?.entryMeta ?? []).reduce((latest, meta) => Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0), 0);
@@ -46,7 +50,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
     title: first ? conversationTitle(messageTopic(first), agent) : agent,
     agent,
     status: snapshot.status,
-    ...(waiting ? { waitingFor: waiting.kind } : {}),
+    ...(waiting ? { waitingFor: waiting.kind } : asks ? { waitingFor: 'reply' as const, asks } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(lastAt ? { lastAt } : {}),
   };
