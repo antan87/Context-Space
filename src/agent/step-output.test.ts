@@ -57,6 +57,69 @@ describe('what a step wrote', () => {
     outputs.saveAll();
     expect(outputs.read('/w', 'a')?.text).toBe('kept');
   });
+
+  it('persists outputs asynchronously via flush and keeps newer mid-save writes', async () => {
+    const folder = join(dir, 'output');
+    const outputs = new StepOutputs(() => folder);
+    outputs.write('/w', 'step-1', 'first\n', false);
+    const flushing = outputs.flush('/w');
+    outputs.write('/w', 'step-1', 'second\n', false);
+    await flushing;
+    await outputs.flush('/w');
+    expect(new StepOutputs(() => folder).read('/w', 'step-1')).toEqual({ text: 'first\nsecond', cut: false });
+
+    outputs.write('/w', 'step-2', 'gone\n', false);
+    outputs.forget('/w');
+    await outputs.flush('/w');
+    expect(existsSync(join(folder, 'step-2.json'))).toBe(false);
+  });
+
+  it('saves via async timer without blocking and handles unwritable disks in flush', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const folder = join(dir, 'timer-output');
+      const outputs = new StepOutputs(() => folder);
+      outputs.write('/w', 'timed', 'hello\n', false);
+      vi.advanceTimersByTime(1_000);
+      await vi.waitFor(() => {
+        expect(existsSync(join(folder, 'timed.json'))).toBe(true);
+      });
+      expect(new StepOutputs(() => folder).read('/w', 'timed')).toEqual({ text: 'hello', cut: false });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await writeFile(join(dir, 'blocked'), '');
+    const failing = new StepOutputs(() => join(dir, 'blocked', 'output'));
+    failing.write('/w', 'keep-me', 'still here', false);
+    await failing.flush('/w');
+    expect(failing.read('/w', 'keep-me')?.text).toBe('still here');
+  });
+
+  it('uses monotonic versions across eviction and prevents stale async writes from overwriting saveAll()', async () => {
+    const folder = join(dir, 'mono-output');
+    const outputs = new StepOutputs(() => folder);
+    outputs.write('/w', 'entry-a', 'a1\n', false);
+    outputs.write('/w', 'entry-b', 'b1\n', false);
+    await outputs.flush('/w');
+    // Re-add entry-a after eviction and flush again; must persist even though it is freshly inserted.
+    outputs.write('/w', 'entry-a', 'a2\n', false);
+    await outputs.flush('/w');
+    expect(new StepOutputs(() => folder).read('/w', 'entry-a')).toEqual({ text: 'a1\na2', cut: false });
+
+    // Trigger an async save, immediately append more text and call saveAll(), then flush and confirm newest wins.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      outputs.write('/w', 'race', 'first\n', true);
+      vi.advanceTimersByTime(1_000);
+      outputs.write('/w', 'race', 'second\n', false);
+      outputs.saveAll();
+      await outputs.flush('/w');
+      expect(new StepOutputs(() => folder).read('/w', 'race')).toEqual({ text: 'first\nsecond', cut: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('the output of a conversation\'s steps', () => {

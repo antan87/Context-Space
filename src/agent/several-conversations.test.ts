@@ -128,6 +128,30 @@ describe('several conversations in one workspace', () => {
     expect(conversations.waitingRooms().get(cwd)?.map(({ conversationId }) => conversationId).sort()).toEqual([first, second].sort());
     conversations.answerPermission(cwd, first, 'one', 'allow');
     expect(conversations.waitingRooms().get(cwd)?.map(({ conversationId }) => conversationId)).toEqual([second]);
+    // Ending the workspace clears its waiting rooms incrementally.
+    await conversations.endWorkspace(cwd, true);
+    expect(conversations.waitingRooms().has(cwd)).toBe(false);
+  });
+
+  it('tracks waitingRooms incrementally without scanning every room on poll', async () => {
+    const first = await talk('Waiting room');
+    agents[0]!.adapter.emit('approval_request', {
+      requestId: 'req-inc',
+      card: { operation: 'command', detailKind: 'command', detail: 'echo hi', unknown: false, allowOnce: true, scope: 'once' },
+    });
+    const internal = conversations as unknown as { rooms: { all: () => unknown[] } };
+    const allSpy = vi.spyOn(internal.rooms, 'all');
+    expect(conversations.waitingRooms().get(cwd)?.map((prompt) => prompt.requestId)).toEqual(['req-inc']);
+    expect(allSpy).not.toHaveBeenCalled();
+
+    // Mutating the returned map/array does not corrupt internal incremental state.
+    conversations.waitingRooms().get(cwd)!.pop();
+    expect(conversations.waitingRooms().get(cwd)?.map((prompt) => prompt.conversationId)).toEqual([first]);
+
+    // Replacing an unused room clears any waiting prompt slot when removed; ending clears it too.
+    vi.spyOn(agents[0]!.adapter, 'respondToApproval').mockReturnValue({ status: 'denied' });
+    conversations.answerPermission(cwd, first, 'req-inc', 'deny');
+    expect(conversations.waitingRooms().has(cwd)).toBe(false);
   });
 
   it('has all of them after a restart, and a hidden one can be shown and continued', async () => {

@@ -5,6 +5,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isConversationFileList } from './conversation-files.js';
 import type {
@@ -59,6 +60,32 @@ interface PersistedRoomRecord {
   entryMeta: RoomEntryMeta[];
 }
 
+interface QueuedWrite {
+  target: string;
+  roomId?: string;
+  data: string;
+  workspaceEpoch: number;
+  targetEpoch: number;
+}
+
+interface LatestFileEntry {
+  cwd: string;
+  workspaceEpoch: number;
+  targetEpoch: number;
+  data: string;
+}
+
+interface WorkspaceQueueState {
+  workspaceEpoch: number;
+  targetEpochs: Map<string, number>;
+  pendingByTarget: Map<string, QueuedWrite>;
+  activeWrite: QueuedWrite | null;
+  draining: Promise<void> | null;
+  paused: number;
+  barrier: Promise<void> | null;
+  pendingRepairs: Set<Promise<void>>;
+}
+
 /** Flushes the bytes before the rename: otherwise a power cut can leave the new name on an empty or zero-filled file. */
 function replaceFileSynced(temporary: string, target: string, data: string): void {
   const file = openSync(temporary, 'w', 0o600);
@@ -69,6 +96,34 @@ function replaceFileSynced(temporary: string, target: string, data: string): voi
     closeSync(file);
   }
   renameSync(temporary, target);
+}
+
+/** Async equivalent of replaceFileSynced: closes handle before rename (required on Windows) and honors cancellation. */
+async function replaceFileAsync(
+  temporary: string,
+  target: string,
+  data: string,
+  shouldCommit: () => boolean,
+): Promise<void> {
+  await fsPromises.mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  if (!shouldCommit()) return;
+  try {
+    const handle = await fsPromises.open(temporary, 'w', 0o600);
+    try {
+      await handle.writeFile(data, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if (!shouldCommit()) {
+      await fsPromises.rm(temporary, { force: true }).catch(() => {});
+      return;
+    }
+    await fsPromises.rename(temporary, target);
+  } catch (error) {
+    await fsPromises.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 function isRoomRole(value: unknown): value is RoomAgentRole {
@@ -139,14 +194,260 @@ function isValidPersistedMeta(meta: unknown): meta is RoomEntryMeta {
 export class ConversationRecords {
   /** The workspaces whose shown file is known to hold the chat that the pointer names. */
   private readonly settled = new Set<string>();
+  private readonly queues = new Map<string, WorkspaceQueueState>();
+  private readonly latestByFile = new Map<string, LatestFileEntry>();
 
-  constructor(private readonly recordsDir?: () => string) {}
+  constructor(
+    private readonly recordsDir?: () => string,
+    private readonly onWriteError?: (cwd: string, roomId: string | undefined, error: unknown) => void,
+  ) {}
+
+  private queueState(cwd: string): WorkspaceQueueState {
+    let state = this.queues.get(cwd);
+    if (!state) {
+      state = {
+        workspaceEpoch: 0,
+        targetEpochs: new Map(),
+        pendingByTarget: new Map(),
+        activeWrite: null,
+        draining: null,
+        paused: 0,
+        barrier: null,
+        pendingRepairs: new Set(),
+      };
+      this.queues.set(cwd, state);
+    }
+    return state;
+  }
+
+  private getTargetEpoch(state: WorkspaceQueueState, target: string): number {
+    return state.targetEpochs.get(target) ?? 0;
+  }
+
+  private isEntryCurrent(state: WorkspaceQueueState, target: string, workspaceEpoch: number, targetEpoch: number): boolean {
+    return state.workspaceEpoch === workspaceEpoch && this.getTargetEpoch(state, target) === targetEpoch;
+  }
+
+  private readText(file: string): string {
+    const pending = this.latestByFile.get(file);
+    if (pending) {
+      const state = this.queues.get(pending.cwd);
+      if (state && this.isEntryCurrent(state, file, pending.workspaceEpoch, pending.targetEpoch)) {
+        return pending.data;
+      }
+    }
+    return readFileSync(file, 'utf8');
+  }
+
+  private clearLatestIfMatch(target: string, entry: LatestFileEntry): void {
+    if (this.latestByFile.get(target) === entry) {
+      this.latestByFile.delete(target);
+    }
+  }
+
+  private syncPendingTarget(cwd: string, target: string): void {
+    const latest = this.latestByFile.get(target);
+    const state = this.queues.get(cwd);
+    if (!latest || !state || latest.cwd !== cwd || !this.isEntryCurrent(state, target, latest.workspaceEpoch, latest.targetEpoch)) {
+      return;
+    }
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    replaceFileSynced(`${target}.${randomUUID()}`, target, latest.data);
+    this.invalidateTargets(cwd, [target]);
+  }
+
+  private invalidateTargets(
+    cwd: string,
+    targets: readonly string[],
+  ): { state: WorkspaceQueueState; hadDraining: Promise<void> | null; activeConflict: QueuedWrite | null } {
+    const state = this.queueState(cwd);
+    const hadDraining = state.draining;
+    const activeConflict = state.activeWrite && targets.includes(state.activeWrite.target) ? state.activeWrite : null;
+    for (const target of targets) {
+      state.targetEpochs.set(target, this.getTargetEpoch(state, target) + 1);
+      state.pendingByTarget.delete(target);
+      const latest = this.latestByFile.get(target);
+      if (latest?.cwd === cwd) this.latestByFile.delete(target);
+    }
+    return { state, hadDraining, activeConflict };
+  }
+
+  private reconcileActiveTarget(
+    cwd: string,
+    state: WorkspaceQueueState,
+    hadDraining: Promise<void> | null,
+    activeConflict: QueuedWrite | null,
+    targetsToCheck: readonly string[],
+    roomId: string | undefined,
+  ): void {
+    if (!hadDraining || !activeConflict || !targetsToCheck.includes(activeConflict.target)) return;
+    const target = activeConflict.target;
+    const expectedWorkspaceEpoch = state.workspaceEpoch;
+    const expectedTargetEpoch = this.getTargetEpoch(state, target);
+    let desiredDisk: string | null = null;
+    try {
+      desiredDisk = readFileSync(target, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+    }
+    const repair = hadDraining.catch(() => {}).then(() => {
+      if (!this.isEntryCurrent(state, target, expectedWorkspaceEpoch, expectedTargetEpoch)) return;
+      let currentDisk: string | null = null;
+      try {
+        currentDisk = readFileSync(target, 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          this.onWriteError?.(cwd, roomId, error);
+          return;
+        }
+      }
+      if (currentDisk !== desiredDisk) {
+        if (desiredDisk === null) {
+          rmSync(target, { force: true });
+        } else {
+          mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+          replaceFileSynced(`${target}.${randomUUID()}`, target, desiredDisk);
+        }
+      }
+    }).catch((error: unknown) => {
+      if (this.isEntryCurrent(state, target, expectedWorkspaceEpoch, expectedTargetEpoch)) {
+        this.onWriteError?.(cwd, roomId, error);
+      }
+    });
+    state.pendingRepairs.add(repair);
+    void repair.finally(() => {
+      state.pendingRepairs.delete(repair);
+    });
+  }
+
+  private enqueueWrite(cwd: string, target: string, data: string, roomId?: string): void {
+    const state = this.queueState(cwd);
+    const workspaceEpoch = state.workspaceEpoch;
+    const targetEpoch = this.getTargetEpoch(state, target);
+    const item: QueuedWrite = {
+      target,
+      ...(roomId !== undefined ? { roomId } : {}),
+      data,
+      workspaceEpoch,
+      targetEpoch,
+    };
+    // Re-insert so FIFO order across distinct targets stays intact while duplicate targets coalesce to the newest data.
+    state.pendingByTarget.delete(target);
+    state.pendingByTarget.set(target, item);
+    this.latestByFile.set(target, { cwd, workspaceEpoch, targetEpoch, data });
+    if (!state.draining && state.paused === 0) {
+      state.draining = this.drainQueue(cwd, state);
+    }
+  }
+
+  private async drainQueue(cwd: string, state: WorkspaceQueueState): Promise<void> {
+    try {
+      while (state.paused === 0 && state.pendingByTarget.size > 0) {
+        const next = state.pendingByTarget.entries().next();
+        if (next.done) break;
+        const [target, item] = next.value;
+        state.pendingByTarget.delete(target);
+        if (!this.isEntryCurrent(state, target, item.workspaceEpoch, item.targetEpoch)) continue;
+        const latestSnapshot = this.latestByFile.get(target);
+        state.activeWrite = item;
+        try {
+          await replaceFileAsync(
+            `${target}.${randomUUID()}`,
+            target,
+            item.data,
+            () => this.isEntryCurrent(state, target, item.workspaceEpoch, item.targetEpoch),
+          );
+          if (
+            latestSnapshot
+            && latestSnapshot.cwd === cwd
+            && latestSnapshot.workspaceEpoch === item.workspaceEpoch
+            && latestSnapshot.targetEpoch === item.targetEpoch
+            && latestSnapshot.data === item.data
+          ) {
+            this.clearLatestIfMatch(target, latestSnapshot);
+          }
+        } catch (error) {
+          if (this.isEntryCurrent(state, target, item.workspaceEpoch, item.targetEpoch)) {
+            this.onWriteError?.(cwd, item.roomId, error);
+          }
+        } finally {
+          state.activeWrite = null;
+        }
+      }
+    } finally {
+      state.draining = null;
+      if (state.paused === 0 && state.pendingByTarget.size > 0) {
+        state.draining = this.drainQueue(cwd, state);
+      }
+    }
+  }
+
+  /** Serializes a synchronous room handoff against the workspace write queue and any active repairs. */
+  async runSerialized<T>(cwd: string, fn: () => T): Promise<T> {
+    const state = this.queueState(cwd);
+    const prev = state.barrier;
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = (prev ? prev.catch(() => {}) : Promise.resolve()).then(() => mine);
+    state.barrier = chained;
+    if (prev) await prev.catch(() => {});
+    state.paused += 1;
+    try {
+      while (state.draining || state.pendingRepairs.size > 0) {
+        if (state.draining) await state.draining;
+        if (state.pendingRepairs.size > 0) await Promise.allSettled([...state.pendingRepairs]);
+      }
+      return fn();
+    } finally {
+      state.paused -= 1;
+      if (state.paused === 0 && !state.draining && state.pendingByTarget.size > 0) {
+        state.draining = this.drainQueue(cwd, state);
+      }
+      if (state.barrier === chained) state.barrier = null;
+      release();
+    }
+  }
+
+  /** Cancels any pending or in-flight async writes for a workspace so they abort before rename. */
+  cancelPending(cwd: string): void {
+    const state = this.queueState(cwd);
+    state.workspaceEpoch += 1;
+    state.pendingByTarget.clear();
+    for (const [file, entry] of this.latestByFile) {
+      if (entry.cwd === cwd) this.latestByFile.delete(file);
+    }
+  }
+
+  /** Waits for queued async writes, active barriers, and reconciliation repairs to finish. */
+  async flush(cwd?: string): Promise<void> {
+    if (cwd !== undefined) {
+      const state = this.queues.get(cwd);
+      while (state && (state.barrier || state.draining || state.pendingRepairs.size > 0)) {
+        if (state.barrier) await state.barrier.catch(() => {});
+        if (state.draining) await state.draining;
+        if (state.pendingRepairs.size > 0) await Promise.allSettled([...state.pendingRepairs]);
+      }
+      return;
+    }
+    let pending: Promise<void>[];
+    do {
+      pending = [];
+      for (const state of this.queues.values()) {
+        if (state.barrier) pending.push(state.barrier);
+        if (state.draining) pending.push(state.draining);
+        for (const repair of state.pendingRepairs) pending.push(repair);
+      }
+      if (pending.length > 0) await Promise.allSettled(pending);
+    } while (pending.length > 0);
+  }
 
   private readLegacyRecordId(cwd: string): string | null | undefined {
     const record = this.recordPath(cwd);
     if (!record) return undefined;
     try {
-      const parsed = JSON.parse(readFileSync(record, 'utf8')) as { id?: unknown };
+      const parsed = JSON.parse(this.readText(record)) as { id?: unknown };
       return typeof parsed?.id === 'string' ? parsed.id : null;
     } catch (error) {
       // A damaged pointer says nothing about which conversation is current, so an intact room record still counts.
@@ -189,7 +490,7 @@ export class ConversationRecords {
   /** The chat in one file; null when it is damaged, from another version, or not the one asked for. */
   snapshotIn(file: string, id?: string): ConversationSnapshot | null {
       try {
-        const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedRoomRecord>;
+        const parsed = JSON.parse(this.readText(file)) as Partial<PersistedRoomRecord>;
         if ((id === undefined || id === parsed?.id) && parsed?.version === ROOM_RECORD_VERSION && typeof parsed.id === 'string' && Array.isArray(parsed.participants)) {
           const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
           const participants: RoomParticipantSnapshot[] = parsed.participants
@@ -272,7 +573,7 @@ export class ConversationRecords {
     const record = this.recordPath(cwd);
     if (!record) return null;
     try {
-      const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
+      const { id, agent } = JSON.parse(this.readText(record));
       if (typeof id === 'string' && isConversationAgent(agent)) {
         return {
           id,
@@ -340,7 +641,7 @@ export class ConversationRecords {
   /** Which chat a file holds; undefined when there is none, or a damaged one. */
   private savedId(file: string): string | undefined {
     try {
-      const id = (JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown })?.id;
+      const id = (JSON.parse(this.readText(file)) as { id?: unknown })?.id;
       return typeof id === 'string' ? id : undefined;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
@@ -382,11 +683,15 @@ export class ConversationRecords {
   startRoom(cwd: string, room: ConversationRoom, agent: ConversationAgent, sessionId: string | undefined, replace: boolean): void {
     const shown = this.roomRecordPath(cwd);
     if (!shown) return;
+    const pointer = this.recordPath(cwd);
+    const handoffTargets = [shown, ...(pointer ? [pointer] : [])];
+    this.syncPendingTarget(cwd, shown);
     this.settle(cwd);
+    const { state, hadDraining, activeConflict } = this.invalidateTargets(cwd, handoffTargets);
     const aside = this.putAside(cwd);
     try {
-      this.writeRoomRecord(cwd, room);
-      this.writeRecord(cwd, room.id, agent, sessionId);
+      this.writeRoomRecord(cwd, room, true, { sync: true });
+      this.writeRecord(cwd, room.id, agent, sessionId, { sync: true });
     } catch (error) {
       try {
         if (aside) renameSync(aside, shown);
@@ -395,8 +700,10 @@ export class ConversationRecords {
         // The next save puts the files right.
         this.settled.delete(cwd);
       }
+      this.reconcileActiveTarget(cwd, state, hadDraining, activeConflict, handoffTargets, room.id);
       throw error;
     }
+    this.reconcileActiveTarget(cwd, state, hadDraining, activeConflict, handoffTargets, room.id);
     if (!replace || !aside) return;
     try {
       rmSync(aside, { force: true });
@@ -410,7 +717,12 @@ export class ConversationRecords {
     const shown = this.roomRecordPath(cwd);
     const other = this.otherRoomPath(cwd, id);
     if (!shown || !other) return;
+    const pointer = this.recordPath(cwd);
+    const handoffTargets = [shown, other, ...(pointer ? [pointer] : [])];
+    this.syncPendingTarget(cwd, shown);
+    this.syncPendingTarget(cwd, other);
     this.settle(cwd);
+    const { state, hadDraining, activeConflict } = this.invalidateTargets(cwd, handoffTargets);
     const aside = this.putAside(cwd);
     let moved = false;
     try {
@@ -418,7 +730,7 @@ export class ConversationRecords {
         renameSync(other, shown);
         moved = true;
       }
-      this.writeRecord(cwd, id, agent, sessionId);
+      this.writeRecord(cwd, id, agent, sessionId, { sync: true });
     } catch (error) {
       try {
         if (moved) renameSync(shown, other);
@@ -426,14 +738,17 @@ export class ConversationRecords {
       } catch {
         this.settled.delete(cwd);
       }
+      this.reconcileActiveTarget(cwd, state, hadDraining, activeConflict, handoffTargets, id);
       throw error;
     }
+    this.reconcileActiveTarget(cwd, state, hadDraining, activeConflict, handoffTargets, id);
   }
 
   /** Removes every chat of a workspace. */
   forget(cwd: string): void {
     const record = this.recordPath(cwd);
     if (!record) return;
+    this.cancelPending(cwd);
     this.settled.delete(cwd);
     // The pointer last: when this is cut short, what is left is still known to belong here.
     rmSync(this.otherRoomsDir(cwd), { recursive: true, force: true });
@@ -451,7 +766,7 @@ export class ConversationRecords {
 
   private roomIn(file: string, roomId: string): ConversationRoom | null {
     try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedRoomRecord>;
+      const parsed = JSON.parse(this.readText(file)) as Partial<PersistedRoomRecord>;
       if (parsed?.version !== ROOM_RECORD_VERSION || parsed.id !== roomId || !Array.isArray(parsed.participants)) {
         return null;
       }
@@ -543,19 +858,24 @@ export class ConversationRecords {
   }
 
   /** The record keeps the agent's own session id once known, so the conversation can be opened again later. */
-  writeRecord(cwd: string, id: string, agent: ConversationAgent, sessionId?: string): void {
+  writeRecord(cwd: string, id: string, agent: ConversationAgent, sessionId?: string, options?: { sync?: boolean }): void {
     const record = this.recordPath(cwd);
     if (!record) return;
-    mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
-    const temporary = record + '.' + id;
-    replaceFileSynced(temporary, record, JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) }));
+    const data = JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) });
+    if (options?.sync) {
+      this.invalidateTargets(cwd, [record]);
+      mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
+      const temporary = record + '.' + id;
+      replaceFileSynced(temporary, record, data);
+      return;
+    }
+    this.enqueueWrite(cwd, record, data, id);
   }
 
-  writeRoomRecord(cwd: string, room: ConversationRoom, shown = true): void {
+  writeRoomRecord(cwd: string, room: ConversationRoom, shown = true, options?: { sync?: boolean }): void {
     const record = shown ? this.roomRecordPath(cwd) : this.otherRoomPath(cwd, room.id);
     if (!record) return;
     this.settle(cwd);
-    mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
     const safeEntries = room.entries.map((entry) => {
       if (entry.kind === 'sign-in' && 'url' in entry) {
         const { url: _url, ...rest } = entry;
@@ -602,7 +922,14 @@ export class ConversationRecords {
       entries: safeEntries,
       entryMeta: room.entryMeta,
     };
-    const temporary = `${record}.${randomUUID()}`;
-    replaceFileSynced(temporary, record, JSON.stringify(payload));
+    const data = JSON.stringify(payload);
+    if (options?.sync) {
+      this.invalidateTargets(cwd, [record]);
+      mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
+      const temporary = `${record}.${randomUUID()}`;
+      replaceFileSynced(temporary, record, data);
+      return;
+    }
+    this.enqueueWrite(cwd, record, data, room.id);
   }
 }

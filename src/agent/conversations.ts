@@ -77,6 +77,8 @@ export class Conversations {
   private readonly turns: ConversationTurns;
   /** Who follows a workspace, each with the conversation it follows; without one, the conversation shown. */
   private readonly listeners = new Map<string, Map<() => void, string | undefined>>();
+  /** Actionable prompts per workspace and live room, updated incrementally in publish(). */
+  private readonly waitingByWorkspace = new Map<string, Map<string, ReturnType<typeof waitingPrompts>>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
   /** The agents that are being stopped, with their workspace and session. */
@@ -128,7 +130,17 @@ export class Conversations {
     /** The person's "Always continue" setting, read when a limit stops an agent. */
     alwaysContinue?: () => Promise<boolean>,
   ) {
-    this.records = new ConversationRecords(recordsDir);
+    this.records = new ConversationRecords(recordsDir, (cwd, roomId, error) => {
+      if (!roomId || this.disposed) return;
+      const room = this.rooms.find(cwd, roomId);
+      if (!room) return;
+      appendEntry(
+        room,
+        { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+        { authorLabel: 'ContextSpace' },
+      );
+      this.publish(cwd, room);
+    });
     this.outputs = new StepOutputs((cwd) => this.records.outputDir(cwd));
     this.tokens = new RoomTokens((cwd, id) => this.ending.has(cwd) ? undefined : this.rooms.find(cwd, id), recordsDir);
     const chat: ChatHost = {
@@ -158,14 +170,45 @@ export class Conversations {
       .flatMap(({ agent, limits }) => (limits ? [{ agent, limits }] : [])));
   }
 
-  /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */
+  /** Waits for queued room record and step-output saves to finish on disk. */
+  async flush(cwd?: string): Promise<void> {
+    await Promise.all([this.records.flush(cwd), this.outputs.flush(cwd)]);
+  }
+
+  /** Serializes a synchronous room handoff against queued async record writes for the workspace. */
+  async withSerializedRecords<T>(cwd: string, fn: () => T): Promise<T> {
+    return this.records.runSerialized(cwd, fn);
+  }
+
+  /** Only live rooms can have actionable prompts. Tracked incrementally on publish(). */
   waitingRooms() {
     const waiting = new Map<string, ReturnType<typeof waitingPrompts>>();
-    for (const [cwd, room] of this.rooms.all()) {
-      const prompts = waitingPrompts(room.snapshot);
-      if (prompts.length) waiting.set(cwd, [...waiting.get(cwd) ?? [], ...prompts]);
+    for (const [cwd, byRoom] of this.waitingByWorkspace) {
+      const prompts = [...byRoom.values()].flat();
+      if (prompts.length) waiting.set(cwd, prompts);
     }
     return waiting;
+  }
+
+  private updateWaiting(cwd: string, room: ConversationRoom): void {
+    const prompts = waitingPrompts(room.snapshot);
+    if (prompts.length) {
+      let byRoom = this.waitingByWorkspace.get(cwd);
+      if (!byRoom) {
+        byRoom = new Map();
+        this.waitingByWorkspace.set(cwd, byRoom);
+      }
+      byRoom.set(room.id, prompts);
+    } else {
+      this.clearWaitingRoom(cwd, room.id);
+    }
+  }
+
+  private clearWaitingRoom(cwd: string, roomId: string): void {
+    const byRoom = this.waitingByWorkspace.get(cwd);
+    if (!byRoom) return;
+    byRoom.delete(roomId);
+    if (!byRoom.size) this.waitingByWorkspace.delete(cwd);
   }
 
   /** The conversation the workspace shows, or the one with this id. */
@@ -278,6 +321,7 @@ export class Conversations {
   private publish(cwd: string, room: ConversationRoom): void {
     if (!this.rooms.has(cwd, room)) return;
     syncSnapshot(room);
+    this.updateWaiting(cwd, room);
     if (isAnswering(room)) this.saveSoon(cwd, room);
     if (room !== this.rooms.get(cwd) && isIdle(room)) this.closeIdleSoon(cwd);
     this.notify(cwd, room.id);
@@ -363,7 +407,10 @@ export class Conversations {
     room.focusedParticipantId = participant.id;
     syncSnapshot(room);
     this.records.startRoom(cwd, room, agent, resume?.sessionId, Boolean(unused));
-    if (replaced) this.rooms.remove(cwd, replaced);
+    if (replaced) {
+      this.rooms.remove(cwd, replaced);
+      this.clearWaitingRoom(cwd, replaced.id);
+    }
     this.rooms.add(cwd, room);
     this.rooms.show(cwd, room.id);
     this.publish(cwd, room);
@@ -993,6 +1040,10 @@ export class Conversations {
 
   async endWorkspace(cwd: string, forget = false): Promise<void> {
     for (const room of this.rooms.of(cwd)) {
+      if (room.saveTimer) {
+        clearTimeout(room.saveTimer);
+        room.saveTimer = undefined;
+      }
       room.pendingSequence = null;
       for (const participant of room.participants.values()) this.markParticipantEnded(room, participant);
       this.publish(cwd, room);
@@ -1001,8 +1052,11 @@ export class Conversations {
     await Promise.all([...this.closing].filter(([, closing]) => closing.cwd === cwd).map(([close]) => close));
     if (forget) {
       this.outputs.forget(cwd);
+      this.records.cancelPending(cwd);
+      await Promise.allSettled([this.records.flush(cwd), this.outputs.flush(cwd)]);
       this.records.forget(cwd);
       this.rooms.forget(cwd);
+      this.waitingByWorkspace.delete(cwd);
       this.notify(cwd);
     }
   }
@@ -1048,6 +1102,10 @@ export class Conversations {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const [cwd, room] of this.rooms.all()) {
+      if (room.saveTimer) {
+        clearTimeout(room.saveTimer);
+        room.saveTimer = undefined;
+      }
       if (room.limitResume) dropLimitResume(room, 'the app was closed');
       else if (!isAnswering(room)) continue;
       this.tryWriteRoomRecord(cwd, room);
@@ -1056,6 +1114,6 @@ export class Conversations {
       ...this.rooms.all().map(([cwd, room]) => this.closeRoom(cwd, room)),
       ...this.closing.keys(),
     ]);
-    this.outputs.saveAll();
+    await Promise.allSettled([this.records.flush(), this.outputs.flush()]);
   }
 }

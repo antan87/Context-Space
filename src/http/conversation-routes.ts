@@ -6,7 +6,7 @@ import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/workspace
 import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
-import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
+import { ConversationFileError, readConversationFile, saveConversationFileAsync } from '../agent/conversation-files.js';
 import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
 import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
@@ -204,7 +204,11 @@ export function registerConversationRoutes(
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
       assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'attach files');
-      return c.json(saveConversationFile(cwd, c.req.query('name') ?? '', new Uint8Array(await c.req.arrayBuffer())), 201);
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      const currentCwd = await resolveWorkspace(c.req.param('id'));
+      if (!currentCwd) return c.json({ error: 'Workspace unavailable.' }, 404);
+      assertWorkspaceActive(await loadWorkspaceManifest(currentCwd), 'attach files');
+      return c.json(await saveConversationFileAsync(currentCwd, c.req.query('name') ?? '', bytes), 201);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
       if (error instanceof ConversationFileError) return c.json({ error: error.message }, 400);
@@ -258,14 +262,22 @@ export function registerConversationRoutes(
           resume = { sessionId, cwd: found.cwd };
         }
         await prepareForAgent(cwd);
-        // Read right before the start: another window may just have written in the one before, and then it is kept.
-        const before = conversations.get(cwd);
-        const id = conversations.start(cwd, body.agent, body.id, resume);
-        return c.json({ id, ...(before && isUnusedConversation(before) ? { replacedId: before.id } : {}) }, 202);
+        const agent = body.agent;
+        const previousId = body.id;
+        // Read right before the start, serialized against queued room writes so another window's start/show cannot race.
+        const result = await conversations.withSerializedRecords(cwd, () => {
+          const before = conversations.get(cwd);
+          const id = conversations.start(cwd, agent, previousId, resume);
+          return { id, ...(before && isUnusedConversation(before) ? { replacedId: before.id } : {}) };
+        });
+        return c.json(result, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
       if (body.action === 'show') {
-        conversations.show(cwd, body.id);
+        const showId = body.id;
+        await conversations.withSerializedRecords(cwd, () => {
+          conversations.show(cwd, showId);
+        });
         return c.json({});
       }
       const validRole = (value: unknown): value is 'ordinary' | 'builder' | 'reviewer' | 'architect' =>

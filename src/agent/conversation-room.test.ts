@@ -623,6 +623,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
     conversations.send(cwd, roomId, 'Work');
     await conversations.changeMode(cwd, roomId, 'plan');
+    await conversations.flush();
 
     const restarted: MockAgentHandle[] = [];
     let drops = true;
@@ -947,6 +948,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     finishTurn(claude, 'Queued reply');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
 
+    await conversations.flush();
     const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
     expect(legacyFiles).toHaveLength(1);
     expect(JSON.parse(readFileSync(join(records, legacyFiles[0]!), 'utf8'))).toEqual({
@@ -1055,6 +1057,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await conversations.removeParticipant(cwd, roomId, claudeId);
 
     // The app restarted: the room comes back from its record.
+    await conversations.flush();
     const fresh = new Conversations(() => makeMockHandle('codex').adapter, 1_000, () => records);
     try {
       expect(fresh.get(cwd)?.status).toBe('ended');
@@ -1229,6 +1232,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     expect(handles[2]!.sent.length).toBe(0);
 
     // Fresh service can remove the persisted queued message and then start a new room.
+    await conversations.flush();
     const fresh = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     expect(fresh.get(cwd)?.queue).toHaveLength(1);
     fresh.removeQueued(cwd, roomId, 'q-mention-disc');
@@ -1253,6 +1257,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     conversations.send(cwd, roomId, 'Hold busy', { targetParticipantIds: [claudeId] });
     conversations.enqueue(cwd, roomId, 'q-del', 'Delete me', { targetParticipantIds: [claudeId] });
     conversations.removeQueued(cwd, roomId, 'q-del');
+    await conversations.flush();
     const checkRestart = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     expect(checkRestart.get(cwd)?.queue).toEqual([]);
     await checkRestart.dispose();
@@ -2501,6 +2506,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
 
     // 7. Legacy record mismatch ignores stale room record.
+    await conversations.flush();
     const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
     const matchingLegacy = legacyFiles.find((f) => (JSON.parse(readFileSync(join(records, f), 'utf8')) as { id: string }).id === roomId);
     expect(matchingLegacy).toBeTruthy();
@@ -2558,6 +2564,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     conversations.answerAgentHop(cwd, roomId, askHopId, 'allow');
     expect(conversations.get(cwd)?.room?.activeExchange?.hopsUsed).toBe(1);
 
+    await conversations.flush();
     const fresh = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     try {
       const recovered = fresh.get(cwd);
@@ -2607,6 +2614,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     finishTurn(codex, 'Fourth done');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
 
+    await conversations.flush();
     const afterContinue = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     try {
       const recovered = afterContinue.get(cwd);
@@ -2828,6 +2836,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       conversations.send(cwd, roomId, 'Build it');
+      await conversations.flush();
       expect(saved()).toMatchObject({ status: 'ended', entries: [{ kind: 'user', text: 'Build it' }] });
 
       write.mockClear();
@@ -2838,6 +2847,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
       });
       expect(write).not.toHaveBeenCalled();
       vi.advanceTimersByTime(5_000);
+      await conversations.flush();
       // Once for all of that. Nothing runs in a saved chat, so it neither works on a step nor waits for an answer.
       expect(write).toHaveBeenCalledTimes(1);
       expect(saved().entries).toMatchObject([
@@ -2847,9 +2857,8 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
 
       // The app is closed in the usual way: the last words count too.
       adapter.emit('message', 'the last words');
-      const closed = conversations.dispose();
+      await conversations.dispose();
       expect(saved().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'the last words' });
-      await closed;
     } finally {
       vi.useRealTimers();
     }

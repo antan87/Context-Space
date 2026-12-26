@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   conversationFilePath, conversationFilesNote, filesFromNote, isConversationFileList, pictureType, readConversationFile,
   readPromptPictures, resolveConversationFiles, safeFileName, saveAgentPicture, saveConversationFile,
+  saveConversationFileAsync,
 } from './conversation-files.js';
 import { stripContextSpaceEnvelopes } from './conversation-room-relay.js';
 import { MAX_CHAT_FILE_BYTES } from './conversation-types.js';
@@ -129,6 +130,36 @@ describe('chat files', () => {
     expect(isConversationFileList([file])).toBe(true);
     for (const bad of [null, {}, [null], [{ ...file, id: '../x' }], [{ ...file, name: '../a' }], [{ ...file, size: '1' }]]) {
       expect(isConversationFileList(bad)).toBe(false);
+    }
+  });
+
+  it('saves files asynchronously with dedupe, mode 0o600, .gitignore, validation, and tamper rewrite', async () => {
+    const file = await saveConversationFileAsync(root, 'Async shot.png', png());
+    expect(file).toEqual({ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: 'Async shot.png', size: 40, picture: 'image/png' });
+    expect(await saveConversationFileAsync(root, 'Async shot.png', png())).toEqual(file);
+    const saved = join(root, conversationFilePath(file));
+    expect((await readConversationFile(root, file.id, file.name))?.bytes).toEqual(png());
+    if (process.platform !== 'win32') expect((await stat(saved)).mode & 0o777).toBe(0o600);
+    expect(await readFile(join(root, '.contextspace/chat-files/.gitignore'), 'utf8')).toBe('*\n');
+
+    await expect(saveConversationFileAsync(root, 'empty.txt', new Uint8Array())).rejects.toThrow('empty');
+    await expect(saveConversationFileAsync(root, 'huge.bin', new Uint8Array(MAX_CHAT_FILE_BYTES + 1))).rejects.toThrow('25 MB');
+
+    const tampered = png();
+    tampered[39] = 9;
+    await writeFile(saved, tampered);
+    expect(await readConversationFile(root, file.id, file.name)).toBeNull();
+    expect(await saveConversationFileAsync(root, 'Async shot.png', png())).toEqual(file);
+    expect((await readConversationFile(root, file.id, file.name))?.bytes).toEqual(png());
+
+    if (process.platform === 'win32') return;
+    const other = await mkdtemp(join(tmpdir(), 'chat-files-async-other-'));
+    try {
+      await mkdir(join(other, 'ws', '.contextspace'), { recursive: true });
+      await symlink(root, join(other, 'ws', '.contextspace', 'chat-files'));
+      await expect(saveConversationFileAsync(join(other, 'ws'), 'a.txt', Buffer.from('x'))).rejects.toThrow('not a normal folder');
+    } finally {
+      await rm(other, { recursive: true, force: true });
     }
   });
 });
