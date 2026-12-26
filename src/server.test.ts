@@ -1750,6 +1750,29 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(text).toContain('NOTE-FROM-MOVE');
     });
 
+    it('says which repository is ready while the others are still being fetched', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({ devDir: '/mock', workspacesDir: '/mock/workspaces', storageProvider: 'local' } as any);
+      let finish = () => {};
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockImplementation(async (f, _r, onRepoReady) => {
+        onRepoReady?.('repo-2', 0, 2);
+        await new Promise<void>((resolve) => { finish = resolve; });
+        return f.workspacePath;
+      });
+      vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
+      vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branchName: 'ready-ws', description: 'd', repos: [{ name: 'repo-1', path: '/mock/repo-1' }, { name: 'repo-2', path: '/mock/repo-2' }], assistants: ['antigravity'] })
+      });
+      expect(response.status).toBe(200);
+      const stream = await app.request('/api/workspace/create-stream/ready-ws');
+      setTimeout(() => finish(), 50);
+      const text = await stream.text();
+      expect(text).toContain('repo-2 is ready (1 of 2 repositories)');
+      expect(text).toContain('"status":"completed"');
+    });
+
     it('saves enabledSkills and enabledAgents during workspace creation', async () => {
       vi.spyOn(config, 'loadConfig').mockResolvedValue({
         devDir: '/mock',

@@ -95,6 +95,75 @@ describe('createWorkspace rollback', () => {
     await expect(fs.access(workspacePath)).rejects.toBeTruthy();
   });
 
+  it('prepares repos side by side, at most four at a time, and tells which are ready', async () => {
+    const finish = new Map<string, () => void>();
+    vi.mocked(worktree.createWorktree).mockImplementation((repoPath) => new Promise((resolve) => {
+      finish.set(path.basename(repoPath), () => resolve({ createdBranch: true }));
+    }));
+    const repos = repoInfos('a', 'b', 'c', 'd', 'e');
+    const ready: Array<[string, number, number]> = [];
+    const created = createWorkspace(feature(repos), repos, (...args) => ready.push(args));
+
+    await vi.waitFor(() => expect([...finish.keys()]).toEqual(['a', 'b', 'c', 'd']));
+    finish.get('c')!();
+    await vi.waitFor(() => expect(finish.has('e')).toBe(true));
+    for (const name of ['e', 'a', 'b', 'd']) finish.get(name)!();
+    await created;
+
+    expect(ready[0]).toEqual(['c', 0, 5]);
+    expect(ready.map(([, index]) => index)).toEqual([0, 1, 2, 3, 4]);
+    const manifest = JSON.parse(await fs.readFile(path.join(workspacePath, PRIMARY_MANIFEST_FILE), 'utf-8'));
+    expect(Object.keys(manifest.createdBranches).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('waits for the repos under way before rolling back, and starts no new one after a failure', async () => {
+    let finishSlow = () => {};
+    vi.mocked(worktree.createWorktree).mockImplementation((repoPath) => {
+      const name = path.basename(repoPath);
+      if (name === 'bad') return Promise.reject(new Error('no such branch'));
+      if (name === 'slow') return new Promise((resolve) => { finishSlow = () => resolve({ createdBranch: true }); });
+      return Promise.resolve({ createdBranch: true });
+    });
+    // Same git store for "bad" and "after", so "after" would come next in line.
+    vi.mocked(execa).mockImplementation((async (_cmd: string, args: string[], opts: { cwd: string }) => ({
+      stdout: args[0] === 'rev-parse' ? (opts.cwd.endsWith('slow') ? '/src/slow/.git' : '/src/shared/.git') : '',
+    })) as any);
+    const repos = repoInfos('slow', 'bad', 'after');
+    let ended = false;
+    const created = createWorkspace(feature(repos), repos).finally(() => { ended = true; });
+    const outcome = expect(created).rejects.toThrow('no such branch');
+
+    await vi.waitFor(() => expect(worktree.createWorktree).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ended).toBe(false);
+    expect(worktree.removeWorktree).not.toHaveBeenCalled();
+    finishSlow();
+    await outcome;
+
+    expect(worktree.createWorktree).toHaveBeenCalledTimes(2);
+    expect(worktree.removeWorktree).toHaveBeenCalledTimes(1);
+    expect(worktree.removeWorktree).toHaveBeenCalledWith(path.join('/src', 'slow'), path.join(workspacePath, 'slow'), true);
+    await expect(fs.access(workspacePath)).rejects.toBeTruthy();
+  });
+
+  it('lets checkouts of the same clone take turns', async () => {
+    let running = 0;
+    let most = 0;
+    vi.mocked(worktree.createWorktree).mockImplementation(async () => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return { createdBranch: false };
+    });
+    vi.mocked(execa).mockResolvedValue({ stdout: '/src/shared/.git' } as any);
+    const repos = repoInfos('a', 'b', 'c');
+
+    await createWorkspace(feature(repos), repos);
+
+    expect(worktree.createWorktree).toHaveBeenCalledTimes(3);
+    expect(most).toBe(1);
+  });
+
   it('does not delete a branch that already existed (was only checked out)', async () => {
     vi.mocked(worktree.createWorktree)
       .mockResolvedValueOnce({ createdBranch: false }) // api reused an existing branch

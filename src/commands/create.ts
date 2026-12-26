@@ -601,7 +601,7 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
   try {
     let databaseNote: string | undefined;
     await createWorkspace(feature, selectedRepos, (repoName, index, total) => {
-      wsSpinner.text = `Creating worktrees… ${repoName} (${index + 1}/${total})`;
+      wsSpinner.text = `Creating worktrees… ${repoName} is ready (${index + 1}/${total})`;
     }, { workspacesDir: config.workspacesDir, onNote: (note) => { databaseNote = note; } });
 
     wsSpinner.succeed(`Workspace created at ${chalk.bold(workspacePath)}`);

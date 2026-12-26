@@ -218,7 +218,9 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
           : 'Creating git worktrees...',
     );
     let databaseNote = '';
-    await createWorkspace(feature, bodyRepos, undefined, {
+    await createWorkspace(feature, bodyRepos, (repoName, index, total) => {
+      if (total > 1) updateJobStep(jobId, 'workspace', 'running', `${repoName} is ready (${index + 1} of ${total} repositories)`);
+    }, {
       workspacesDir: config.workspacesDir,
       autoUpdateBase: body.autoUpdateBase === true,
       onNote: (note) => { databaseNote = ` ${note}`; },

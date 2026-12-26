@@ -465,27 +465,49 @@ async function startOnDatabase(feature: Feature, options?: CreateWorkspaceOption
   }
 }
 
+/** How many repositories are fetched and checked out at the same time. */
+const MOST_WORKTREES_AT_ONCE = 4;
+
+/** Repositories that share one git store (linked checkouts of the same clone): git locks it, so they take turns. */
+async function groupByGitStore(repos: RepoSelection[]): Promise<RepoSelection[][]> {
+  const stores = await Promise.all(repos.map(async (repo) => {
+    try {
+      const { stdout } = await execa('git', ['rev-parse', '--git-common-dir'], { cwd: repo.path });
+      if (stdout.trim()) return pathIdentityKey(await canonicalizePath(path.resolve(repo.path, stdout.trim())));
+    } catch {
+      // Not readable: createWorktree reports what is wrong with it.
+    }
+    return pathIdentityKey(repo.path);
+  }));
+  const groups = new Map<string, RepoSelection[]>();
+  repos.forEach((repo, i) => groups.set(stores[i]!, [...(groups.get(stores[i]!) ?? []), repo]));
+  return [...groups.values()];
+}
+
 /**
- * Creates a git worktree inside the workspace for every repo, recording a
- * rollback action per worktree into `rollbackActions` as it goes (so the
- * caller can roll back exactly what was created when a later step fails).
+ * Creates a git worktree inside the workspace for every repo, several at a
+ * time because each one waits for a fetch. Records a rollback action per
+ * worktree into `rollbackActions` as it goes (so the caller can roll back
+ * exactly what was created when a later step fails). After a failure no new
+ * repo is started, and it only throws once the ones under way have ended:
+ * rolling back earlier would miss their worktrees.
  */
 async function materializeWorktrees(
   feature: Feature,
   repos: RepoSelection[],
   rollbackActions: WorktreeRollbackAction[],
-  onProgress?: (repoName: string, index: number, total: number) => void,
+  onRepoReady?: (repoName: string, index: number, total: number) => void,
   options?: CreateWorkspaceOptions,
 ): Promise<void> {
-  const workspacePath = feature.workspacePath;
-  for (let i = 0; i < repos.length; i++) {
-    const repo = repos[i]!;
-    onProgress?.(repo.name, i, repos.length);
-    const worktreeTarget = path.join(workspacePath, repo.name);
+  const failures: unknown[] = [];
+  let ready = 0;
+
+  const materialize = async (repo: RepoSelection) => {
+    const worktreePath = path.join(feature.workspacePath, repo.name);
     const branchName = repo.existingBranch ?? feature.branchName;
     const { createdBranch } = await createWorktree(
       repo.path,
-      worktreeTarget,
+      worktreePath,
       branchName,
       repo.defaultBranch,
       // An explicitly chosen branch must exist — silently creating a fresh
@@ -495,9 +517,26 @@ async function materializeWorktrees(
         autoUpdateBase: options?.autoUpdateBase,
       },
     );
-    rollbackActions.push({ repoPath: repo.path, worktreePath: worktreeTarget, branchName, createdBranch });
+    rollbackActions.push({ repoPath: repo.path, worktreePath, branchName, createdBranch });
     if (createdBranch) feature.createdBranches = { ...feature.createdBranches, [repo.name]: branchName };
-  }
+    onRepoReady?.(repo.name, ready++, repos.length);
+  };
+
+  const waiting = await groupByGitStore(repos);
+  const work = async () => {
+    for (let group = waiting.shift(); group; group = waiting.shift()) {
+      for (const repo of group) {
+        if (failures.length > 0) return;
+        try {
+          await materialize(repo);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(MOST_WORKTREES_AT_ONCE, waiting.length) }, work));
+  if (failures.length > 0) throw failures[0];
 }
 
 /**
@@ -531,14 +570,14 @@ async function finalizeWorkspace(feature: Feature): Promise<void> {
  * @param repos      - Resolved repo metadata for every repo in the feature. A
  *                     repo with `existingBranch` set checks out that branch
  *                     (which must exist) instead of the feature branch.
- * @param onProgress - Optional per-repo progress callback (repo name, index, total).
+ * @param onRepoReady - Optional callback for each repo whose worktree is ready, in the order they finish (repo name, index, total).
  * @param options    - See {@link CreateWorkspaceOptions}.
  * @returns The absolute path to the newly created workspace.
  */
 export async function createWorkspace(
   feature: Feature,
   repos: RepoSelection[],
-  onProgress?: (repoName: string, index: number, total: number) => void,
+  onRepoReady?: (repoName: string, index: number, total: number) => void,
   options?: CreateWorkspaceOptions,
 ): Promise<string> {
   const workspacePath = feature.workspacePath;
@@ -579,7 +618,7 @@ export async function createWorkspace(
     await scaffoldWorkspaceDir(feature, repos);
 
     if (!isInPlace(feature)) {
-      await materializeWorktrees(feature, repos, rollbackActions, onProgress, options);
+      await materializeWorktrees(feature, repos, rollbackActions, onRepoReady, options);
     }
     // Publish the manifest and retire the creation claim under the same root mutex
     // that child creators hold when checking ancestors, eliminating any transition gap.
