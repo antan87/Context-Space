@@ -1,10 +1,38 @@
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import * as acp from '@agentclientprotocol/sdk/unstable';
 import { BRAND_NAME } from '../../utils/constants.js';
 import type { ConversationAgent } from './catalogue.js';
 import { createAcpTransport, withTimeout, type AcpAdapterClient, type AcpConnection, type AcpTransportFactory } from './connection.js';
-import { killTree } from './kill-tree.js';
+import { terminateProcessTree } from './kill-tree.js';
 import type { Launch } from './types.js';
+
+function waitForChildExit(child: ChildProcess | null | undefined, timeoutMs = 2_000): Promise<void> {
+  if (!child?.pid || child.exitCode != null || child.signalCode != null || typeof child.once !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const remove = (event: 'exit' | 'close' | 'error') => {
+      if (typeof child.off === 'function') child.off(event, finish);
+      else child.removeListener?.(event, finish);
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      remove('exit');
+      remove('close');
+      remove('error');
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    timer.unref?.();
+    child.once('exit', finish);
+    child.once('close', finish);
+    child.once('error', finish);
+  });
+}
 
 /** Read agent metadata in an app-owned directory without granting permissions or sending a prompt. */
 export async function inspectAgent<T>(
@@ -36,7 +64,9 @@ export async function inspectAgent<T>(
       connection.closed.then(() => { throw new Error('Agent closed the connection.'); }),
     ]), options.timeoutMs ?? 20_000, 'Reading agent settings');
   } finally {
-    child?.stdin?.end();
-    killTree(child, { detached: process.platform !== 'win32' });
+    try { child?.stdin?.end(); } catch {}
+    try { void Promise.resolve(connection.close?.()).catch(() => {}); } catch {}
+    await terminateProcessTree(child, { detached: process.platform !== 'win32' });
+    await waitForChildExit(child);
   }
 }

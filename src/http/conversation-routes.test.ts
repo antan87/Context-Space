@@ -46,7 +46,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await conversations.dispose();
-  await rm(cwd, { force: true, recursive: true });
+  await rm(cwd, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const post = (body: object, url = route) => app.request(url, {
@@ -763,7 +763,7 @@ describe('resuming a past session from the start route', () => {
     } finally {
       find.mockRestore();
       owns.mockRestore();
-      await rm(outside, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
