@@ -60,12 +60,16 @@ export function runProcessProbe(
     let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
+    let outputOverflow = false;
 
     const collect = (chunks: Buffer[], getBytes: () => number, setBytes: (n: number) => void) =>
       (chunk: Buffer | string) => {
         const current = getBytes();
-        if (current >= maxOutputBytes) return;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (current + buf.length > maxOutputBytes) {
+          outputOverflow = true;
+        }
+        if (current >= maxOutputBytes) return;
         const remaining = maxOutputBytes - current;
         const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
         chunks.push(slice);
@@ -120,12 +124,15 @@ export function runProcessProbe(
       settled = true;
       clearTimeout(timer);
       const { stdout, stderr } = formatOutput();
+      const overflowError = outputOverflow
+        ? `Process output exceeded ${maxOutputBytes} bytes`
+        : undefined;
       resolve({
         exitCode: code,
         stdout,
         stderr,
         timedOut: false,
-        error: signal ? `Process terminated by signal ${signal}` : undefined,
+        error: signal ? `Process terminated by signal ${signal}` : overflowError,
       });
     });
   });

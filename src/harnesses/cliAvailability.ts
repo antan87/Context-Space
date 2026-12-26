@@ -652,9 +652,11 @@ function resolveProbe(agent: InstalledAgent, options: DetectOptions) {
 
 const statusCache = new Map<string, { status: CliStatus; expiresAt: number }>();
 const inFlightProbes = new Map<string, Promise<CliStatus>>();
+let cacheGeneration = 0;
 
 /** Clears cached CLI availability statuses and in-flight probe tracking. */
 export function clearCliStatusCache(): void {
+  cacheGeneration += 1;
   statusCache.clear();
   inFlightProbes.clear();
 }
@@ -702,18 +704,23 @@ function runCachedStatusProbe(
     }
   }
 
+  const generation = cacheGeneration;
   const pending = execute().then((status) => {
-    const ttl = status.usable ? CLI_PROBE_POSITIVE_TTL_MS : CLI_PROBE_NEGATIVE_TTL_MS;
-    statusCache.delete(key);
-    statusCache.set(key, { status, expiresAt: Date.now() + ttl });
-    while (statusCache.size > STATUS_CACHE_MAX_ENTRIES) {
-      const oldest = statusCache.keys().next().value;
-      if (oldest === undefined) break;
-      statusCache.delete(oldest);
+    if (generation === cacheGeneration) {
+      const ttl = status.usable ? CLI_PROBE_POSITIVE_TTL_MS : CLI_PROBE_NEGATIVE_TTL_MS;
+      statusCache.delete(key);
+      statusCache.set(key, { status, expiresAt: Date.now() + ttl });
+      while (statusCache.size > STATUS_CACHE_MAX_ENTRIES) {
+        const oldest = statusCache.keys().next().value;
+        if (oldest === undefined) break;
+        statusCache.delete(oldest);
+      }
     }
     return status;
   }).finally(() => {
-    inFlightProbes.delete(key);
+    if (inFlightProbes.get(key) === pending) {
+      inFlightProbes.delete(key);
+    }
   });
 
   inFlightProbes.set(key, pending);

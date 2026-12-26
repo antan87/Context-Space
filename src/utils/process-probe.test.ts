@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -37,10 +38,19 @@ afterEach(async () => {
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
+  if (process.platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const closeParen = stat.lastIndexOf(')');
+      if (closeParen !== -1 && stat[closeParen + 2] === 'Z') return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 describe('runProcessProbe', () => {
@@ -67,6 +77,7 @@ describe('runProcessProbe', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toHaveLength(64);
     expect(result.stderr).toHaveLength(64);
+    expect(result.error).toMatch(/exceeded 64 bytes/i);
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -148,6 +159,47 @@ describe('runProcessProbe', () => {
         { stdio: 'ignore', windowsHide: true },
       ]]);
       expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('falls back to SIGKILL on Windows taskkill non-zero exit or timeout, and skips fallback on exit 0', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+
+    const makeChild = () => Object.assign(new EventEmitter(), {
+      pid: 4242,
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(),
+    }) as unknown as childProcess.ChildProcess;
+
+    try {
+      // Non-zero exit triggers fallback SIGKILL.
+      const nonZeroKiller = new EventEmitter();
+      mockState.spawnOverride = () => nonZeroKiller;
+      const nonZeroChild = makeChild();
+      const nonZeroPromise = terminateProcessTree(nonZeroChild, { detached: false });
+      nonZeroKiller.emit('close', 1);
+      await nonZeroPromise;
+      expect(nonZeroChild.kill).toHaveBeenCalledWith('SIGKILL');
+
+      // Wait cap timeout triggers fallback SIGKILL.
+      const hangingKiller = new EventEmitter();
+      mockState.spawnOverride = () => hangingKiller;
+      const timeoutChild = makeChild();
+      await terminateProcessTree(timeoutChild, { detached: false, waitCapMs: 25 });
+      expect(timeoutChild.kill).toHaveBeenCalledWith('SIGKILL');
+
+      // Clean exit code 0 does not fall back to child.kill.
+      const okKiller = new EventEmitter();
+      mockState.spawnOverride = () => okKiller;
+      const okChild = makeChild();
+      const okPromise = terminateProcessTree(okChild, { detached: false });
+      okKiller.emit('close', 0);
+      await okPromise;
+      expect(okChild.kill).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
     }

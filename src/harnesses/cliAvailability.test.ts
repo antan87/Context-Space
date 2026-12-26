@@ -401,6 +401,19 @@ setInterval(() => {}, 1000);
         while (alive && Date.now() < deadline) {
           try {
             process.kill(grandchildPid, 0);
+            if (process.platform === 'linux') {
+              try {
+                const stat = await fs.readFile(`/proc/${grandchildPid}/stat`, 'utf8');
+                const closeParen = stat.lastIndexOf(')');
+                if (closeParen !== -1 && stat[closeParen + 2] === 'Z') {
+                  alive = false;
+                  break;
+                }
+              } catch {
+                alive = false;
+                break;
+              }
+            }
             await new Promise((r) => setTimeout(r, 20));
           } catch (err) {
             alive = (err as NodeJS.ErrnoException).code === 'EPERM';
@@ -415,4 +428,43 @@ setInterval(() => {}, 1000);
       }
     },
   );
+
+  it('invalidates pre-clear in-flight probes when clearCliStatusCache is called', async () => {
+    let releaseFirst!: (value: { exitCode: number; stdout: string; stderr: string }) => void;
+    let releaseSecond!: (value: { exitCode: number; stdout: string; stderr: string }) => void;
+    const probeFn = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve; }))
+      .mockResolvedValue({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: '' });
+
+    const env = { PATH: home };
+    const first = detectClaudeCliStatus({ hasBinary: true, env, probeFn });
+    clearCliStatusCache();
+
+    const second = detectClaudeCliStatus({ hasBinary: true, env, probeFn });
+    expect(probeFn).toHaveBeenCalledTimes(2);
+
+    // Settling the pre-clear probe must not poison statusCache or evict `second` from inFlightProbes.
+    releaseFirst({ exitCode: 1, stdout: '{"loggedIn":false}', stderr: '' });
+    await expect(first).resolves.toMatchObject({ usable: false, setupIssue: 'signed-out' });
+
+    const third = detectClaudeCliStatus({ hasBinary: true, env, probeFn });
+    expect(probeFn).toHaveBeenCalledTimes(2);
+
+    releaseSecond({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: '' });
+    await expect(Promise.all([second, third])).resolves.toEqual([{ usable: true }, { usable: true }]);
+
+    // Also verify a pre-clear probe settling with no replacement in flight does not populate statusCache.
+    let releaseStale!: (value: { exitCode: number; stdout: string; stderr: string }) => void;
+    const staleProbeFn = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseStale = resolve; }))
+      .mockResolvedValueOnce({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: '' });
+    clearCliStatusCache();
+    const stale = detectClaudeCliStatus({ hasBinary: true, env, probeFn: staleProbeFn });
+    clearCliStatusCache();
+    releaseStale({ exitCode: 1, stdout: '{"loggedIn":false}', stderr: '' });
+    await expect(stale).resolves.toMatchObject({ usable: false, setupIssue: 'signed-out' });
+    await expect(detectClaudeCliStatus({ hasBinary: true, env, probeFn: staleProbeFn })).resolves.toEqual({ usable: true });
+    expect(staleProbeFn).toHaveBeenCalledTimes(2);
+  });
 });

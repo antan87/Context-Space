@@ -196,6 +196,19 @@ it.skipIf(process.platform === 'win32')(
     while (alive && Date.now() < deadline) {
       try {
         process.kill(grandchildPid, 0);
+        if (process.platform === 'linux') {
+          try {
+            const stat = await readFile(`/proc/${grandchildPid}/stat`, 'utf8');
+            const closeParen = stat.lastIndexOf(')');
+            if (closeParen !== -1 && stat[closeParen + 2] === 'Z') {
+              alive = false;
+              break;
+            }
+          } catch {
+            alive = false;
+            break;
+          }
+        }
         await new Promise((r) => setTimeout(r, 20));
       } catch (err) {
         alive = (err as NodeJS.ErrnoException).code === 'EPERM';

@@ -111,15 +111,23 @@ export function terminateProcessTree(
 
   if (process.platform === 'win32') {
     if (child.exitCode !== null) return Promise.resolve();
+    const fallbackKill = () => {
+      if (child.exitCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+      }
+    };
     return new Promise((resolve) => {
       let done = false;
-      const finish = () => {
+      const finish = (shouldFallback = false) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        if (shouldFallback) fallbackKill();
         resolve();
       };
-      const timer = setTimeout(finish, waitCapMs);
+      const timer = setTimeout(() => finish(true), waitCapMs);
       timer.unref?.();
 
       const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
@@ -127,16 +135,11 @@ export function terminateProcessTree(
         windowsHide: true,
       });
       if (!killer || typeof killer.once !== 'function') {
-        finish();
+        finish(true);
         return;
       }
-      killer.once('close', finish);
-      killer.once('error', () => {
-        try {
-          child.kill('SIGKILL');
-        } catch {}
-        finish();
-      });
+      killer.once('close', (code) => finish(code !== 0));
+      killer.once('error', () => finish(true));
     });
   }
 
