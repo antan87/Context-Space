@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
+import { CHAT_HARNESSES } from '../../dist/agent/acp/catalogue.js';
 import { cacheChatAgents, inspectChatAgents } from '../../dist/agent/acp/installation.js';
 import { Conversations } from '../../dist/agent/conversations.js';
 import { loadConfig } from '../../dist/core/workspace/config.js';
@@ -55,9 +56,12 @@ const lookup = {
   }),
   probe: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}' }),
 };
-const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
-  ...lookup, bridgeArgs: fakeArgs(agent),
-}, 1_000), undefined, () => join(configHome, 'conversations'), undefined,
+// The catalog probe starts a temporary process too. Every lookup here must use the fixture.
+for (const [agent, harness] of Object.entries(CHAT_HARNESSES)) {
+  const find = harness.find;
+  harness.find = (_context, checkSignIn) => find({ ...lookup, bridgeArgs: fakeArgs(agent) }, checkSignIn);
+}
+const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {}, 1_000), undefined, () => join(configHome, 'conversations'), undefined,
   () => loadConfig({ quiet: true }).then(({ continueAtReset }) => continueAtReset === true));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);
@@ -66,7 +70,7 @@ registerTerminalRoutes(server, () => () => new Response(null, { status: 501 }), 
 // The fake agent's past sessions (fake-acp-agent.mjs) count as this workspace's sessions.
 const findSession = async (cwd, _agent, sessionId) => sessionId.startsWith('5e55a0e0-') ? { cwd } : null;
 registerConversationRoutes(server, async (id) => workspaces.get(id) ?? null, conversations, undefined,
-  cacheChatAgents(() => inspectChatAgents({ ...lookup, bridgeArgs: [fake] })), findSession);
+  cacheChatAgents(() => inspectChatAgents()), findSession);
 server.get('*', serveStatic({ root: resolve(process.env.GUI_DIST), index: 'index.html' }));
 server.route('/', app);
 

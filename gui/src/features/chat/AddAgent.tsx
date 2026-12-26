@@ -4,10 +4,12 @@ import type { ChatAgentInfo, ConversationModel, RoomParticipantSnapshot } from '
 import { Button, IconButton, Popover, PopoverPopup, PopoverTrigger, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
 import { AgentSign } from './AgentSign.js';
 import { HarnessPopout, type JoinOptions } from './HarnessPopout.js';
+import { useAgentOptions } from './useConversationAgents.js';
 
 export const HARNESS_DRAG_TYPE = 'application/x-contextspace-harness';
 
 export interface AddAgentProps {
+  conversationPath: string;
   agents: readonly ChatAgentInfo[];
   entryCount: number;
   /** The agent whose form is open, also when it was dropped on the chat. */
@@ -27,19 +29,24 @@ function useOpenAgent(openAgentId: string | null): RefObject<string | null> {
   return openAgentRef;
 }
 
-function JoinForm({ agent, entryCount, openAgentRef, knownConfigByAgent, disabled, onOpenChange, onJoin }: AddAgentProps & {
+function JoinForm({ conversationPath, agent, entryCount, openAgentRef, knownConfigByAgent, disabled, onOpenChange, onJoin }: AddAgentProps & {
   agent: ChatAgentInfo;
   openAgentRef: RefObject<string | null>;
 }) {
+  const options = useAgentOptions(conversationPath, agent);
   const known = knownConfigByAgent && Object.hasOwn(knownConfigByAgent, agent.id) ? knownConfigByAgent[agent.id] : undefined;
   return (
     <HarnessPopout
       agent={agent}
       entryCount={entryCount}
       hasHistory={entryCount > 0}
-      knownModel={known ? (known.model ?? null) : (agent.model ?? null)}
-      knownEffort={known ? (known.effort ?? null) : (agent.effort ?? null)}
-      disabled={disabled}
+      knownModel={options.data ? options.data.model : known?.model ?? agent.model}
+      knownEffort={options.data ? options.data.effort : known?.effort ?? agent.effort}
+      preferred={options.data?.preferred ?? agent.preferred}
+      loading={options.isFetching}
+      loadFailed={options.isError}
+      onRefresh={options.refreshOptions}
+      disabled={disabled || options.isFetching}
       onJoin={async (options) => {
         const ok = await onJoin(options);
         if (ok && openAgentRef.current === agent.id) onOpenChange(null);

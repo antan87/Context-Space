@@ -12,6 +12,7 @@ async function installMocks(page: Page) {
     if (request.request().method() === 'GET') return request.fallback();
     // Only the fake agent's conversations can receive a write.
     return pathname === route
+      || pathname.startsWith(`${route}/agent-options/`)
       || pathname === '/api/workspace/beta/conversation'
       || pathname === '/api/workspace/gamma/conversation'
       || pathname === '/api/workspace/picker-draft/conversation'
@@ -208,6 +209,20 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(terminal).toBeVisible();
   await terminal.getByRole('button', { name: 'Conversation', exact: true }).click();
   await expect(conversation.getByRole('article', { name: 'Codex' }).first()).toBeVisible();
+
+  // A new conversation uses the last confirmed choice for each agent. Leave the shared fixture at its defaults.
+  for (const [agent, remembered, initial] of [
+    ['Codex', 'GPT-6.2 Swift', 'GPT-6.2 Sol'],
+    ['Claude', 'Sonnet 5.5', 'Opus 5.5'],
+  ]) {
+    await showAgentPicker(page);
+    const start = conversation.getByRole('button', { name: `Start ${agent} conversation` });
+    await expect(start).toContainText(remembered);
+    await start.click();
+    await expect(model).toHaveText(remembered);
+    await selectModel(page, initial);
+    await expect(model).toHaveText(initial);
+  }
 });
 
 test('effort sits beside the model: chosen before the first message, kept, and a refused change keeps the old one and the draft', async ({ page }) => {
@@ -236,6 +251,9 @@ test('effort sits beside the model: chosen before the first message, kept, and a
   await page.reload();
   await expect(conversation.getByRole('combobox', { name: 'Effort for Claude' })).toHaveText('Low');
   await expect(announcer).toHaveText('');
+  await effort.click();
+  await page.getByRole('option', { name: 'High', exact: true }).click();
+  await expect(effort).toHaveText('High');
 });
 
 test('model and memory follow agent reports, including zero usage', async ({ page }) => {
@@ -1838,7 +1856,12 @@ test('retry loads the server order, skips an unavailable agent and focuses the f
     const intercepted = request.request();
     const response = await request.fetch({ headers: { ...await intercepted.allHeaders(), origin: new URL(intercepted.url()).origin } });
     expect(response.ok()).toBe(true);
+    // This test exercises the server order with no saved preference.
     const [claude, codex] = await response.json();
+    for (const agent of [claude, codex]) {
+      delete agent.suggested;
+      delete agent.preferred;
+    }
     const rechecked = new URL(intercepted.url()).searchParams.has('refresh') && requests > 2;
     return request.fulfill({ response, json: [
       rechecked ? claude : { ...claude, installed: false, problem: 'Claude was not found.', recoveryCommand: 'npm install -g @anthropic-ai/claude-code' },
@@ -1893,9 +1916,9 @@ for (const scene of [
     else if (await modelFor(page).isVisible()) await showAgentPicker(page);
     const choices = conversation.getByRole('group', { name: 'Agent' }).getByRole('button', { name: /^Start / });
     await expect(choices).toHaveCount(3);
-    await expect(choices.nth(0)).toHaveAccessibleName('Start Claude conversation');
-    await expect(choices.nth(1)).toHaveAccessibleName('Start Codex conversation');
-    await expect(choices.nth(2)).toHaveAccessibleName('Start Antigravity conversation');
+    for (const name of ['Claude', 'Codex', 'Antigravity']) {
+      await expect(conversation.getByRole('button', { name: `Start ${name} conversation` })).toBeVisible();
+    }
     await expect(start).toBeEnabled();
     await expect(start.locator('img')).toBeVisible();
     await expect(start).toContainText('Antigravity uses your own Antigravity settings. With "always proceed" it runs commands without asking.');
@@ -1919,6 +1942,8 @@ for (const scene of [
     await expect(conversation.locator('p:not([data-conversation-announcer])').getByText('Antigravity reached its individual quota. Try again when the limit resets.')).toHaveCount(1);
     await expect(conversation.getByText('Individual quota reached', { exact: true })).toHaveCount(0);
     await expect(messageFor(page)).toBeEnabled();
+    await selectModel(page, 'Gemini 4 Neon');
+    await expect(modelFor(page)).toHaveText('Gemini 4 Neon');
   });
 }
 

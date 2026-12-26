@@ -245,6 +245,73 @@ describe('workspace conversation API', () => {
     expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready', cliAt: 5 }, cli: { cliAt: 7 } });
   });
 
+  it('discovers choices on demand outside the room and reuses them after restarting', async () => {
+    const url = route + '/agent-options/codex';
+    const find = vi.spyOn(CHAT_HARNESSES.codex, 'find').mockResolvedValue({
+      ok: true, launch: { command: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', 'codex.json')], env: {}, shell: false },
+    });
+    try {
+      expect((await app.request(url, { method: 'POST' })).status).toBe(403);
+      expect((await post({}, route + '/agent-options/constructor')).status).toBe(400);
+      expect(find).not.toHaveBeenCalled();
+      const responses = await Promise.all([post({}, url), post({}, url)]);
+      for (const response of responses) {
+        expect(response.status).toBe(200);
+        const data = await response.json();
+        expect(data.model.options).toContainEqual({ value: 'fast', label: 'GPT-6.2 Swift' });
+        expect(data.effort.options.length).toBeGreaterThan(0);
+        expect(data.preferred).toEqual({});
+      }
+      expect(conversations.get(cwd)).toBeNull();
+      const reopened = new Conversations(undefined, undefined, () => cwd);
+      const picker = new Hono();
+      registerConversationRoutes(picker, async () => cwd, reopened, access);
+      expect((await picker.request(url, { method: 'POST', headers: sessionHeaders })).ok).toBe(true);
+      expect(find).toHaveBeenCalledTimes(1);
+      find.mockRejectedValueOnce(new Error('private details'));
+      const retry = await picker.request(url + '?refresh=1', { method: 'POST', headers: sessionHeaders });
+      expect(retry.status).toBe(503);
+      expect(await retry.text()).not.toContain('private details');
+      expect(reopened.getKnownAgentConfig('codex')?.model?.options).toHaveLength(2);
+      await reopened.dispose();
+    } finally {
+      find.mockRestore();
+    }
+  });
+
+  it('recalls confirmed choices in a new chat after restart and respects a later explicit selection', async () => {
+    const id = await start('codex');
+    expect((await post({ action: 'effort', id, value: 'high' })).ok).toBe(true);
+    await conversations.dispose();
+    const reopened = new Conversations(agent => new AcpCliAdapter({
+      executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json')],
+      label: agent, harness: agent,
+    }), undefined, () => cwd);
+    try {
+      const picker = new Hono();
+      registerConversationRoutes(picker, async () => cwd, reopened, access, async () => [
+        { id: 'codex', name: 'Codex', installed: true },
+      ]);
+      const list = await picker.request(route + '/agents', { headers: sessionHeaders });
+      expect(await list.json()).toMatchObject([{ suggested: 'last', preferred: { model: 'default', effort: 'high' } }]);
+      const next = reopened.start(cwd, 'codex', reopened.get(cwd)?.id ?? null);
+      await vi.waitFor(() => expect(reopened.get(cwd)).toMatchObject({
+        status: 'ready', effort: { current: 'high' },
+      }), { timeout: 5000 });
+      const response = await picker.request(route, {
+        method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start', id: next, agent: 'codex', model: 'fast' }),
+      });
+      expect(response.status).toBe(202);
+      await vi.waitFor(() => expect(reopened.get(cwd)).toMatchObject({
+        status: 'ready', model: { current: 'fast' }, effort: null,
+      }), { timeout: 5000 });
+      expect(reopened.preferredAgentConfig('codex')).toEqual({ model: 'fast' });
+    } finally {
+      await reopened.dispose();
+    }
+  });
+
   it('guards catalogue reads with both the local dashboard origin and a session', async () => {
     const list = vi.fn(async () => []);
     const picker = new Hono();
