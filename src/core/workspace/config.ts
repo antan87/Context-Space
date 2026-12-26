@@ -47,9 +47,74 @@ function activateStorageProvider(config: NexusFlowConfig, quiet: boolean): void 
 }
 
 import { LEGACY_CONFIG_DIR_NAME, resolveBrandHomeDir, STORE_CONFIG_FILE } from '../../utils/constants.js';
+import { getErrorCode } from '../../utils/errors.js';
 
 /** Name of the config file. */
 const CONFIG_FILE_NAME = STORE_CONFIG_FILE;
+
+type ConfigSource = 'primary' | 'legacy';
+
+interface CachedConfig {
+  primaryPath: string;
+  legacyPath: string;
+  homedir: string;
+  source: ConfigSource;
+  sig: string;
+  config: NexusFlowConfig;
+}
+
+type StatResult =
+  | { kind: 'stat'; sig: string }
+  | { kind: 'missing' }
+  | { kind: 'unknown' };
+
+let cachedConfig: CachedConfig | null = null;
+let cacheGeneration = 0;
+
+/** Clears the in-process config cache (used by tests and saves). */
+export function clearConfigCache(): void {
+  cachedConfig = null;
+  cacheGeneration += 1;
+}
+
+async function statSignature(filePath: string): Promise<StatResult> {
+  try {
+    const stat = await fs.stat(filePath, { bigint: true });
+    if (!stat || typeof stat !== 'object') return { kind: 'unknown' };
+    if (typeof stat.mtimeNs === 'bigint' && typeof stat.size === 'bigint') {
+      return { kind: 'stat', sig: `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` };
+    }
+    const numeric = stat as unknown as { ino?: unknown; size?: unknown; mtimeMs?: unknown; ctimeMs?: unknown };
+    if (typeof numeric.mtimeMs === 'number' && Number.isFinite(numeric.mtimeMs) && typeof numeric.size === 'number') {
+      const ino = typeof numeric.ino === 'number' ? numeric.ino : 0;
+      const ctimeMs = typeof numeric.ctimeMs === 'number' && Number.isFinite(numeric.ctimeMs) ? numeric.ctimeMs : 0;
+      return { kind: 'stat', sig: `${ino}:${numeric.size}:${numeric.mtimeMs}:${ctimeMs}` };
+    }
+    return { kind: 'unknown' };
+  } catch (error) {
+    const code = getErrorCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing' };
+    return { kind: 'unknown' };
+  }
+}
+
+function matchesCache(
+  entry: CachedConfig | null,
+  source: ConfigSource,
+  primaryPath: string,
+  legacyPath: string,
+  homedir: string,
+  sig: string,
+): entry is CachedConfig {
+  return Boolean(
+    entry
+      && entry.source === source
+      && entry.primaryPath === primaryPath
+      && entry.legacyPath === legacyPath
+      && entry.homedir === homedir
+      && entry.sig === sig,
+  );
+}
 
 /**
  * Returns the absolute path to the ContextSpace config directory (~/.contextspace).
@@ -106,25 +171,59 @@ export async function ensureConfigDir(): Promise<void> {
 }
 
 /**
- * Loads the NexusFlow config from disk.
+ * Loads the NexusFlow config from disk, reusing the parsed copy while the
+ * file's inode, size, mtime and ctime match. Always returns a fresh copy so
+ * callers may mutate the returned object safely.
  * Returns default values when the config file does not exist yet.
  *
  * @returns The loaded or default configuration.
  */
 export async function loadConfig(options: { quiet?: boolean } = {}): Promise<NexusFlowConfig> {
-  const configPath = path.join(getConfigDir(), CONFIG_FILE_NAME);
+  const homedir = os.homedir();
+  const primaryPath = path.join(getConfigDir(), CONFIG_FILE_NAME);
+  const legacyPath = path.join(homedir, LEGACY_CONFIG_DIR_NAME, CONFIG_FILE_NAME);
   const quiet = options.quiet ?? false;
+  const generation = cacheGeneration;
+
+  const primaryStat = await statSignature(primaryPath);
+  if (primaryStat.kind === 'stat' && matchesCache(cachedConfig, 'primary', primaryPath, legacyPath, homedir, primaryStat.sig)) {
+    const copy = structuredClone(cachedConfig.config);
+    activateStorageProvider(copy, quiet);
+    return copy;
+  }
+
+  let legacyStat: StatResult | undefined;
+  if (primaryStat.kind === 'missing') {
+    legacyStat = await statSignature(legacyPath);
+    if (legacyStat.kind === 'stat' && matchesCache(cachedConfig, 'legacy', primaryPath, legacyPath, homedir, legacyStat.sig)) {
+      const copy = structuredClone(cachedConfig.config);
+      activateStorageProvider(copy, quiet);
+      return copy;
+    }
+    if (legacyStat.kind === 'missing') {
+      if (generation === cacheGeneration) cachedConfig = null;
+      const defaults = getDefaultConfig();
+      activateStorageProvider(defaults, quiet);
+      return defaults;
+    }
+  }
 
   let merged: NexusFlowConfig = getDefaultConfig();
-
   let raw: string | null = null;
+  let source: ConfigSource | null = null;
+  let readSig: string | null = null;
+
   try {
-    raw = await fs.readFile(configPath, 'utf-8');
+    raw = await fs.readFile(primaryPath, 'utf-8');
+    source = 'primary';
+    readSig = primaryStat.kind === 'stat' ? primaryStat.sig : null;
   } catch {
     // Check legacy ~/.nexusflow/config.json
     try {
-      const legacyConfigPath = path.join(os.homedir(), LEGACY_CONFIG_DIR_NAME, CONFIG_FILE_NAME);
-      raw = await fs.readFile(legacyConfigPath, 'utf-8');
+      const effectiveLegacyStat = legacyStat ?? await statSignature(legacyPath);
+      raw = await fs.readFile(legacyPath, 'utf-8');
+      source = 'legacy';
+      readSig = effectiveLegacyStat.kind === 'stat' ? effectiveLegacyStat.sig : null;
     } catch {
       // File doesn't exist (first run) or is unreadable — defaults are correct.
       raw = null;
@@ -136,7 +235,15 @@ export async function loadConfig(options: { quiet?: boolean } = {}): Promise<Nex
       const parsed = JSON.parse(raw) as Partial<NexusFlowConfig>;
       // Merge with defaults so newly-added keys are always present.
       merged = { ...getDefaultConfig(), ...parsed };
+      if (generation === cacheGeneration) {
+        if (source && readSig !== null) {
+          cachedConfig = { primaryPath, legacyPath, homedir, source, sig: readSig, config: structuredClone(merged) };
+        } else {
+          cachedConfig = null;
+        }
+      }
     } catch (error) {
+      if (generation === cacheGeneration) cachedConfig = null;
       // A corrupted config is worth surfacing — silently reverting devDir /
       // workspacesDir / storageProvider to defaults is a nasty failure mode.
       if (!quiet) {
@@ -145,6 +252,8 @@ export async function loadConfig(options: { quiet?: boolean } = {}): Promise<Nex
       debugLog('config', 'parse config.json', error);
       merged = getDefaultConfig();
     }
+  } else if (generation === cacheGeneration) {
+    cachedConfig = null;
   }
 
   activateStorageProvider(merged, quiet);
@@ -169,15 +278,20 @@ export async function saveConfig(config: NexusFlowConfig): Promise<void> {
   }
 
   const data = JSON.stringify(config, null, 2) + '\n';
-  // The write target is not derived from the payload: configPath is
-  // resolveBrandHomeDir() joined with a constant, and the guard above rejects any redirection before
-  // the write. Callers do pass network-derived config (POST /api/config), but it is JSON that
-  // loadConfig reads back with JSON.parse, and `storageProvider` is a registry lookup that falls back
-  // to local storage rather than a module specifier. Locked in by the "ignores a config value that
-  // tries to become the write path" test in config.test.ts.
-  // This suppression must stay on the line directly above the write or CodeQL stops honouring it.
-  // codeql[js/http-to-file-access]
-  await fs.writeFile(configPath, data, 'utf-8');
+  clearConfigCache();
+  try {
+    // The write target is not derived from the payload: configPath is
+    // resolveBrandHomeDir() joined with a constant, and the guard above rejects any redirection before
+    // the write. Callers do pass network-derived config (POST /api/config), but it is JSON that
+    // loadConfig reads back with JSON.parse, and `storageProvider` is a registry lookup that falls back
+    // to local storage rather than a module specifier. Locked in by the "ignores a config value that
+    // tries to become the write path" test in config.test.ts.
+    // This suppression must stay on the line directly above the write or CodeQL stops honouring it.
+    // codeql[js/http-to-file-access]
+    await fs.writeFile(configPath, data, 'utf-8');
+  } finally {
+    clearConfigCache();
+  }
 
   // Re-activate the storage provider based on the saved configuration.
   activateStorageProvider(config, false);

@@ -13,14 +13,18 @@ import { assertWorkspaceActive } from './archive-guard.js';
 import { normalizeFeature } from '../../utils/feature.js';
 import { detectDefaultBranch, MAX_WORKSPACE_ID_SEGMENTS } from '../../utils/git.js';
 import { LEGACY_MANIFEST_FILE, PRIMARY_MANIFEST_FILE } from '../../utils/constants.js';
+import { createConcurrencyLimiter } from '../../utils/concurrency.js';
 import { atomicWriteFile } from '../../utils/fs-safety.js';
 
 /** Name of the per-workspace manifest file. */
 const MANIFEST_FILE = PRIMARY_MANIFEST_FILE;
 
+/** Maximum directories scanned concurrently while discovering workspaces. */
+export const LIST_WORKSPACES_CONCURRENCY = 16;
+
 /**
  * Lists all existing workspaces by reading `nexusflow.json` manifests from
- * each subdirectory of {@link workspacesDir}.
+ * each subdirectory of {@link workspacesDir}, preserving depth-first folder order.
  *
  * Directories that do not contain a valid manifest are silently skipped.
  *
@@ -30,40 +34,46 @@ const MANIFEST_FILE = PRIMARY_MANIFEST_FILE;
 export async function listWorkspaces(
   workspacesDir: string,
 ): Promise<Feature[]> {
-  const features: Feature[] = [];
+  const limit = createConcurrencyLimiter(LIST_WORKSPACES_CONCURRENCY);
 
-  async function scan(dir: string, depth: number) {
-    if (depth > MAX_WORKSPACE_ID_SEGMENTS + 1) return;
+  async function scan(dir: string, depth: number): Promise<Feature[]> {
+    if (depth > MAX_WORKSPACE_ID_SEGMENTS + 1) return [];
 
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    // Check if current directory contains a contextspace.json or legacy nexusflow.json manifest
-    const hasManifest = entries.some(
-      (e) => e.isFile() && (e.name === PRIMARY_MANIFEST_FILE || e.name === LEGACY_MANIFEST_FILE),
-    );
-    if (hasManifest) {
-      const loaded = await loadFeatureConfig(dir);
-      if (loaded) {
-        features.push(loaded);
-        return; // Workspaces do not nest.
+    // Release the concurrency slot before recursing so nested folders can never deadlock.
+    const step = await limit(async () => {
+      let entries: import('node:fs').Dirent[];
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        return { feature: null as Feature | null, subdirs: [] as string[] };
       }
-    }
 
-    // Otherwise, recursively scan subdirectories
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        await scan(path.join(dir, entry.name), depth + 1);
+      // Check if current directory contains a contextspace.json or legacy nexusflow.json manifest
+      const hasManifest = entries.some(
+        (e) => e.isFile() && (e.name === PRIMARY_MANIFEST_FILE || e.name === LEGACY_MANIFEST_FILE),
+      );
+      if (hasManifest) {
+        const loaded = await loadFeatureConfig(dir);
+        if (loaded) {
+          return { feature: loaded, subdirs: [] as string[] }; // Workspaces do not nest.
+        }
       }
-    }
+
+      if (depth > MAX_WORKSPACE_ID_SEGMENTS) return { feature: null as Feature | null, subdirs: [] as string[] };
+      const subdirs: string[] = [];
+      for (const entry of entries) {
+        if (entry.isDirectory()) subdirs.push(path.join(dir, entry.name));
+      }
+      return { feature: null as Feature | null, subdirs };
+    });
+
+    if (step.feature) return [step.feature];
+    if (step.subdirs.length === 0) return [];
+    const nested = await Promise.all(step.subdirs.map((subdir) => scan(subdir, depth + 1)));
+    return nested.flat();
   }
 
-  await scan(workspacesDir, 1);
-  return features;
+  return scan(workspacesDir, 1);
 }
 
 /**

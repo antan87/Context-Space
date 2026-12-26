@@ -7,14 +7,18 @@
 
 import type { Hono } from 'hono';
 import { workspaceNeeds } from '../core/questions/needs-you.js';
+import { mapWithConcurrency } from '../utils/concurrency.js';
 
 /** Most workspaces read in one call. */
 export const NEEDS_YOU_MAX_WORKSPACES = 100;
 
+/** Maximum workspaces inspected concurrently in one `/api/needs-you` call. */
+export const NEEDS_YOU_CONCURRENCY = 16;
+
 export function registerNeedsYouRoute(app: Hono, resolveWorkspace: (id: string) => Promise<string | null>) {
   app.get('/api/needs-you', async (c) => {
     const ids = [...new Set((c.req.query('workspaces') ?? '').split(',').map((id) => id.trim()).filter(Boolean))].slice(0, NEEDS_YOU_MAX_WORKSPACES);
-    const found = await Promise.all(ids.map(async (id) => {
+    const found = await mapWithConcurrency(ids, NEEDS_YOU_CONCURRENCY, async (id) => {
       try {
         const root = await resolveWorkspace(id);
         return root ? await workspaceNeeds(id, root) : null;
@@ -22,7 +26,7 @@ export function registerNeedsYouRoute(app: Hono, resolveWorkspace: (id: string) 
         // An unknown id or an unreadable workspace is left out, not an error for the others.
         return null;
       }
-    }));
+    });
     return c.json({ workspaces: found.filter((needs) => needs !== null) });
   });
 }
