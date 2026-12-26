@@ -10,6 +10,7 @@ import { ConversationFileError, readConversationFile, saveConversationFile } fro
 import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
 import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
+import type { WorkSummary } from '../agent/conversation-summary.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
 import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
@@ -52,6 +53,7 @@ export function registerConversationRoutes(
   access = dashboardSessionAccess,
   listAgents = cacheChatAgents(),
   findSession: FindResumableSession = findListedSession,
+  cliWork: () => ReadonlyMap<string, number> = () => new Map(),
 ): void {
   const requireDashboard: MiddlewareHandler = async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -77,13 +79,17 @@ export function registerConversationRoutes(
   // One answer for a whole list of workspaces, where a request for each would take the browser's few connections.
   app.get('/api/conversations/summaries', requireDashboard, async (c) => {
     const ids = [...new Set(c.req.queries('workspace') ?? [])].slice(0, 100);
-    const found = await Promise.all(ids.map(async (id) => {
+    const worked = cliWork();
+    const found = await Promise.all(ids.map(async (id): Promise<[string, WorkSummary | null]> => {
       // One workspace or saved chat that cannot be read says nothing about the others.
       try {
         const cwd = await resolveWorkspace(id);
-        return [id, cwd ? conversations.summary(cwd) : null] as const;
+        if (!cwd) return [id, null];
+        const cliAt = worked.get(cwd);
+        const chat = conversations.summary(cwd);
+        return [id, cliAt ? { ...chat, cliAt } : chat];
       } catch {
-        return [id, null] as const;
+        return [id, null];
       }
     }));
     return c.json(Object.fromEntries(found.filter(([, summary]) => summary)));

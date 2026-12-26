@@ -120,8 +120,8 @@ test('artifacts follow when the person leaves the page, and a failed one can be 
   await page.getByRole('button', { name: 'Create workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Setting up your workspace…' })).toBeVisible();
   await page.goto('/#/projects');
-  // Closing the page now would lose the files, so the browser asks first.
-  expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(false);
+  // The browser keeps the files, so it has nothing to ask when the page is closed.
+  await expect.poll(() => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
   await page.evaluate(() => (window as any).finishCreation());
 
   const problem = page.getByRole('alert').filter({ hasText: '1 of 2 artifacts could not be added to Download all invoices' });
@@ -132,6 +132,44 @@ test('artifacts follow when the person leaves the page, and a failed one can be 
   // The problem goes as soon as the second try starts; the AI is told when the file is there.
   await expect.poll(() => notes.length).toBe(2);
   expect(uploads).toEqual(['a.txt', 'b.txt']);
+});
+
+test('a reload loses no artifact, neither while the workspace is created nor after a failure', async ({ page, context }) => {
+  await mockCreation(page);
+  const { uploads, notes } = await mockWorkspaceApi(page, 'b.txt');
+  await page.goto('/#/new');
+  await page.getByLabel('What do you want to do?').fill('Download all invoices');
+  await give(page, 'drop', ['a.txt', 'b.txt']);
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await expect(page.getByRole('heading', { name: 'Setting up your workspace…' })).toBeVisible();
+  const kept = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  await expect.poll(kept).toBe(true);
+  await page.goto('/#/projects');
+  await page.reload();
+  expect(uploads).toEqual([]);
+
+  // Another window sees that this one adds them, and leaves them alone.
+  const other = await context.newPage();
+  const second = await mockWorkspaceApi(other);
+  await mockCreation(other);
+  await other.goto(page.url());
+  await other.evaluate(() => (window as any).finishCreation());
+
+  await page.evaluate(() => (window as any).finishCreation());
+  const problem = page.getByRole('alert').filter({ hasText: '1 of 2 artifacts could not be added to Download all invoices' });
+  await expect(problem).toContainText('b.txt: No room on the disk');
+  await expect.poll(kept).toBe(true);
+  await page.reload();
+  await expect(problem).toContainText('b.txt: No room on the disk');
+  await problem.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => notes.length).toBe(2);
+  expect(uploads).toEqual(['a.txt', 'b.txt']);
+  expect(notes[0].id).not.toBe(notes[1].id);
+  expect(second).toEqual({ uploads: [], notes: [] });
+  await expect(problem).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading').first()).toBeVisible();
+  await expect(problem).toHaveCount(0);
 });
 
 test('the menu shows the first 30 other workspaces and the rest on request', async ({ page }, testInfo) => {

@@ -13,6 +13,8 @@ interface Session extends TerminalInfo {
   owner: string; launchId: string; pty: PtyProcess; chunks: string[]; length: number; truncated: boolean; typed: boolean;
   client?: TerminalClient; unacked: number; paused: boolean; timer?: NodeJS.Timeout; stall?: NodeJS.Timeout;
   lastOutputMs?: number; stopsAtMs?: number;
+  /** The folder of the workspace, which `cwd` can be below. */
+  root?: string;
 }
 const MAX_REPLAY = 512 * 1024;
 const HIGH_WATER = 128 * 1024;
@@ -71,11 +73,16 @@ export class TerminalManager {
   private closing = false;
   private resuming = new Set<string>();
   private ownerActiveChecker?: OwnerActiveChecker;
+  /** Hears when a CLI (not a shell) last worked in a workspace: as it starts, and as it ends. */
+  onCliWork?: (root: string, at: number) => void;
   constructor(private factory: PtyFactory = spawnNativePty, private terminate = terminatePty, private graceMs = 5 * 60_000, isOwnerActive?: OwnerActiveChecker) {
     this.ownerActiveChecker = isOwnerActive;
   }
   setOwnerActiveChecker(checker: OwnerActiveChecker): void {
     this.ownerActiveChecker = checker;
+  }
+  private worked(s: Session) {
+    if (s.root && s.target !== 'shell') this.onCliWork?.(s.root, s.lastOutputMs ?? Date.parse(s.startedAt));
   }
   private info(s: Session): TerminalInfo {
     const { id, workspace, target, label, cwd, sessionId, startedAt, state, exitCode, exitedAt } = s;
@@ -130,7 +137,7 @@ export class TerminalManager {
     terminal.sessionId = input.sessionId;
     return this.info(terminal);
   }
-  async create(input: { owner: string; workspace: string; cwd: string; target: string; sessionId?: string; launchId: string; launch: LaunchSpec }): Promise<TerminalInfo> {
+  async create(input: { owner: string; workspace: string; root?: string; cwd: string; target: string; sessionId?: string; launchId: string; launch: LaunchSpec }): Promise<TerminalInfo> {
     if (this.closing) throw new Error('Terminal service is shutting down.');
     const key = `${input.owner}:${input.workspace}:${input.launchId}`;
     const existing = [...this.sessions.values()].find(s => s.owner === input.owner && s.workspace === input.workspace && s.launchId === input.launchId);
@@ -150,10 +157,11 @@ export class TerminalManager {
     const promise = (async () => {
       const pty = await this.factory(input.launch, input.cwd, 80, 24);
       if (this.closing) { this.terminate(pty); throw new Error('Terminal service is shutting down.'); }
-      const s: Session = { id: randomUUID(), workspace: input.workspace, owner: input.owner, cwd: input.cwd, target: input.target, sessionId: input.sessionId, startedAt, launchId: input.launchId, label: input.launch.label, pty, state: 'running', chunks: [], length: 0, truncated: false, typed: false, unacked: 0, paused: false };
+      const s: Session = { id: randomUUID(), workspace: input.workspace, root: input.root, owner: input.owner, cwd: input.cwd, target: input.target, sessionId: input.sessionId, startedAt, launchId: input.launchId, label: input.launch.label, pty, state: 'running', chunks: [], length: 0, truncated: false, typed: false, unacked: 0, paused: false };
       this.sessions.set(s.id, s);
+      this.worked(s);
       pty.onData(data => this.output(s, data));
-      pty.onExit(({ exitCode }) => { s.state = 'exited'; s.exitCode = exitCode; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode, exitedAt: s.exitedAt }); this.expire(s); });
+      pty.onExit(({ exitCode }) => { s.state = 'exited'; s.exitCode = exitCode; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode, exitedAt: s.exitedAt }); this.worked(s); this.expire(s); });
       this.expire(s);
       return this.info(s);
     })();
@@ -235,12 +243,12 @@ export class TerminalManager {
   }
   stop(owner: string, workspace: string, id: string) {
     const s = this.owned(owner, workspace, id);
-    if (s.state === 'running') { this.terminate(s.pty); s.state = 'exited'; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode: null, exitedAt: s.exitedAt }); }
+    if (s.state === 'running') { this.terminate(s.pty); s.state = 'exited'; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode: null, exitedAt: s.exitedAt }); this.worked(s); }
     this.expire(s);
   }
   dispose() {
     this.closing = true;
-    for (const s of this.sessions.values()) { clearTimeout(s.timer); clearTimeout(s.stall); if (s.state === 'running') this.terminate(s.pty); s.client?.close(); }
+    for (const s of this.sessions.values()) { clearTimeout(s.timer); clearTimeout(s.stall); if (s.state === 'running') { this.worked(s); this.terminate(s.pty); } s.client?.close(); }
     this.sessions.clear();
   }
 }

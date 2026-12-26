@@ -1,8 +1,9 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Check, CircleAlert } from 'lucide-react';
 import { Button } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { startArtifactsStore } from './startArtifactsStore.js';
+import { resumeStartArtifacts, startArtifactsStore } from './startArtifactsStore.js';
 import type { StartArtifactsJob } from './startArtifacts.js';
 
 function JobNotice({ job, title, card }: { job: StartArtifactsJob; title?: string; card: boolean }) {
@@ -38,8 +39,10 @@ function JobNotice({ job, title, card }: { job: StartArtifactsJob; title?: strin
 /** How the artifacts of a new workspace are getting on. Progress shows in that workspace; a failure shows everywhere. */
 export function StartArtifactsNotice({ workspace, titleOf, card }: { workspace: string | null; titleOf: (workspaceId: string) => string; /** On a page with room around it. */ card: boolean }) {
   const jobs = useSyncExternalStore(startArtifactsStore.subscribe, startArtifactsStore.snapshot, startArtifactsStore.snapshot);
-  const unfinished = jobs.some((job) => job.running || job.noteError || job.items.some((item) => item.state === 'failed'));
-  // The files live in this page until they are sent, so closing it now would lose them.
+  const queryClient = useQueryClient();
+  useEffect(() => { void resumeStartArtifacts(queryClient); }, [queryClient]);
+  // What the browser could not save lives only in this page, so closing it now would lose it.
+  const unfinished = jobs.some((job) => !job.kept && (job.running || job.noteError || job.items.some((item) => item.state === 'failed')));
   useEffect(() => {
     if (!unfinished) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();

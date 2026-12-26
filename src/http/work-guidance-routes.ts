@@ -334,9 +334,10 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
     return { ...(await getWorkContext(root)), ...(await refreshPlanningContext(root)) };
   }));
   app.post('/api/workspace/:id/work/documents', bounded, handle(async (root, c) => {
-    const { revision, ...input } = await c.req.json<Record<string, unknown>>();
+    const { revision, id, ...input } = await c.req.json<Record<string, unknown>>();
     let authorWarning: string | undefined;
     await addWorkDocument(root, z.number().int().nonnegative().parse(revision), input, {
+      id: z.string().uuid().optional().parse(id),
       actor: 'user',
       onAuthorWarning: (warning) => { authorWarning = warning; },
     });
