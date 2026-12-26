@@ -477,9 +477,9 @@ export async function remoteBranchHead(repoPath: string, branchName: string, rem
   return stdout.split(/\s/)[0] || null;
 }
 
-/** The commit HEAD is on. */
-export async function headCommit(repoPath: string): Promise<string | null> {
-  const { stdout, exitCode } = await execa('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: repoPath, reject: false });
+/** The commit HEAD, or another ref, is on. */
+export async function headCommit(repoPath: string, ref = 'HEAD'): Promise<string | null> {
+  const { stdout, exitCode } = await execa('git', ['rev-parse', '--verify', `${ref}^{commit}`], { cwd: repoPath, reject: false });
   return exitCode === 0 ? stdout.trim() : null;
 }
 

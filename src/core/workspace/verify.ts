@@ -110,8 +110,9 @@ async function writeContentTree(repoPath: string, ignored: string[], env: NodeJS
 /**
  * Captures HEAD, dirty files and a fingerprint over the diff and untracked
  * files for Verify and Finish. The tree is written using a throwaway index.
+ * With `asCommitted` the tree also holds untracked bytecode, which a commit takes along.
  */
-export async function captureRepositorySnapshot(repoPath: string): Promise<RepositorySnapshot> {
+export async function captureRepositorySnapshot(repoPath: string, { asCommitted = false } = {}): Promise<RepositorySnapshot> {
   const { stdout } = await execa('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
   const headSha = stdout.trim();
   if (!headSha) throw new Error('Cannot determine the repository HEAD.');
@@ -142,7 +143,7 @@ export async function captureRepositorySnapshot(repoPath: string): Promise<Repos
       dirtyFiles: changed.map((file) => file.path),
       deletedFiles: changed.filter(({ code }) => code.includes('D') && !code.includes('A')).map((file) => file.path),
       fingerprint: hash.digest('hex'),
-      contentTree: await writeContentTree(repoPath, ignored, env),
+      contentTree: await writeContentTree(repoPath, asCommitted ? [] : ignored, env),
     };
   } finally {
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

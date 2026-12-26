@@ -49,6 +49,9 @@ if (args[1] === 'list') {
 const GIT = (real: string) => `#!/bin/sh
 if [ "$1" = ls-remote ] && [ -f "$STAND_IN_ROOT/no-answer" ]; then echo "fatal: unable to access" >&2; exit 128; fi
 if [ "$1" = push ]; then
+  if [ -f "$STAND_IN_ROOT/commit-before-push" ]; then
+    rm "$STAND_IN_ROOT/commit-before-push"; "${real}" -c user.name=Other -c user.email=other@example.com commit -q --allow-empty -m theirs
+  fi
   out=$("${real}" "$@" 2>&1); code=$?
   case "$out" in *"up-to-date"*|*"up to date"*) ;; *) [ $code = 0 ] && basename "$PWD" >> "$STAND_IN_ROOT/pushes";; esac
   if [ $code = 0 ] && [ -f "$STAND_IN_ROOT/lose-push-answer" ]; then
@@ -302,4 +305,66 @@ it.skipIf(!posix)('does not push to an address that was put in place while the r
   expect(report.repos[0]).toMatchObject({ pushed: true });
   expect(report.repos[1]).toMatchObject({ pushed: false, error: expect.stringContaining('no longer pushed to where you looked') });
   for (const place of [elsewhere, remote('web')]) expect(await git(place, 'branch', '--list', 'feat/two')).toBe('');
+});
+
+it.skipIf(!posix)('opens no pull request for commits of someone else on the branch, nor without a push', { timeout: 60_000 }, async () => {
+  // Pushed, but no pull request yet.
+  await finishWorkspace(ws, { message: 'feat: two' });
+  expect(await finishWorkspace(ws, { createPrs: true, skipPush: true })).toMatchObject({ ghUsed: false });
+  expect(await prs()).toEqual([]);
+
+  // Someone else adds to api's branch at the remote. Nobody fetches it here.
+  const other = path.join(root, 'api-other');
+  await git(root, 'clone', '-b', 'feat/two', remote('api'), other);
+  await git(other, '-c', 'user.name=Other', '-c', 'user.email=other@example.com', 'commit', '--allow-empty', '-m', 'theirs');
+  await git(other, 'push', 'origin', 'feat/two');
+
+  const { preview, reviewed } = await look();
+  expect(preview.repos).toMatchObject([{ prError: expect.stringContaining('not on the commit you have here') }, { wouldOpenPr: true }]);
+  expect(preview.repos[0]!.wouldOpenPr).toBeUndefined();
+  const report = await finishWorkspace(ws, { ...choice, reviewed });
+  expect(report.repos).toMatchObject([{ prError: expect.stringContaining('not on the commit you have here') }, { prUrl: expect.any(String) }]);
+  expect((await prs()).map((pr) => pr.repo)).toEqual(['web']);
+});
+
+it.skipIf(!posix)('sends a commit with bytecode that was there when it was looked at', { timeout: 60_000 }, async () => {
+  await fs.mkdir(path.join(work('api'), '__pycache__'));
+  await fs.writeFile(path.join(work('api'), '__pycache__', 'page.pyc'), 'compiled');
+  const report = await finishWorkspace(ws, { ...choice, reviewed: (await look()).reviewed });
+  expect(report.repos[0]).toMatchObject({ committed: true, pushed: true });
+  expect(await git(remote('api'), 'ls-tree', '-r', '--name-only', 'feat/two')).toContain('__pycache__/page.pyc');
+});
+
+it.skipIf(!posix)('sends one commit without a preview too, when someone commits meanwhile and the answer is lost', { timeout: 60_000 }, async () => {
+  await fs.writeFile(path.join(root, 'commit-before-push'), '');
+  await fs.writeFile(path.join(root, 'lose-push-answer'), '');
+  const report = await finishWorkspace(ws, choice);
+  expect(report.repos[0]).toMatchObject({ pushed: true, prUrl: expect.any(String) });
+  expect(await git(work('api'), 'log', '-1', '--format=%s')).toBe('theirs');
+  expect(await remoteHead('api')).toBe(await git(work('api'), 'rev-parse', 'HEAD^'));
+  expect(await pushes()).toEqual(['api', 'web']);
+  // Their commit is not sent yet.
+  expect(report.safeToCleanup).toBe(false);
+});
+
+it.skipIf(!posix)('opens a pull request where the base branch is not known here', { timeout: 60_000 }, async () => {
+  await finishWorkspace(ws, { message: 'feat: two' });
+  await git(work('api'), 'update-ref', '-d', 'refs/remotes/origin/main');
+  expect(await compareWithBase(work('api'), 'main')).toBeNull();
+  const report = await finishWorkspace(ws, { createPrs: true });
+  expect(report.repos[0]).toMatchObject({ pushed: false, prUrl: expect.any(String) });
+  expect(report.repos[0]!.prError).toBeUndefined();
+});
+
+it.skipIf(!posix)('never shows the name or password in an address', { timeout: 60_000 }, async () => {
+  await git(work('api'), 'remote', 'set-url', 'origin', 'https://me:secret@git.example.invalid/o/api.git');
+  await git(work('api'), 'remote', 'set-url', '--push', 'origin', 'https://me:secret@git.example.invalid/o/api.git');
+  await git(work('api'), 'remote', 'set-url', '--add', '--push', 'origin', 'https://token@git.example.invalid/o/copy.git');
+  const { preview } = await look();
+  expect(preview.repos[0]).toMatchObject({
+    remoteUrl: 'https://***@git.example.invalid/o/api.git',
+    pushUrls: ['https://***@git.example.invalid/o/api.git', 'https://***@git.example.invalid/o/copy.git'],
+  });
+  expect(preview.preflight.repos[0]!.remoteUrl).toBe('https://***@git.example.invalid/o/api.git');
+  expect(JSON.stringify(preview)).not.toMatch(/secret|token@/);
 });
