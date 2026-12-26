@@ -1,14 +1,8 @@
-import { mkdirSync } from 'node:fs';
-import * as acp from '@agentclientprotocol/sdk/unstable';
-import { BRAND_NAME } from '../utils/constants.js';
-import { createAcpTransport, type AcpTransportFactory } from './AcpCliAdapter.js';
+import type { AcpTransportFactory } from './acp/connection.js';
+import { inspectAgent } from './acp/inspect.js';
 import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
-import { killTree } from './acp/kill-tree.js';
 import type { ChatHarness } from './acp/types.js';
 import type { AccountUsage, ConversationLimits } from './conversation-types.js';
-
-/** How long one agent has to answer the whole check. */
-const READ_TIMEOUT_MS = 20_000;
 
 export interface LimitReport {
   agent: string;
@@ -94,42 +88,12 @@ export class AccountUsageReader {
       }
       if (!quota) return { installed: true };
       const cwd = this.deps.cwd();
-      mkdirSync(cwd, { recursive: true });
-      const { command, args, env, shell } = found.launch;
-      const transport = (this.deps.transport ?? createAcpTransport)({
-        executable: command, args, env, shell, cwd, harness: agent,
-        // Nothing is asked of the agent, so anything it asks for is refused.
-        client: { requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }), sessionUpdate: () => {} },
-      });
-      // A program that cannot start, or closes its input early, reports it as an event that would end the app unheard.
-      // The closed connection is what reports the failure. Its error output is drained so that it never fills up.
-      transport.process?.on?.('error', () => {});
-      transport.process?.stdin?.on?.('error', () => {});
-      transport.process?.stderr?.resume?.();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const limits = await Promise.race([
-          (async () => {
-            const { connection } = transport;
-            const initialized = await connection.initialize({
-              protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: BRAND_NAME, version: '2.0.0' },
-            });
-            if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return undefined;
-            if (quota.needsSession) await connection.newSession({ cwd, mcpServers: [] });
-            return quota.read(await connection.quotaStatus());
-          })(),
-          new Promise<never>((_resolve, reject) => {
-            timer = setTimeout(() => reject(new Error('timed out')), this.deps.timeoutMs ?? READ_TIMEOUT_MS);
-          }),
-          // A process that ends without answering would otherwise be waited for until the timeout.
-          transport.connection.closed.then(() => { throw new Error('closed'); }),
-        ]);
-        return { installed: true, limits: limits ? { ...limits, reportedAt: (this.deps.now ?? Date.now)() } : { status: 'ok', resetsAt: null, windows: [] } };
-      } finally {
-        clearTimeout(timer);
-        transport.process?.stdin?.end();
-        killTree(transport.process, { detached: process.platform !== 'win32' });
-      }
+      const limits = await inspectAgent(agent, found.launch, cwd, async (connection, initialized) => {
+        if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return undefined;
+        if (quota.needsSession) await connection.newSession({ cwd, mcpServers: [] });
+        return quota.read(await connection.quotaStatus());
+      }, this.deps);
+      return { installed: true, limits: limits ? { ...limits, reportedAt: (this.deps.now ?? Date.now)() } : { status: 'ok', resetsAt: null, windows: [] } };
     } catch {
       return { installed: true, problem: `Could not read ${harness.name}'s usage. Check again in a moment.` };
     }

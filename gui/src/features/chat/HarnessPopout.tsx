@@ -79,6 +79,10 @@ export function HarnessPopout({
   hasHistory,
   knownModel,
   knownEffort,
+  preferred,
+  loading,
+  loadFailed,
+  onRefresh,
   disabled,
   onJoin,
   onCancel,
@@ -88,6 +92,10 @@ export function HarnessPopout({
   hasHistory: boolean;
   knownModel?: ConversationModel | null;
   knownEffort?: ConversationModel | null;
+  preferred?: ChatAgentInfo['preferred'];
+  loading: boolean;
+  loadFailed: boolean;
+  onRefresh: () => void;
   disabled: boolean;
   onJoin: (options: JoinOptions) => Promise<boolean> | void;
   onCancel: () => void;
@@ -95,10 +103,13 @@ export function HarnessPopout({
   const [contextScope, setContextScope] = useState<RoomContextScope>('short');
   const [role, setRole] = useState<RoomAgentRole>('ordinary');
   const [editing, setEditing] = useState<'edit' | 'ask'>('edit');
-  const [selectedModel, setSelectedModel] = useState<string>(AGENT_DEFAULT_VALUE);
-  const [selectedEffort, setSelectedEffort] = useState<string>(AGENT_DEFAULT_VALUE);
+  const [modelOverride, setSelectedModel] = useState<string>();
+  const [effortOverride, setSelectedEffort] = useState<string>();
   const [firstMessage, setFirstMessage] = useState('');
 
+  const selectedModel = modelOverride ?? preferred?.model ?? AGENT_DEFAULT_VALUE;
+  const savedEffort = modelOverride === undefined || modelOverride === preferred?.model ? preferred?.effort : undefined;
+  const selectedEffort = effortOverride ?? savedEffort ?? AGENT_DEFAULT_VALUE;
   const activeModel = selectedModel !== AGENT_DEFAULT_VALUE
     && knownModel?.options.some((option) => option.value === selectedModel)
     ? selectedModel
@@ -111,7 +122,14 @@ export function HarnessPopout({
   const hasEffortOptions = Boolean(agent.installed && knownEffort?.options.length);
 
   const trimmed = firstMessage.trim();
-  const longThreadWarning = hasHistory && contextScope === 'all' && entryCount >= 12;
+  const unavailable = selectedModel !== activeModel || selectedEffort !== activeEffort;
+  const needsDefault = unavailable || (loadFailed && !hasModelOptions && modelOverride === undefined);
+  const canJoin = agent.installed && !disabled && !needsDefault;
+  let optionStatus = '';
+  if (loading) optionStatus = 'Checking available models…';
+  else if (loadFailed) optionStatus = hasModelOptions ? 'Showing saved options.' : 'Couldn’t load models.';
+  else if (unavailable) optionStatus = 'A saved choice is unavailable.';
+  else if (!hasModelOptions) optionStatus = 'This agent uses its default model.';
 
   const buildJoinPayload = (): JoinOptions => ({
     agent: agent.id,
@@ -145,9 +163,9 @@ export function HarnessPopout({
       {hasHistory && (
         <div className="space-y-1.5">
           <ChoiceGroup label="Share context" options={CONTEXT_OPTIONS} value={contextScope} onChange={setContextScope} />
-          {longThreadWarning && (
-            <p className="text-xs text-state-needs">
-              This thread has {entryCount} messages. Sharing All uses more of {agent.name}&apos;s context window.
+          {contextScope !== 'fresh' && (
+            <p className="text-xs text-muted-foreground">
+              {contextScope === 'all' ? `Sharing all ${entryCount} messages` : 'Sharing recent messages'} may use extra tokens if {agent.name} needs to reread them.
             </p>
           )}
         </div>
@@ -165,7 +183,11 @@ export function HarnessPopout({
       {hasModelOptions && knownModel && (
         <div className="flex items-center justify-between gap-2">
           <label className="text-xs font-medium text-muted-foreground">Model</label>
-          <Select value={activeModel} onValueChange={(value) => { if (value !== null) setSelectedModel(value); }}>
+          <Select value={activeModel} onValueChange={(value) => {
+            if (value === null || value === activeModel) return;
+            setSelectedModel(value);
+            setSelectedEffort(undefined);
+          }}>
             <SelectTrigger aria-label="Model" variant="default" size="sm" className="h-7 w-40 text-xs">
               <SelectValue>
                 {activeModel === AGENT_DEFAULT_VALUE
@@ -204,10 +226,23 @@ export function HarnessPopout({
         </div>
       )}
 
-      {agent.installed && !hasModelOptions && !hasEffortOptions && (
-        <p className="text-xs text-muted-foreground">
-          Model and effort options load in the bar right after joining.
-        </p>
+      {agent.installed && (
+        <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+          <span role="status">{optionStatus}</span>
+          {!loading && needsDefault && (
+            <Button type="button" size="sm" variant="outline" onClick={() => {
+              setSelectedModel(AGENT_DEFAULT_VALUE);
+              setSelectedEffort(AGENT_DEFAULT_VALUE);
+            }}>
+              Use defaults
+            </Button>
+          )}
+          {!loading && (
+            <Button type="button" size="sm" variant="ghost" onClick={onRefresh}>
+              {loadFailed ? 'Retry' : 'Refresh models'}
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="flex items-center justify-between gap-2">
@@ -233,7 +268,7 @@ export function HarnessPopout({
           className="h-8 text-xs"
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (agent.installed && !disabled) {
+            if (canJoin) {
               event.preventDefault();
               void onJoin(buildJoinPayload());
             }
@@ -246,7 +281,7 @@ export function HarnessPopout({
         <Button
           type="button"
           size="sm"
-          disabled={!agent.installed || disabled}
+          disabled={!canJoin}
           onClick={() => void onJoin(buildJoinPayload())}
         >
           {trimmed ? 'Bring in & send' : 'Bring into chat'}

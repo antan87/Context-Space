@@ -16,7 +16,7 @@ import { isConversationAgent, type ConversationAgent } from './acp/catalogue.js'
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import {
   ConversationError, appendEntry, applyInitialConfig, clearLimitResume, createParticipant, dropLimitResume,
-  finishEntries, finishSubagents, isAnswering, isRoomBusy, resumedMode, seedDeliveredIds, stopPermissions,
+  finishEntries, finishSubagents, focusedParticipant, isAnswering, isRoomBusy, resumedMode, seedDeliveredIds, stopPermissions,
   syncSnapshot,
 } from './conversation-room.js';
 import type {
@@ -65,6 +65,14 @@ function isIdle(room: ConversationRoom): boolean {
     && !room.pendingHops.some(({ status }) => status === 'waiting');
 }
 
+export interface BusyAgentInfo {
+  cwd: string;
+  roomId: string;
+  agent: ConversationAgent;
+  alias: string;
+  status: ConversationSnapshot['status'];
+}
+
 export class Conversations {
   private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
@@ -77,6 +85,7 @@ export class Conversations {
   private readonly turns: ConversationTurns;
   /** Who follows a workspace, each with the conversation it follows; without one, the conversation shown. */
   private readonly listeners = new Map<string, Map<() => void, string | undefined>>();
+  private readonly activityListeners = new Set<() => void>();
   /** Actionable prompts per workspace and live room, updated incrementally in publish(). */
   private readonly waitingByWorkspace = new Map<string, Map<string, ReturnType<typeof waitingPrompts>>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
@@ -91,6 +100,18 @@ export class Conversations {
 
   getKnownAgentConfig(agent: ConversationAgent): { model?: ConversationModel; effort?: ConversationModel } | undefined {
     return this.settings.known(agent);
+  }
+
+  preferredAgentConfig(agent: ConversationAgent): { model?: string; effort?: string } {
+    return this.settings.preferred(agent) ?? {};
+  }
+
+  lastAgent(cwd: string, installed?: ReadonlySet<string>): ConversationAgent | undefined {
+    return this.settings.lastAgent(cwd, installed);
+  }
+
+  async probeAgentConfig(agent: ConversationAgent): Promise<{ model?: ConversationModel; effort?: ConversationModel }> {
+    return (await this.settings.probe(agent)) ?? {};
   }
 
   setRoomBrokerUrl(url: string | null): void {
@@ -158,7 +179,7 @@ export class Conversations {
     this.queue = new ConversationQueue(chat);
     this.agentMessages = new AgentMessages(chat);
     this.limits = new LimitResumes(chat, this.queue, alwaysContinue);
-    this.settings = new AgentSettings(chat);
+    this.settings = new AgentSettings(chat, recordsDir);
     this.turns = new ConversationTurns(chat, {
       settings: this.settings, agentMessages: this.agentMessages, queue: this.queue, limits: this.limits,
     }, openQuestions);
@@ -168,6 +189,67 @@ export class Conversations {
   reportedLimits(): { agent: string; limits: ConversationLimits }[] {
     return this.rooms.all().flatMap(([, room]) => [...room.participants.values()]
       .flatMap(({ agent, limits }) => (limits ? [{ agent, limits }] : [])));
+  }
+
+  subscribeActivity(listener: () => void): () => void {
+    this.activityListeners.add(listener);
+    return () => {
+      this.activityListeners.delete(listener);
+    };
+  }
+
+  private notifyActivity(): void {
+    for (const listener of this.activityListeners) {
+      try {
+        listener();
+      } catch {
+        // Activity subscribers must not interrupt conversation updates.
+      }
+    }
+  }
+
+  busyAgents(agentFilter?: string): BusyAgentInfo[] {
+    const busy: BusyAgentInfo[] = [];
+    for (const [cwd, room] of this.rooms.all()) {
+      const sequenceIds = new Set(room.pendingSequence?.remainingParticipantIds ?? []);
+      const a2aTargetIds = new Set(room.pendingA2aQueue.map((item) => item.toParticipantId));
+      const queueActive = room.queue.length > 0 && !room.queuePaused && !room.queueHold;
+      const queuedTargets = new Set<string>();
+      let hasUntargetedQueue = false;
+      if (queueActive) {
+        for (const item of room.queue) {
+          const targets = item.targetParticipantIds ?? room.queueTargets.get(item.id);
+          if (targets?.length) {
+            for (const id of targets) queuedTargets.add(id);
+          } else {
+            hasUntargetedQueue = true;
+          }
+        }
+      }
+      for (const participant of room.participants.values()) {
+        if (agentFilter && participant.agent !== agentFilter) continue;
+        const isParticipantBusy = Boolean(
+          participant.removing
+          || participant.status === 'starting'
+          || participant.status === 'working'
+          || participant.status === 'stopping'
+          || participant.status === 'changing-model'
+          || sequenceIds.has(participant.id)
+          || a2aTargetIds.has(participant.id)
+          || (queueActive && participant.status !== 'ended' && (hasUntargetedQueue || queuedTargets.has(participant.id))),
+        );
+        if (isParticipantBusy) {
+          busy.push({
+            cwd,
+            roomId: room.id,
+            agent: participant.agent,
+            alias: participant.alias,
+            status: participant.status,
+          });
+        }
+      }
+    }
+    return busy;
   }
 
   /** Waits for queued room record and step-output saves to finish on disk. */
@@ -325,6 +407,7 @@ export class Conversations {
     if (isAnswering(room)) this.saveSoon(cwd, room);
     if (room !== this.rooms.get(cwd) && isIdle(room)) this.closeIdleSoon(cwd);
     this.notify(cwd, room.id);
+    this.notifyActivity();
   }
 
   /** Tells who follows this conversation, or without one everybody. */
@@ -362,7 +445,13 @@ export class Conversations {
     }, SAVE_ANSWER_EVERY_MS).unref();
   }
 
-  start(cwd: string, agent: ConversationAgent, previous: string | null, resume?: ConversationResume): string {
+  start(
+    cwd: string,
+    agent: ConversationAgent,
+    previous: string | null,
+    resume?: ConversationResume,
+    options?: { model?: string; effort?: string },
+  ): string {
     this.assertOpenFor(cwd);
     const current = this.get(cwd);
     // Also what keeps a second click from starting a second one.
@@ -400,7 +489,20 @@ export class Conversations {
       sharedFileNotices: new Set(),
       primaryParticipantId: null,
     };
-    const participant = createParticipant(room, agent, { role: 'ordinary', contextScope: 'all', resume });
+    const preferred = resume ? undefined : this.settings.preferred(agent);
+    const initialModel = options?.model ?? preferred?.model;
+    const initialEffort = options?.model !== undefined
+      ? options.effort
+      : (options?.effort ?? preferred?.effort);
+    const participant = createParticipant(room, agent, {
+      role: 'ordinary',
+      contextScope: 'all',
+      resume,
+      ...(initialModel ? { model: initialModel } : {}),
+      ...(initialEffort ? { effort: initialEffort } : {}),
+      ...(options?.model ? { explicitModel: options.model } : {}),
+      ...(options?.effort ? { explicitEffort: options.effort } : {}),
+    });
     room.participants.set(participant.id, participant);
     room.turnOrder.push(participant.id);
     room.primaryParticipantId = participant.id;
@@ -415,7 +517,7 @@ export class Conversations {
     this.rooms.show(cwd, room.id);
     this.publish(cwd, room);
     this.closeIdle(cwd);
-    void this.connectParticipant(cwd, room, participant, 'workspace-write', replaced, resume);
+    void this.connectParticipant(cwd, room, participant, 'workspace-write', replaced, resume, false, true);
     return room.id;
   }
 
@@ -456,6 +558,8 @@ export class Conversations {
         selfHistoryRelayBeforeIndex: existing.selfHistoryRelayBeforeIndex,
         requestedModel: existing.requestedModel,
         requestedEffort: existing.requestedEffort,
+        explicitModel: existing.explicitModel,
+        explicitEffort: existing.explicitEffort,
         pendingFirstMessage: existing.pendingFirstMessage,
         nextMode: existing.nextMode,
         focusedParticipantId: room.focusedParticipantId,
@@ -492,8 +596,24 @@ export class Conversations {
       if (room.queue.length > 0 && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
         room.queuePaused = true;
       }
-      if (options.model) existing.requestedModel = options.model;
-      if (options.effort) existing.requestedEffort = options.effort;
+      const savedModel = existing.requestedModel ?? existing.model?.current;
+      const savedEffort = existing.requestedEffort ?? existing.effort?.current;
+      if (options.model !== undefined) {
+        existing.requestedModel = options.model;
+        existing.explicitModel = options.model;
+        existing.requestedEffort = options.effort;
+        existing.explicitEffort = options.effort;
+      } else {
+        existing.explicitModel = undefined;
+        if (savedModel) existing.requestedModel = savedModel;
+        if (options.effort !== undefined) {
+          existing.requestedEffort = options.effort;
+          existing.explicitEffort = options.effort;
+        } else {
+          existing.explicitEffort = undefined;
+          if (savedEffort) existing.requestedEffort = savedEffort;
+        }
+      }
       if (options.firstMessage?.trim()) existing.pendingFirstMessage = options.firstMessage.trim();
       room.focusedParticipantId = existing.id;
       try {
@@ -513,6 +633,8 @@ export class Conversations {
         existing.selfHistoryRelayBeforeIndex = prevSnapshot.selfHistoryRelayBeforeIndex;
         existing.requestedModel = prevSnapshot.requestedModel;
         existing.requestedEffort = prevSnapshot.requestedEffort;
+        existing.explicitModel = prevSnapshot.explicitModel;
+        existing.explicitEffort = prevSnapshot.explicitEffort;
         existing.pendingFirstMessage = prevSnapshot.pendingFirstMessage;
         existing.nextMode = prevSnapshot.nextMode;
         room.focusedParticipantId = prevSnapshot.focusedParticipantId;
@@ -533,7 +655,11 @@ export class Conversations {
     }
 
     this.assertSessionNotOpen(options.agent, options.resume?.sessionId);
-    const participant = createParticipant(room, options.agent, options);
+    const participant = createParticipant(room, options.agent, {
+      ...options,
+      ...(options.model ? { explicitModel: options.model } : {}),
+      ...(options.effort ? { explicitEffort: options.effort } : {}),
+    });
     participant.nextMode = resumedMode(options);
     const prevTurnOrder = [...room.turnOrder];
     const prevFocused = room.focusedParticipantId;
@@ -671,6 +797,7 @@ export class Conversations {
     oldRoom?: ConversationRoom,
     resume?: ConversationResume,
     ignoreReplayedHistory = false,
+    rememberStart = false,
   ): Promise<void> {
     const isStarting = () => !this.disposed
       && participant.status === 'starting'
@@ -774,10 +901,39 @@ export class Conversations {
       }
       participant.nextMode = undefined;
 
-      await applyInitialConfig(room, participant, notice);
+      const applied = await applyInitialConfig(room, participant, notice, isStarting);
       if (!isStarting()) return;
+      const explicitModel = participant.explicitModel;
+      const explicitEffort = participant.explicitEffort;
+      participant.explicitModel = undefined;
+      participant.explicitEffort = undefined;
+      const rememberedModel = explicitModel && applied.confirmedModel === explicitModel ? applied.confirmedModel : undefined;
+      const rememberedEffort = explicitEffort && applied.confirmedEffort === explicitEffort ? applied.confirmedEffort : undefined;
+      if (rememberedModel || rememberedEffort) {
+        this.settings.rememberChoice(participant.agent, {
+          ...(rememberedModel ? { model: rememberedModel } : {}),
+          ...(rememberedEffort ? { effort: rememberedEffort } : {}),
+        });
+      }
+      if (!applied.confirmed && participant.pendingFirstMessage) {
+        const unsent = participant.pendingFirstMessage;
+        participant.pendingFirstMessage = undefined;
+        if (room.queue.length < MAX_QUEUED) {
+          room.queue.push({
+            id: randomUUID(),
+            text: unsent,
+            targetParticipantIds: [participant.id],
+            turnMode: 'turns',
+          });
+          room.queuePaused = true;
+          notice(`Did not send the opening message to ${participant.alias} because the selected model or effort could not be confirmed. It was saved in the paused queue so you can edit or send it after choosing a model.`);
+        } else {
+          notice(`Did not send the opening message to ${participant.alias} because the selected model or effort could not be confirmed. Your message: ${unsent}`);
+        }
+      }
 
       participant.status = 'ready';
+      if (rememberStart) this.settings.rememberLastAgent(cwd, participant.agent);
       this.tryWriteRoomRecord(cwd, room);
       notify();
       this.dispatchPendingFirstMessage(cwd, room, participant);
@@ -926,11 +1082,23 @@ export class Conversations {
   }
 
   async changeModel(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
-    await this.settings.changeModel(cwd, this.requireRoom(cwd, id), value, participantId);
+    const room = this.requireRoom(cwd, id);
+    await this.settings.changeModel(cwd, room, value, participantId);
+    const participant = participantId ? room.participants.get(participantId) : focusedParticipant(room);
+    if (participant?.requestedModel) {
+      participant.requestedModel = undefined;
+      this.tryWriteRoomRecord(cwd, room);
+    }
   }
 
   async changeEffort(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
-    await this.settings.changeEffort(cwd, this.requireRoom(cwd, id), value, participantId);
+    const room = this.requireRoom(cwd, id);
+    await this.settings.changeEffort(cwd, room, value, participantId);
+    const participant = participantId ? room.participants.get(participantId) : focusedParticipant(room);
+    if (participant?.requestedEffort) {
+      participant.requestedEffort = undefined;
+      this.tryWriteRoomRecord(cwd, room);
+    }
   }
 
   async changeMode(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
@@ -1059,6 +1227,7 @@ export class Conversations {
       this.waitingByWorkspace.delete(cwd);
       this.notify(cwd);
     }
+    this.notifyActivity();
   }
 
   async whileClosingWorkspace<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
@@ -1115,5 +1284,6 @@ export class Conversations {
       ...this.closing.keys(),
     ]);
     await Promise.allSettled([this.records.flush(), this.outputs.flush()]);
+    this.notifyActivity();
   }
 }

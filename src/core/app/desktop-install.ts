@@ -49,6 +49,7 @@ export interface DesktopInstallResult {
   sha256: string;
   installedPath: string;
   desktopEntryPath?: string;
+  deferred?: boolean;
 }
 
 export interface DesktopInstallOptions {
@@ -68,6 +69,8 @@ export interface DesktopInstallOptions {
   arch?: NodeJS.Architecture;
   /** Override the bundled Linux icon path in tests. */
   iconSourcePath?: string;
+  /** Return true to keep a verified Windows installer downloaded on disk without launching it yet. */
+  shouldDeferWindowsLaunch?: () => boolean;
 }
 
 // Metadata and checksum requests should fail promptly, but an AppImage can be
@@ -171,6 +174,13 @@ async function fetchRequired(
 
 function requestOptions(headers: Record<string, string>, timeoutMs = RELEASE_METADATA_TIMEOUT_MS): RequestInit {
   return { headers, signal: AbortSignal.timeout(timeoutMs) };
+}
+
+export async function launchPreparedWindowsInstaller(
+  installerPath: string,
+  spawnImpl: typeof spawn = spawn,
+): Promise<void> {
+  await launchWindowsInstaller(installerPath, spawnImpl);
 }
 
 async function launchWindowsInstaller(
@@ -298,6 +308,9 @@ export async function installDesktop(options: DesktopInstallOptions = {}): Promi
     }
 
     if (platform === 'win32') {
+      if (options.shouldDeferWindowsLaunch?.()) {
+        return { platform, assetName, sha256: actualHash, installedPath: downloadedPath, deferred: true };
+      }
       await launchWindowsInstaller(downloadedPath, options.spawnImpl ?? spawn);
       return { platform, assetName, sha256: actualHash, installedPath: downloadedPath };
     }

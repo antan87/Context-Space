@@ -62,6 +62,39 @@ export function useConversationActions({ path, conversationId, open, setError, f
     }
   }
 
+  /** Reconnects every ended participant independently so one failure does not block the rest. */
+  async function reconnectAll(participants: readonly { agent: string; id: string }[]): Promise<boolean> {
+    if (acting.current) return false;
+    const seen = new Set<string>();
+    const unique = participants.filter((participant) => {
+      if (!participant.id || seen.has(participant.id)) return false;
+      seen.add(participant.id);
+      return true;
+    });
+    if (!unique.length) return false;
+    acting.current = true;
+    setPending(true);
+    setError('');
+    const failures: string[] = [];
+    try {
+      for (const participant of unique) {
+        try {
+          await post({ action: 'join', agent: participant.agent, reconnectParticipantId: participant.id });
+        } catch (reason) {
+          if (!isReported(reason)) failures.push(messageOf(reason));
+        }
+      }
+      if (failures.length > 0) {
+        showError(failures.join(' '));
+        return false;
+      }
+      return true;
+    } finally {
+      acting.current = false;
+      setPending(false);
+    }
+  }
+
   /** One change of settings at a time per agent, so a later choice never arrives before an earlier one. */
   function startChange(participantId: string): boolean {
     if (changing.current.has(participantId)) return false;
@@ -168,7 +201,7 @@ export function useConversationActions({ path, conversationId, open, setError, f
 
   return {
     pending, stopPending, switchPending, changingIds,
-    act, changeConfig, answerPermission, answerQuestion, answerSignIn, stop, switchTurn,
+    act, reconnectAll, changeConfig, answerPermission, answerQuestion, answerSignIn, stop, switchTurn,
   };
 }
 

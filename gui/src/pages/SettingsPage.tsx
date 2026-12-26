@@ -45,7 +45,7 @@ export function SettingsPage({
   onToolUpdated,
 }: SettingsPageProps) {
   const { data: editors = [] } = useEditorDetect();
-  const { toolsStatus, toolsLoading, updatingToolId, checkTools, updateTool } = useToolUpdates({ showToast, onUpdated: onToolUpdated });
+  const { toolsStatus, toolsLoading, updatingToolId, pendingJobs, checkTools, updateTool, cancelPendingUpdate } = useToolUpdates({ showToast, onUpdated: onToolUpdated });
   const [folderReport, setFolderReport] = useState<ConfigPathsReport | null>(null);
   const [checking, setChecking] = useState<Partial<Record<FolderKey, boolean>>>({});
   const checkRequest = useRef(0);
@@ -311,7 +311,18 @@ export function SettingsPage({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-3">
-                  {tool.updateAvailable ? (
+                  {pendingJobs[tool.id]?.status === 'waiting-for-idle' ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted-foreground">Waiting for active work to finish…</span>
+                      <Button variant="outline" size="sm" onClick={() => void cancelPendingUpdate(tool.id)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : pendingJobs[tool.id]?.status === 'installing' ? (
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <Spinner className="size-3" /> Installing…
+                    </div>
+                  ) : tool.updateAvailable ? (
                     <Button size="sm" onClick={() => void updateTool(tool.id)} disabled={updatingToolId !== null}>
                       {updatingToolId === tool.id ? (
                         <>

@@ -1,6 +1,13 @@
 /** The model, effort and mode of an agent: what it offers, and changing them while a chat is open. */
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
 import type { ConversationModel } from './conversation-types.js';
-import type { ConversationAgent } from './acp/catalogue.js';
+import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
+import { modelOption, optionChoices } from './acp/content.js';
+import { inspectAgent } from './acp/inspect.js';
+import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 import { ConversationError, appendEntry, focusedParticipant, pauseQueueUnderLooserMode } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
 import type { ChatHost } from './chat-host.js';
@@ -17,34 +24,157 @@ function readyParticipant(room: ConversationRoom, participantId?: string): Parti
   return participant;
 }
 
+const optionList = z.object({
+  current: z.string(),
+  options: z.array(z.object({ value: z.string(), label: z.string() })),
+});
+const choice = z.object({ model: z.string().optional(), effort: z.string().optional() });
+const agentId = z.custom<ConversationAgent>(isConversationAgent);
+const savedSettings = z.object({
+  catalog: z.record(z.string(), z.object({
+    updated: z.number(),
+    model: optionList.optional(),
+    effort: optionList.optional(),
+  })).catch({}),
+  choices: z.record(z.string(), choice).catch({}),
+  last: agentId.optional().catch(undefined),
+});
+
+type AgentChoice = z.infer<typeof choice>;
+type AgentCatalog = { model?: ConversationModel; effort?: ConversationModel };
+const CATALOG_LIFETIME = 24 * 60 * 60 * 1000;
+
+// ConversationRecords.forget removes this folder together with the workspace's chats.
+function workspacePreferences(dir: string, cwd: string): string {
+  return join(dir, 'rooms', createHash('sha256').update(cwd).digest('hex'));
+}
+
+function writePreference(dir: string, name: string, data: string): void {
+  const target = join(dir, name);
+  const temporary = target + '.' + randomUUID();
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(temporary, data, { mode: 0o600, flag: 'wx' });
+    renameSync(temporary, target);
+  } catch {
+    // A read-only directory must not turn a successful agent change into a failed one.
+    try { rmSync(temporary, { force: true }); } catch { /* best effort */ }
+  }
+}
+
 export class AgentSettings {
-  private readonly knownAgentConfig = new Map<ConversationAgent, { model?: ConversationModel; effort?: ConversationModel }>();
+  private state: z.infer<typeof savedSettings> = { catalog: {}, choices: {} };
+  private loadedFrom?: string;
+  private readonly inMemoryAgents = new Map<string, ConversationAgent>();
+  private readonly probes = new Map<ConversationAgent, Promise<AgentCatalog>>();
 
-  constructor(private readonly chat: ChatHost) {}
+  constructor(private readonly chat: ChatHost, private readonly recordsDir?: () => string) {}
 
-  /** What this kind of agent offered the last time it ran, so a new chat can show it before the agent has started. */
-  known(agent: ConversationAgent): { model?: ConversationModel; effort?: ConversationModel } | undefined {
-    const cached = this.knownAgentConfig.get(agent);
-    if (!cached) return undefined;
-    return {
-      ...(cached.model ? { model: { current: cached.model.current, options: cached.model.options.map((option) => ({ ...option })) } } : {}),
-      ...(cached.effort ? { effort: { current: cached.effort.current, options: cached.effort.options.map((option) => ({ ...option })) } } : {}),
-    };
+  // The app can switch its data directory while running. Keep each directory's choices separate.
+  private get data() {
+    const dir = this.recordsDir?.();
+    if (dir && dir !== this.loadedFrom) {
+      this.loadedFrom = dir;
+      try {
+        this.state = savedSettings.parse(JSON.parse(readFileSync(join(dir, 'agent-settings.json'), 'utf8')));
+      } catch {
+        this.state = { catalog: {}, choices: {} };
+      }
+    }
+    return this.state;
   }
 
-  learn(
-    agent: ConversationAgent,
-    model: ConversationModel | null,
-    effort: ConversationModel | null,
-  ): void {
+  private save(): void {
+    if (this.loadedFrom) writePreference(this.loadedFrom, 'agent-settings.json', JSON.stringify(this.state));
+  }
+
+  known(agent: ConversationAgent): AgentCatalog | undefined {
+    const cached = this.data.catalog[agent];
+    if (!cached || Date.now() - cached.updated >= CATALOG_LIFETIME) return undefined;
+    const { model, effort } = cached;
+    return structuredClone({ ...(model && { model }), ...(effort && { effort }) });
+  }
+
+  learn(agent: ConversationAgent, model: ConversationModel | null, effort: ConversationModel | null): void {
+    const { catalog } = this.data;
     if (!model && !effort) {
-      this.knownAgentConfig.delete(agent);
-      return;
+      delete catalog[agent];
+    } else {
+      catalog[agent] = structuredClone({ updated: Date.now(), ...(model && { model }), ...(effort && { effort }) });
     }
-    this.knownAgentConfig.set(agent, {
-      ...(model ? { model: { current: model.current, options: model.options.map((option) => ({ ...option })) } } : {}),
-      ...(effort ? { effort: { current: effort.current, options: effort.options.map((option) => ({ ...option })) } } : {}),
-    });
+    this.save();
+  }
+
+  probe(agent: ConversationAgent): Promise<AgentCatalog> {
+    const running = this.probes.get(agent);
+    if (running) return running;
+    const pending = this.readOptions(agent).finally(() => this.probes.delete(agent));
+    this.probes.set(agent, pending);
+    return pending;
+  }
+
+  private async readOptions(agent: ConversationAgent): Promise<AgentCatalog> {
+    const dir = this.recordsDir?.();
+    if (!dir) throw new Error('No directory available for agent discovery.');
+    const previous = this.data.catalog[agent];
+    const found = await CHAT_HARNESSES[agent].find({}, true);
+    if (!found.ok) throw new Error(found.failure.message);
+    const cwd = join(dir, 'discovery');
+    let reported: SessionConfigOption[] | undefined;
+    const session = await inspectAgent(agent, found.launch, cwd,
+      connection => connection.newSession({ cwd, mcpServers: [] }), {
+        sessionUpdate: ({ update }) => {
+          if (update.sessionUpdate === 'config_option_update') reported = update.configOptions;
+        },
+      });
+    const options = reported ?? session.configOptions ?? [];
+    const model = modelOption(options);
+    const effort = options.find(option => option.type === 'select' && option.category === 'thought_level');
+    const config = {
+      ...(model && { model: optionChoices(model) }),
+      ...(effort?.type === 'select' && { effort: optionChoices(effort) }),
+    };
+    // A live chat may have reported newer options while the temporary session started.
+    if (dir !== this.recordsDir?.()) throw new Error('The active settings directory changed.');
+    if (previous !== this.data.catalog[agent]) return this.known(agent) ?? config;
+    this.learn(agent, config.model ?? null, config.effort ?? null);
+    return config;
+  }
+
+  preferred(agent: ConversationAgent): AgentChoice {
+    return { ...this.data.choices[agent] };
+  }
+
+  rememberChoice(agent: ConversationAgent, selection: AgentChoice): void {
+    // Changing models can remove the effort control or change its allowed values.
+    const previous = this.preferred(agent);
+    const changedModel = selection.model !== undefined && selection.model !== previous.model;
+    this.data.choices[agent] = changedModel ? { ...selection } : { ...previous, ...selection };
+    this.save();
+  }
+
+  rememberLastAgent(cwd: string, agent: ConversationAgent): void {
+    this.data.last = agent;
+    if (this.loadedFrom) {
+      writePreference(workspacePreferences(this.loadedFrom, cwd), 'last-agent', agent);
+      this.save();
+    } else {
+      this.inMemoryAgents.set(cwd, agent);
+    }
+  }
+
+  lastAgent(cwd: string, installed?: ReadonlySet<string>): ConversationAgent | undefined {
+    const global = this.data.last;
+    let local: unknown = this.inMemoryAgents.get(cwd);
+    if (this.loadedFrom) {
+      try {
+        local = readFileSync(join(workspacePreferences(this.loadedFrom, cwd), 'last-agent'), 'utf8');
+      } catch {
+        // A new workspace starts with the global preference.
+      }
+    }
+    return [local, global].find((agent): agent is ConversationAgent =>
+      isConversationAgent(agent) && (!installed || installed.has(agent)));
   }
 
   async changeModel(cwd: string, room: ConversationRoom, value: string, participantId?: string): Promise<void> {
@@ -66,6 +196,9 @@ export class AgentSettings {
       if (!isSameSession()) return;
       participant.failedModelChanges.clear();
       if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
+      if (participant.model?.current === value) {
+        this.rememberChoice(participant.agent, { model: value, effort: participant.effort?.current });
+      }
     } catch (cause) {
       const current = participant.model ?? previous;
       const currentLabel = current.options.find((option) => option.value === current.current)?.label ?? current.current;
@@ -113,6 +246,9 @@ export class AgentSettings {
       await adapter.setConfigOption(participant.effortConfigId, value);
       if (!isSameSession()) return;
       if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
+      if (participant.effort?.current === value) {
+        this.rememberChoice(participant.agent, { model: participant.model?.current, effort: value });
+      }
     } catch (cause) {
       const current = participant.effort ?? previous;
       const label = (option: ConversationModel, currentValue: string) => option.options.find((item) => item.value === currentValue)?.label ?? currentValue;

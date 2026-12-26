@@ -87,6 +87,8 @@ export interface ParticipantSession {
   selfHistoryRelayBeforeIndex?: number;
   requestedModel?: string;
   requestedEffort?: string;
+  explicitModel?: string;
+  explicitEffort?: string;
   pendingFirstMessage?: string;
   removing?: boolean;
   /** A mode chosen while the agent works: it only takes a new one between answers. */
@@ -418,6 +420,8 @@ export function createParticipant(
     alias?: string;
     model?: string;
     effort?: string;
+    explicitModel?: string;
+    explicitEffort?: string;
   } = {},
 ): ParticipantSession {
   const contextScope = options.contextScope ?? 'short';
@@ -448,6 +452,8 @@ export function createParticipant(
     sessionGeneration: 0,
     ...(options.model ? { requestedModel: options.model } : {}),
     ...(options.effort ? { requestedEffort: options.effort } : {}),
+    ...(options.explicitModel ? { explicitModel: options.explicitModel } : {}),
+    ...(options.explicitEffort ? { explicitEffort: options.explicitEffort } : {}),
     ...(options.firstMessage?.trim() ? { pendingFirstMessage: options.firstMessage.trim() } : {}),
   };
   return participant;
@@ -463,38 +469,79 @@ export async function applyInitialConfig(
   room: ConversationRoom,
   participant: ParticipantSession,
   notice: (text: string) => void,
-): Promise<void> {
-  const { requestedModel, requestedEffort } = participant;
-  participant.requestedModel = undefined;
-  participant.requestedEffort = undefined;
-  if (requestedModel && participant.adapter) {
+  isStarting: () => boolean = () => true,
+): Promise<{ confirmed: boolean; confirmedModel?: string; confirmedEffort?: string }> {
+  let confirmed = true;
+  let confirmedModel: string | undefined;
+  let confirmedEffort: string | undefined;
+  if (participant.requestedModel && participant.adapter) {
+    const requestedModel = participant.requestedModel;
     const modelOptions = participant.model;
     if (participant.modelConfigId && modelOptions?.options.some((option) => option.value === requestedModel)) {
-      if (modelOptions.current !== requestedModel) {
+      if (modelOptions.current === requestedModel) {
+        participant.requestedModel = undefined;
+        confirmedModel = requestedModel;
+      } else {
+        const beforeModel = participant.model;
         try {
           await participant.adapter.setConfigOption(participant.modelConfigId, requestedModel);
+          if (!isStarting()) return { confirmed: false };
+          if (participant.model !== beforeModel && participant.model?.current !== requestedModel) {
+            notice(`Couldn't switch ${participant.alias} to ${requestedModel}; using its default model.`);
+            confirmed = false;
+          } else {
+            participant.requestedModel = undefined;
+            confirmedModel = requestedModel;
+          }
         } catch {
+          if (!isStarting()) return { confirmed: false };
           notice(`Couldn't switch ${participant.alias} to ${requestedModel}; using its default model.`);
+          confirmed = false;
         }
       }
     } else {
+      if (modelOptions) participant.requestedModel = undefined;
       notice(`Requested model ${requestedModel} is not offered by ${participant.alias}.`);
+      confirmed = false;
     }
   }
-  if (requestedEffort && participant.adapter) {
+  if (!isStarting()) return { confirmed: false };
+  if (participant.requestedEffort && participant.adapter) {
+    const requestedEffort = participant.requestedEffort;
     const effortOptions = participant.effort;
     if (participant.effortConfigId && effortOptions?.options.some((option) => option.value === requestedEffort)) {
-      if (effortOptions.current !== requestedEffort) {
+      if (effortOptions.current === requestedEffort) {
+        participant.requestedEffort = undefined;
+        confirmedEffort = requestedEffort;
+      } else {
+        const beforeEffort = participant.effort;
         try {
           await participant.adapter.setConfigOption(participant.effortConfigId, requestedEffort);
+          if (!isStarting()) return { confirmed: false };
+          if (participant.effort !== beforeEffort && participant.effort?.current !== requestedEffort) {
+            notice(`Couldn't set effort ${requestedEffort} for ${participant.alias}; using its default effort.`);
+            confirmed = false;
+          } else {
+            participant.requestedEffort = undefined;
+            confirmedEffort = requestedEffort;
+          }
         } catch {
+          if (!isStarting()) return { confirmed: false };
           notice(`Couldn't set effort ${requestedEffort} for ${participant.alias}; using its default effort.`);
+          confirmed = false;
         }
       }
     } else if (room.participants.has(participant.id)) {
+      if (participant.model) participant.requestedEffort = undefined;
       notice(`Requested effort ${requestedEffort} is not offered by ${participant.alias}.`);
+      confirmed = false;
     }
   }
+  return {
+    confirmed,
+    ...(confirmedModel ? { confirmedModel } : {}),
+    ...(confirmedEffort ? { confirmedEffort } : {}),
+  };
 }
 
 export function resolveSendTargets(

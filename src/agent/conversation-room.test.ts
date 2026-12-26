@@ -949,7 +949,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
 
     await conversations.flush();
-    const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
+    const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json') && name !== 'agent-settings.json');
     expect(legacyFiles).toHaveLength(1);
     expect(JSON.parse(readFileSync(join(records, legacyFiles[0]!), 'utf8'))).toEqual({
       id: roomId,
@@ -1189,7 +1189,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
     await conversations.dispose();
 
-    const pointer = join(records, readdirSync(records).find((name) => name.endsWith('.json'))!);
+    const pointer = join(records, readdirSync(records).find((name) => name.endsWith('.json') && name !== 'agent-settings.json')!);
     writeFileSync(pointer, Buffer.alloc(80));
     const restored = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     expect(restored.get(cwd)?.entries.map((entry) => entry.kind)).toEqual(['user', 'agent']);
@@ -2507,7 +2507,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
 
     // 7. Legacy record mismatch ignores stale room record.
     await conversations.flush();
-    const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
+    const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json') && name !== 'agent-settings.json');
     const matchingLegacy = legacyFiles.find((f) => (JSON.parse(readFileSync(join(records, f), 'utf8')) as { id: string }).id === roomId);
     expect(matchingLegacy).toBeTruthy();
     writeFileSync(join(records, matchingLegacy!), JSON.stringify({ id: 'newer-legacy-id', agent: 'claude' }), 'utf8');
@@ -2890,6 +2890,347 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
       }, { timeout: 10_000 });
     } finally {
       await live.dispose();
+    }
+  });
+
+  it('restores saved model and effort on reconnect after disconnect and after app restart, applying model before effort', async () => {
+    const emitConfigOnSet = (handle: MockAgentHandle) => {
+      let currentModel = 'default';
+      let currentEffort = 'medium';
+      vi.spyOn(handle.adapter, 'setConfigOption').mockImplementation(async (configId, value) => {
+        if (configId === 'model') currentModel = value;
+        if (configId === 'effort') currentEffort = value;
+        handle.adapter.emit('config', [
+          {
+            id: 'model',
+            category: 'model',
+            type: 'select',
+            name: 'Model',
+            currentValue: currentModel,
+            options: [{ value: 'default', name: 'Default Model' }, { value: 'fast', name: 'Fast Model' }],
+          },
+          {
+            id: 'effort',
+            category: 'thought_level',
+            type: 'select',
+            name: 'Effort',
+            currentValue: currentEffort,
+            options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }],
+          },
+        ]);
+      });
+    };
+
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+
+    emitConfigOnSet(handles[0]!);
+    await conversations.changeModel(cwd, roomId, 'fast', claudeId);
+    await conversations.changeEffort(cwd, roomId, 'high', claudeId);
+
+    // Disconnect and reconnect in memory (real ACP adapters emit config on acknowledgement).
+    const origFactory = (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter;
+    (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = (agent) => {
+      const handle = makeMockHandle(agent);
+      emitConfigOnSet(handle);
+      handles.push(handle);
+      return handle.adapter;
+    };
+    try {
+      handles[0]!.adapter.emit('connection_error', new Error('gone'));
+      conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+      const reconnectedCalls = vi.mocked(handles[1]!.adapter.setConfigOption).mock.calls;
+      expect(reconnectedCalls).toEqual([['model', 'fast'], ['effort', 'high']]);
+    } finally {
+      (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = origFactory;
+    }
+
+    // Simulate app restart reading the same records directory.
+    await conversations.flush();
+    const restartedHandles: MockAgentHandle[] = [];
+    const fresh = new Conversations((agent) => {
+      const handle = makeMockHandle(agent);
+      emitConfigOnSet(handle);
+      restartedHandles.push(handle);
+      return handle.adapter;
+    }, 1_000, () => records);
+    try {
+      expect(fresh.get(cwd)?.status).toBe('ended');
+      fresh.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => expect(fresh.get(cwd)?.status).toBe('ready'));
+      expect(vi.mocked(restartedHandles[0]!.adapter.setConfigOption).mock.calls).toEqual([
+        ['model', 'fast'],
+        ['effort', 'high'],
+      ]);
+    } finally {
+      await fresh.dispose();
+    }
+  });
+
+  it('keeps desired model and effort across failed reconnects and retries after restart', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+
+    vi.spyOn(handles[0]!.adapter, 'setConfigOption').mockImplementation(async (configId, value) => {
+      handles[0]!.adapter.emit('config', [
+        {
+          id: 'model',
+          category: 'model',
+          type: 'select',
+          name: 'Model',
+          currentValue: configId === 'model' ? value : 'fast',
+          options: [{ value: 'default', name: 'Default Model' }, { value: 'fast', name: 'Fast Model' }],
+        },
+        {
+          id: 'effort',
+          category: 'thought_level',
+          type: 'select',
+          name: 'Effort',
+          currentValue: configId === 'effort' ? value : 'medium',
+          options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }],
+        },
+      ]);
+    });
+    await conversations.changeModel(cwd, roomId, 'fast', claudeId);
+    await conversations.changeEffort(cwd, roomId, 'high', claudeId);
+    handles[0]!.adapter.emit('connection_error', new Error('gone'));
+    await conversations.flush();
+
+    // Case A: start() emits defaults, then setConfigOption fails and disconnects.
+    let mode: 'fail-config' | 'fail-start' | 'succeed' = 'fail-config';
+    const attempts: MockAgentHandle[] = [];
+    const makeFresh = () => new Conversations((agent) => {
+      const handle = makeMockHandle(agent);
+      if (mode === 'fail-start') {
+        vi.spyOn(handle.adapter, 'start').mockRejectedValue(new Error('offline'));
+      } else if (mode === 'fail-config') {
+        vi.spyOn(handle.adapter, 'setConfigOption').mockImplementation(async () => {
+          handle.adapter.emit('connection_error', new Error('gone during config'));
+          throw new Error('gone during config');
+        });
+      }
+      attempts.push(handle);
+      return handle.adapter;
+    }, 1_000, () => records);
+
+    const firstRestart = makeFresh();
+    try {
+      firstRestart.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => expect(attempts[0]?.adapter.setConfigOption).toHaveBeenCalledWith('model', 'fast'));
+      await vi.waitFor(() => expect(firstRestart.get(cwd)?.status).toBe('ended'));
+      await firstRestart.flush();
+
+      // Case B: start() fails before config arrives.
+      mode = 'fail-start';
+      firstRestart.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => expect(attempts[1]?.adapter.start).toHaveBeenCalled());
+      await vi.waitFor(() => expect(firstRestart.get(cwd)?.status).toBe('ended'));
+      await firstRestart.flush();
+    } finally {
+      await firstRestart.dispose();
+    }
+
+    // Subsequent restart still retries fast + high and succeeds.
+    mode = 'succeed';
+    const secondRestart = makeFresh();
+    try {
+      secondRestart.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => expect(secondRestart.get(cwd)?.status).toBe('ready'));
+      expect(vi.mocked(attempts[2]!.adapter.setConfigOption).mock.calls).toEqual([
+        ['model', 'fast'],
+        ['effort', 'high'],
+      ]);
+    } finally {
+      await secondRestart.dispose();
+    }
+  });
+
+  it('reconnects multiple ended agents independently and preserves a failed agent model and effort', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    const setSaved = (handle: MockAgentHandle, model: string, effort: string) => {
+      vi.spyOn(handle.adapter, 'setConfigOption').mockImplementation(async (configId, value) => {
+        handle.adapter.emit('config', [
+          {
+            id: 'model',
+            category: 'model',
+            type: 'select',
+            name: 'Model',
+            currentValue: configId === 'model' ? value : model,
+            options: [{ value: 'default', name: 'Default Model' }, { value: 'fast', name: 'Fast Model' }],
+          },
+          {
+            id: 'effort',
+            category: 'thought_level',
+            type: 'select',
+            name: 'Effort',
+            currentValue: configId === 'effort' ? value : effort,
+            options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }],
+          },
+        ]);
+      });
+    };
+    setSaved(handles[0]!, 'fast', 'high');
+    await conversations.changeModel(cwd, roomId, 'fast', claudeId);
+    await conversations.changeEffort(cwd, roomId, 'high', claudeId);
+    setSaved(handles[1]!, 'fast', 'low');
+    await conversations.changeModel(cwd, roomId, 'fast', codexId);
+    await conversations.changeEffort(cwd, roomId, 'low', codexId);
+
+    handles[0]!.adapter.emit('connection_error', new Error('gone'));
+    handles[1]!.adapter.emit('connection_error', new Error('gone'));
+    await conversations.flush();
+
+    let failCodex = true;
+    const restarted: MockAgentHandle[] = [];
+    const fresh = new Conversations((agent) => {
+      const handle = makeMockHandle(agent);
+      if (agent === 'codex' && failCodex) {
+        vi.spyOn(handle.adapter, 'start').mockRejectedValue(new Error('codex down'));
+      }
+      restarted.push(handle);
+      return handle.adapter;
+    }, 1_000, () => records);
+    const participant = (id: string) => fresh.get(cwd)?.room?.participants.find((p) => p.id === id);
+    try {
+      fresh.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      fresh.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+      await vi.waitFor(() => expect(participant(claudeId)?.status).toBe('ready'));
+      await vi.waitFor(() => expect(participant(codexId)?.status).toBe('ended'));
+
+      const claudeRetry = restarted.find((h) => h.agent === 'claude')!;
+      expect(vi.mocked(claudeRetry.adapter.setConfigOption).mock.calls).toEqual([
+        ['model', 'fast'],
+        ['effort', 'high'],
+      ]);
+
+      // Retry only codex; its saved fast/low selection is preserved.
+      failCodex = false;
+      fresh.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+      await vi.waitFor(() => expect(participant(codexId)?.status).toBe('ready'));
+      const codexRetry = restarted.filter((h) => h.agent === 'codex').at(-1)!;
+      expect(vi.mocked(codexRetry.adapter.setConfigOption).mock.calls).toEqual([
+        ['model', 'fast'],
+        ['effort', 'low'],
+      ]);
+    } finally {
+      await fresh.dispose();
+    }
+  });
+
+  it('confirms model and effort before sending firstMessage and skips firstMessage on rejected or unoffered selection', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+
+    // 1. Confirmed config runs before send().
+    const order: string[] = [];
+    const origFactory = (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter;
+    (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = (agent) => {
+      const handle = makeMockHandle(agent);
+      vi.spyOn(handle.adapter, 'setConfigOption').mockImplementation(async (configId, value) => {
+        order.push(`config:${configId}:${value}`);
+      });
+      vi.spyOn(handle.adapter, 'send').mockImplementation((text) => {
+        order.push(`send:${text}`);
+        return new Promise<void>((resolve) => {
+          handle.sent.push({ text, resolve });
+        });
+      });
+      handles.push(handle);
+      return handle.adapter;
+    };
+    try {
+      const okId = conversations.joinParticipant(cwd, roomId, {
+        agent: 'codex',
+        model: 'fast',
+        effort: 'high',
+        firstMessage: 'Run check',
+      });
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === okId)?.status).toBe('working'));
+      expect(order).toEqual(['config:model:fast', 'config:effort:high', 'send:Run check']);
+      finishTurn(handles.at(-1)!, 'Checked');
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === okId)?.status).toBe('ready'));
+
+      // 2. Unoffered model suppresses firstMessage and posts a notice.
+      const unofferedId = conversations.joinParticipant(cwd, roomId, {
+        agent: 'antigravity',
+        model: 'missing-model',
+        firstMessage: 'Should not send',
+      });
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === unofferedId)?.status).toBe('ready'));
+      expect(handles.at(-1)!.sent).toHaveLength(0);
+      const notices = conversations.get(cwd)!.entries.flatMap((entry) => (entry.kind === 'notice' ? [entry.text] : []));
+      expect(notices.some((text) => text.includes('missing-model'))).toBe(true);
+      expect(notices.some((text) => text.includes('Did not send the opening message'))).toBe(true);
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(conversations.get(cwd)?.queue).toMatchObject([
+        { text: 'Should not send', targetParticipantIds: [unofferedId], turnMode: 'turns' },
+      ]);
+
+      // 3. Rejected setConfigOption suppresses firstMessage, saves it in the paused queue, and posts a notice.
+      (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = (agent) => {
+        const handle = makeMockHandle(agent);
+        vi.spyOn(handle.adapter, 'setConfigOption').mockRejectedValue(new Error('rejected'));
+        handles.push(handle);
+        return handle.adapter;
+      };
+      const rejectedId = conversations.joinParticipant(cwd, roomId, {
+        agent: 'claude',
+        model: 'fast',
+        firstMessage: 'Also should not send',
+      });
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === rejectedId)?.status).toBe('ready'));
+      expect(handles.at(-1)!.sent).toHaveLength(0);
+      const noticesAfter = conversations.get(cwd)!.entries.flatMap((entry) => (entry.kind === 'notice' ? [entry.text] : []));
+      expect(noticesAfter.some((text) => text.includes("Couldn't switch") && text.includes('fast'))).toBe(true);
+      expect(noticesAfter.filter((text) => text.includes('Did not send the opening message')).length).toBeGreaterThanOrEqual(2);
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(conversations.get(cwd)?.queue).toMatchObject([
+        { text: 'Should not send', targetParticipantIds: [unofferedId], turnMode: 'turns' },
+        { text: 'Also should not send', targetParticipantIds: [rejectedId], turnMode: 'turns' },
+      ]);
+    } finally {
+      (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = origFactory;
+    }
+  });
+
+  it('tracks busyAgents across workspaces, supports agent filtering, and notifies subscribers when idle', async () => {
+    const secondCwd = await mkdtemp(join(tmpdir(), 'nexusflow-room-ws2-'));
+    const activity = vi.fn();
+    const unsubscribe = conversations.subscribeActivity(activity);
+    try {
+      const firstRoom = conversations.start(cwd, 'claude', null);
+      const secondRoom = conversations.start(secondCwd, 'codex', null);
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.status).toBe('ready');
+        expect(conversations.get(secondCwd)?.status).toBe('ready');
+      });
+      expect(conversations.busyAgents()).toEqual([]);
+
+      conversations.send(cwd, firstRoom, 'Work A');
+      conversations.send(secondCwd, secondRoom, 'Work B');
+      expect(conversations.busyAgents().map((item) => item.agent).sort()).toEqual(['claude', 'codex']);
+      expect(conversations.busyAgents('claude')).toHaveLength(1);
+      expect(conversations.busyAgents('antigravity')).toHaveLength(0);
+      expect(activity).toHaveBeenCalled();
+
+      finishTurn(handles[0]!, 'Done A');
+      await vi.waitFor(() => expect(conversations.busyAgents('claude')).toEqual([]));
+      expect(conversations.busyAgents('codex')).toHaveLength(1);
+
+      finishTurn(handles[1]!, 'Done B');
+      await vi.waitFor(() => expect(conversations.busyAgents()).toEqual([]));
+    } finally {
+      unsubscribe();
+      await conversations.endWorkspace(secondCwd, true);
+      await rm(secondCwd, { recursive: true, force: true });
     }
   });
 });

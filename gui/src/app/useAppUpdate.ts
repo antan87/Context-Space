@@ -17,6 +17,17 @@ type UiUpdateStatus = {
   error?: string | null;
 };
 
+export type UpdateActiveWork = {
+  busy: boolean;
+  count: number;
+  workspaces: string[];
+  agents: Array<{ agent: string; alias: string; workspace: string; status: string }>;
+};
+
+type ActiveWorkCheck = { ok: true; work: UpdateActiveWork } | { ok: false; error: string };
+
+const ACTIVE_WORK_ERROR = 'Could not verify whether agents are still working. Check again or restart anyway.';
+
 /** Whether there is a newer version, and installing it. Only the desktop app can install one by itself. */
 export function useAppUpdate(showToast: ShowToast) {
   const [updateStatus, setUpdateStatus] = useState<UiUpdateStatus | null>(null);
@@ -25,6 +36,32 @@ export function useAppUpdate(showToast: ShowToast) {
   const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
   const [updatingApp, setUpdatingApp] = useState(false);
   const [updateStep, setUpdateStep] = useState<'idle' | 'checking' | 'downloading' | 'downloaded' | 'error'>('idle');
+  const [activeWork, setActiveWork] = useState<UpdateActiveWork | null>(null);
+  const [activeWorkCheckError, setActiveWorkCheckError] = useState<string | null>(null);
+  const [confirmingBusyRestart, setConfirmingBusyRestart] = useState(false);
+  const [waitingToRestart, setWaitingToRestart] = useState(false);
+
+  const fetchActiveWork = async (): Promise<ActiveWorkCheck> => {
+    try {
+      const res = await fetch(`${API_BASE}/api/updates/active-work`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return { ok: false, error: ACTIVE_WORK_ERROR };
+      const data = await res.json() as Partial<UpdateActiveWork>;
+      if (typeof data.busy !== 'boolean') return { ok: false, error: ACTIVE_WORK_ERROR };
+      return {
+        ok: true,
+        work: {
+          busy: data.busy,
+          count: typeof data.count === 'number' ? data.count : 0,
+          workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
+          agents: Array.isArray(data.agents) ? data.agents : [],
+        },
+      };
+    } catch {
+      return { ok: false, error: ACTIVE_WORK_ERROR };
+    }
+  };
 
   const applyNativeUpdateState = (state: ContextSpaceDesktopUpdateState) => {
     const isAvailable = ['available', 'downloading', 'downloaded', 'error'].includes(state.status)
@@ -116,8 +153,27 @@ export function useAppUpdate(showToast: ShowToast) {
     }
   };
 
-  const handleRestartUpdate = async () => {
+  const handleRestartUpdate = async (force = false) => {
     if (!nativeUpdateBridge) return;
+    if (!force) {
+      const check = await fetchActiveWork();
+      if (!check.ok) {
+        setActiveWork(null);
+        setActiveWorkCheckError(check.error);
+        setConfirmingBusyRestart(true);
+        return;
+      }
+      if (check.work.busy) {
+        setActiveWorkCheckError(null);
+        setActiveWork(check.work);
+        setConfirmingBusyRestart(true);
+        return;
+      }
+    }
+    setConfirmingBusyRestart(false);
+    setWaitingToRestart(false);
+    setActiveWork(null);
+    setActiveWorkCheckError(null);
     try {
       applyNativeUpdateState(await nativeUpdateBridge.restart());
     } catch (err) {
@@ -134,6 +190,85 @@ export function useAppUpdate(showToast: ShowToast) {
       setUpdatingApp(false);
     }
   };
+
+  const restartWhenIdle = () => {
+    setConfirmingBusyRestart(false);
+    setActiveWorkCheckError(null);
+    setWaitingToRestart(true);
+  };
+
+  const cancelRestartWait = () => {
+    setWaitingToRestart(false);
+    setConfirmingBusyRestart(false);
+    setActiveWorkCheckError(null);
+  };
+
+  const checkActiveWorkNow = async () => {
+    if (!waitingToRestart) {
+      await handleRestartUpdate(false);
+      return;
+    }
+    const first = await fetchActiveWork();
+    if (!first.ok) {
+      setActiveWork(null);
+      setActiveWorkCheckError(first.error);
+      return;
+    }
+    if (first.work.busy) {
+      setActiveWorkCheckError(null);
+      setActiveWork(first.work);
+      return;
+    }
+    const recheck = await fetchActiveWork();
+    if (!recheck.ok) {
+      setActiveWork(null);
+      setActiveWorkCheckError(recheck.error);
+      return;
+    }
+    if (recheck.work.busy) {
+      setActiveWorkCheckError(null);
+      setActiveWork(recheck.work);
+      return;
+    }
+    await handleRestartUpdate(true);
+  };
+
+  useEffect(() => {
+    if (!waitingToRestart) return;
+    let cancelled = false;
+    const poll = async () => {
+      const first = await fetchActiveWork();
+      if (cancelled) return;
+      if (!first.ok) {
+        setActiveWork(null);
+        setActiveWorkCheckError(first.error);
+        return;
+      }
+      setActiveWorkCheckError(null);
+      setActiveWork(first.work.busy ? first.work : null);
+      if (!first.work.busy) {
+        const recheck = await fetchActiveWork();
+        if (cancelled) return;
+        if (!recheck.ok) {
+          setActiveWork(null);
+          setActiveWorkCheckError(recheck.error);
+          return;
+        }
+        if (!recheck.work.busy) {
+          void handleRestartUpdate(true);
+        } else {
+          setActiveWorkCheckError(null);
+          setActiveWork(recheck.work);
+        }
+      }
+    };
+    const timer = window.setInterval(() => { void poll(); }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingToRestart]);
 
   // Native update events originate in Electron's main process. Browser mode
   // has no bridge, but the rest of the dashboard remains fully functional;
@@ -153,10 +288,18 @@ export function useAppUpdate(showToast: ShowToast) {
     /** A newer version that the person has not put off. */
     offered: updateStatus?.updateAvailable && !updateDeferred ? updateStatus : null,
     canInstall: Boolean(nativeUpdateBridge),
+    activeWork,
+    activeWorkCheckError,
+    confirmingBusyRestart,
+    waitingToRestart,
     refresh: fetchUpdateStatus,
     checkNow: handleCheckForUpdates,
     download: handleAutoUpdate,
-    restart: handleRestartUpdate,
+    restart: () => handleRestartUpdate(false),
+    restartAnyway: () => handleRestartUpdate(true),
+    retryActiveWorkCheck: checkActiveWorkNow,
+    restartWhenIdle,
+    cancelRestartWait,
     putOff: () => setUpdateDeferred(true),
   };
 }
