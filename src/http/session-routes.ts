@@ -9,14 +9,9 @@ import { loadConfig } from '../core/workspace/config.js';
 import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { SUPPORTED_ASSISTANTS } from '../harnesses/terminal-launch.js';
 import { resolveInstalledAgent } from '../harnesses/cliAvailability.js';
-import {
-  canOpenCodexSessionInWorkspace,
-  canTransferClaudeSessionInWorkspace,
-  findSessions,
-  isResumableSession,
-  getSessionTranscript,
-  SESSION_SOURCES,
-} from '../core/sessions/session-finder.js';
+import { SESSION_SOURCES } from '../harnesses/cli-harnesses.js';
+import { findSessions, getSessionTranscript, passesOwnershipCheck } from '../core/sessions/session-finder.js';
+import { isResumableSession } from '../core/sessions/session-reader.js';
 import { isClaudeCliUsableForDesktopTransfer } from '../agent/claude-desktop-availability.js';
 import { isValidSessionUuid } from '../harnesses/session.js';
 import { PathAccessError, errorResponse, resolveExactLaunchWorkspace, resolveWorkspacePath } from './request.js';
@@ -132,24 +127,10 @@ export function registerSessionRoutes(app: Hono): void {
       const claudeTransferAvailable = candidates.some((session) => session.assistant === 'claude')
         && canOfferClaudeDesktopTransfer();
       for (const session of candidates) {
-        if (session.assistant === 'codex' && await canOpenCodexSessionInWorkspace(
-          workspacePath,
-          feature.repos,
-          session.id,
-        )) {
-          sessions.push({
-            ...session,
-            desktopHandoff: { targetId: 'codex-desktop' as const, method: 'direct' as const },
-          });
-        } else if (
-          session.assistant === 'claude'
-          && claudeTransferAvailable
-          && await canTransferClaudeSessionInWorkspace(workspacePath, feature.repos, session.id)
-        ) {
-          sessions.push({
-            ...session,
-            desktopHandoff: { targetId: 'claude-desktop' as const, method: 'guided' as const },
-          });
+        const desktopHandoff = session.assistant === 'codex' ? { targetId: 'codex-desktop' as const, method: 'direct' as const }
+          : claudeTransferAvailable ? { targetId: 'claude-desktop' as const, method: 'guided' as const } : null;
+        if (desktopHandoff && await passesOwnershipCheck(session.assistant, workspacePath, feature.repos, session.id)) {
+          sessions.push({ ...session, desktopHandoff });
         }
         if (sessions.length === requestedCount) break;
       }

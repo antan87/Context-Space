@@ -1,8 +1,15 @@
+/**
+ * @module core/sessions/readers/pi
+ * Pi: one JSON Lines file per session, in folders named after the encoded working folder.
+ */
+
 import * as fs from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { AISession, ChatMessage, NormalizedUsage } from '../types.js';
+import type { AISession, ChatMessage, NormalizedUsage } from '../../../types.js';
+import { isRecord, sanitizeSessionTitle } from '../session-records.js';
+import type { SessionLocationContext, SessionReader, SessionScanContext } from '../session-reader.js';
 
 type PiHeader = { type: 'session'; id: string; cwd: string; timestamp?: string };
 
@@ -48,10 +55,6 @@ async function matchingFiles(predicate: (record: PiHeader) => boolean, roots?: s
     return meta && predicate(meta) ? { file, meta } : null;
   }));
   return matches.filter((match): match is { file: string; meta: PiHeader } => !!match);
-}
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === 'object' && val !== null;
 }
 
 function textOf(message: unknown): string {
@@ -116,28 +119,29 @@ function parse(fileContent: string): { title: string; messages: ChatMessage[]; u
   return { title, messages, updatedAt, usage };
 }
 
-export async function findPiSessions(roots: string[], isPathMatch: (cwd: string) => boolean, resolveTargetCwd: (cwd: string) => string): Promise<AISession[]> {
-  const matches = await matchingFiles(meta => isPathMatch(meta.cwd), roots);
+async function list({ roots, matchesCwd, targetCwd }: SessionScanContext): Promise<AISession[]> {
+  const matches = await matchingFiles(meta => matchesCwd(meta.cwd), roots);
   const sessions = await Promise.all(matches.map(async ({ file, meta }): Promise<AISession | null> => {
     try {
       const parsed = parse(await fs.readFile(file, 'utf8'));
       if (!parsed.messages.length) return null;
-      const title = (parsed.title || 'Pi Session').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-      return { id: meta.id, assistant: 'pi', title: title.length > 80 ? `${title.slice(0, 80)}...` : title,
+      return { id: meta.id, assistant: 'pi', title: sanitizeSessionTitle(parsed.title || 'Pi Session'),
         createdAt: meta.timestamp || '', updatedAt: parsed.updatedAt || meta.timestamp || '', messageCount: parsed.messages.length,
-        workspacePath: resolveTargetCwd(meta.cwd), recordedCwd: meta.cwd, threadKind: 'unknown',
+        workspacePath: targetCwd(meta.cwd), recordedCwd: meta.cwd, threadKind: 'unknown',
         ...(parsed.usage ? { usage: parsed.usage } : {}) };
     } catch { return null; }
   }));
   return sessions.filter((session): session is AISession => !!session);
 }
 
-export async function hasPiSessions(roots: string[], isPathMatch: (cwd: string) => boolean): Promise<boolean> {
-  return (await matchingFiles(meta => isPathMatch(meta.cwd), roots)).length > 0;
+async function hasAny({ roots, matchesCwd }: SessionLocationContext): Promise<boolean> {
+  return (await matchingFiles(meta => matchesCwd(meta.cwd), roots)).length > 0;
 }
 
-export async function getPiTranscript(sessionId: string): Promise<ChatMessage[]> {
+async function transcript(sessionId: string): Promise<ChatMessage[]> {
   const match = (await matchingFiles(meta => meta.id === sessionId))[0];
   if (!match) throw new Error(`Pi session ${sessionId} not found`);
   return parse(await fs.readFile(match.file, 'utf8')).messages;
 }
+
+export const piSessions: SessionReader = { list, hasAny, transcript };

@@ -18,8 +18,10 @@ import * as os from 'node:os';
 import {
   extractRecordUsage,
   accumulateUsage,
-  assertSafeSessionId,
+  isUuid,
   sanitizeSessionTitle,
+} from '../../../src/core/sessions/session-records.js';
+import {
   findSessions,
   getSessionTranscript,
   clearSessionFinderCache,
@@ -255,17 +257,17 @@ describe('Tier 5 Adversarial Test Suite: GUI & CLI Hardening', () => {
       });
     });
 
-    describe('T5-FINDER-03: assertSafeSessionId Path Traversal & UUID Validation', () => {
+    describe('T5-FINDER-03: Session id Path Traversal & UUID Validation', () => {
       it('accepts valid UUIDv4 strings', () => {
-        expect(() => assertSafeSessionId('claude', '12345678-1234-4234-8234-123456789abc')).not.toThrow();
-        expect(() => assertSafeSessionId('codex', 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE')).not.toThrow();
+        expect(isUuid('12345678-1234-4234-8234-123456789abc')).toBe(true);
+        expect(isUuid('AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE')).toBe(true);
       });
 
-      it('rejects path traversal attempts and command injections', () => {
-        expect(() => assertSafeSessionId('claude', '../../etc/passwd')).toThrow('Invalid claude session id');
-        expect(() => assertSafeSessionId('codex', '../../../sessions/malicious')).toThrow('Invalid Codex session id');
-        expect(() => assertSafeSessionId('antigravity', 'uuid; rm -rf /')).toThrow('Invalid antigravity session id');
-        expect(() => assertSafeSessionId('copilot', 'non-uuid-session')).toThrow('Invalid copilot session id');
+      it('rejects path traversal attempts and command injections', async () => {
+        await expect(getSessionTranscript('claude', '../../etc/passwd')).rejects.toThrow('Invalid Claude Code session id');
+        await expect(getSessionTranscript('codex', '../../../sessions/malicious')).rejects.toThrow('Invalid Codex session id');
+        await expect(getSessionTranscript('antigravity', 'uuid; rm -rf /')).rejects.toThrow('Invalid Antigravity (agy) session id');
+        await expect(getSessionTranscript('copilot', 'non-uuid-session')).rejects.toThrow('Invalid GitHub Copilot session id');
       });
     });
 

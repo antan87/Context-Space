@@ -603,7 +603,7 @@ describe('Server API Endpoints Unit Tests', () => {
     it('opens only a Codex thread recorded for the selected workspace', async () => {
       const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
       const sessionId = '0199a213-81c0-7800-8aa1-bbab2a035a53';
-      const authorizeSession = vi.spyOn(sessionFinder, 'canOpenCodexSessionInWorkspace')
+      const authorizeSession = vi.spyOn(sessionFinder, 'passesOwnershipCheck')
         .mockResolvedValue(true);
       vi.mocked(execa).mockResolvedValue({ exitCode: 0 } as any);
 
@@ -633,7 +633,7 @@ describe('Server API Endpoints Unit Tests', () => {
 
     it('does not open a Codex thread owned by another workspace', async () => {
       const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-      const authorizeSession = vi.spyOn(sessionFinder, 'canOpenCodexSessionInWorkspace')
+      const authorizeSession = vi.spyOn(sessionFinder, 'passesOwnershipCheck')
         .mockResolvedValue(false);
       vi.mocked(execa).mockResolvedValue({ exitCode: 0 } as any);
 
@@ -827,9 +827,8 @@ describe('Server API Endpoints Unit Tests', () => {
           messageCount: 2, workspacePath,
         },
       ] as any);
-      const codexAuth = vi.spyOn(sessionFinder, 'canOpenCodexSessionInWorkspace')
-        .mockImplementation(async (_workspace, _repos, sessionId) => sessionId === codexId);
-      const claudeAuth = vi.spyOn(sessionFinder, 'canTransferClaudeSessionInWorkspace').mockResolvedValue(true);
+      const ownership = vi.spyOn(sessionFinder, 'passesOwnershipCheck')
+        .mockImplementation(async (assistant, _workspace, _repos, sessionId) => assistant === 'claude' || sessionId === codexId);
       const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
       const architecture = vi.spyOn(process, 'arch', 'get').mockReturnValue('x64');
       vi.stubEnv('ANTHROPIC_API_KEY', '');
@@ -849,12 +848,11 @@ describe('Server API Endpoints Unit Tests', () => {
         expect(body.sessions).toHaveLength(2);
         expect(body.sessions[0].desktopHandoff).toEqual({ targetId: 'codex-desktop', method: 'direct' });
         expect(body.sessions[1].desktopHandoff).toEqual({ targetId: 'claude-desktop', method: 'guided' });
-        expect(codexAuth).toHaveBeenCalledWith(workspacePath, [path.join(workspacePath, 'repo')], codexId);
-        expect(claudeAuth).toHaveBeenCalledWith(workspacePath, [path.join(workspacePath, 'repo')], claudeId);
+        expect(ownership).toHaveBeenCalledWith('codex', workspacePath, [path.join(workspacePath, 'repo')], codexId);
+        expect(ownership).toHaveBeenCalledWith('claude', workspacePath, [path.join(workspacePath, 'repo')], claudeId);
       } finally {
         find.mockRestore();
-        codexAuth.mockRestore();
-        claudeAuth.mockRestore();
+        ownership.mockRestore();
         cliUsable.mockRestore();
         platform.mockRestore();
         architecture.mockRestore();
@@ -873,7 +871,7 @@ describe('Server API Endpoints Unit Tests', () => {
         createdAt: '2026-08-15T00:00:00.000Z', updatedAt: '2026-08-16T00:00:00.000Z',
         messageCount: 2, workspacePath,
       }] as any);
-      const codexAuth = vi.spyOn(sessionFinder, 'canOpenCodexSessionInWorkspace').mockResolvedValue(false);
+      const codexAuth = vi.spyOn(sessionFinder, 'passesOwnershipCheck').mockResolvedValue(false);
 
       try {
         const response = await app.request(

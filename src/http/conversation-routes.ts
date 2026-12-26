@@ -12,7 +12,7 @@ import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type Convers
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
-import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
+import { findSessions, passesOwnershipCheck } from '../core/sessions/session-finder.js';
 import type { SessionSource } from '../harnesses/registry.js';
 import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
 
@@ -24,8 +24,7 @@ const findListedSession: FindResumableSession = async (root, agent, sessionId) =
   const manifest = await loadWorkspaceManifest(root);
   const repos = (await Promise.all((manifest?.repos ?? [])
     .map((repo) => containedTerminalCwd(root, path.basename(repo)).catch(() => null)))).filter((repo): repo is string => !!repo);
-  const checker = agent === 'codex' ? canOpenCodexSessionInWorkspace : agent === 'claude' ? canTransferClaudeSessionInWorkspace : null;
-  if (checker && !await checker(root, repos, sessionId)) return null;
+  if (!await passesOwnershipCheck(agent, root, repos, sessionId)) return null;
   const listed = await findSessions(root, repos, agent as SessionSource);
   const session = listed.find((candidate) => candidate.id === sessionId && candidate.assistant === agent);
   if (!session?.recordedCwd || session.threadKind === 'subagent') return null;

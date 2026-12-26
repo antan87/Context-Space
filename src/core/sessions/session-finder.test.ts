@@ -2,29 +2,13 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import {
-  canOpenCodexSessionInWorkspace,
-  canTransferClaudeSessionInWorkspace,
-  getClaudeProjectFolderName,
-  getAntigravityDir,
-  isCanonicalPathWithin,
-  isNoiseUserRecord,
-  claudeRecordText,
-  codexMessageText,
-  codexSessionId,
-  isCodexSessionId,
-  isInjectedContextText,
-  isCodexInjectedMessage,
-  getSessionTranscript,
-  findSessions,
-  findActiveAssistants,
-  clearSessionFinderCache,
-  openCopilotDb,
-  extractRecordUsage,
-  type CopilotSessionRow,
-  type CopilotTurnCountRow,
-  type CopilotTranscriptTurnRow,
-} from './session-finder.js';
+import { getAntigravityDir } from './readers/antigravity.js';
+import { canTransferClaudeSessionInWorkspace, getClaudeProjectFolderName, isNoiseUserRecord, claudeRecordText } from './readers/claude.js';
+import { canOpenCodexSessionInWorkspace, codexMessageText, codexSessionId, isCodexSessionId, isCodexInjectedMessage } from './readers/codex.js';
+import { openCopilotDb, type CopilotSessionRow, type CopilotTurnCountRow, type CopilotTranscriptTurnRow } from './readers/copilot.js';
+import { getSessionTranscript, findSessions, findActiveAssistants, clearSessionFinderCache } from './session-finder.js';
+import { isCanonicalPathWithin } from './session-ownership.js';
+import { isInjectedContextText, extractRecordUsage } from './session-records.js';
 
 describe('getClaudeProjectFolderName', () => {
   it('matches Claude Code encoding for a Windows path (colon, backslash, dot, underscore)', () => {

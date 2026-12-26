@@ -45,13 +45,12 @@ written to workspaces, so it must never change) and a matching adapter in `src/r
 
 ## 2. Saved sessions (only if `history: true`)
 
-Implement `SessionReader` (list sessions, check for any, read a transcript) in its own module and register it in
-`MODULAR_SESSION_READERS` in `src/core/sessions/session-readers.ts`. The type of that map comes from the registry, so a
-history harness without a reader fails the build. Return `AISession` records with the tool's real session id and
-`recordedCwd`; the terminal API checks that cwd against the workspace before it resumes. The GUI asks
-`/api/session-sources` and loads each source on its own.
-
-The Antigravity, Claude, Codex, Copilot and workspace readers still live in `session-finder.ts`.
+Implement `SessionReader` (`src/core/sessions/session-reader.ts`: list sessions, check for any, read a transcript) in
+`src/core/sessions/readers/<id>.ts` and list it in `src/core/sessions/session-readers.ts`. The type of that list comes from
+the registry, so a history harness without a reader fails the build. `session-records.ts` has what readers share. Return
+`AISession` records with the tool's real session id and `recordedCwd`; the terminal API checks that cwd against the
+workspace before it resumes. When the tool's records allow a strict proof that a session belongs to a workspace, give it as
+`ownsSession`. The GUI asks `/api/session-sources` and loads each source on its own.
 
 ## 3. MCP registration (only if `mcp: true`)
 
@@ -94,7 +93,7 @@ These still name harnesses directly. Check them when the new tool should appear 
 
 - `src/core/app/workspace-tools.ts`: the workspace-level MCP config files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`).
 - `src/resources/materializer.ts`: Codex custom agents (`.codex/agents`) are Codex-only.
-- `src/core/sessions/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
+- `src/core/sessions/readers/workspace-log.ts`: how the tool of a session in the workspace's own `.sessions` log is told.
 - `src/analyzers/detect-existing.ts`: existing instruction files found in a repo.
 - `src/harnesses/workspace-launch.ts`, `src/http/update-routes.ts` (update commands), `src/http/session-routes.ts` (desktop transfer checks), `src/core/app/update-check.ts`, `src/core/app/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
 - GUI: `WorkspaceLauncher.tsx` and `ExternalDiffLauncher.ts` name desktop apps and editors, some of which share a harness's name.
