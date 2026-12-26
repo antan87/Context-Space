@@ -11,6 +11,7 @@
  * - After the ops, the file grammar is checked: the blocks are exported and read back, and a placement that would read
  *   as a different kind is refused (`bad_structure`).
  * - A checkpoint with a check may only end ticked while a passing run matches it (`check_required`).
+ * - What the person wants to be asked about first is refused until the op carries their words (`ask_first`).
  * - A `requestId` makes a retry apply once: the same id and payload replays the first result.
  * - Every changed row, before and after, is recorded in `changes`, in the same transaction as the revision.
  */
@@ -21,10 +22,11 @@ import { getMeta, readDbId, readRevision, setMeta, beginImmediate, commitTransac
 import { WorkspaceDbError, isBusyError } from './errors.js';
 import { ROOT_KEY, destinationConflicts, footprintOf, reconstructBase, rowRefers, touchedKeys } from './footprint.js';
 import { contentHash, hasPassingRun } from './check-runs.js';
-import { OpError, effectiveCheck, runOp, LIMITS, type Op, type OpContext, type IssueCode } from './ops.js';
+import { OpError, effectiveCheck, rangeEnd, runOp, LIMITS, type Op, type OpContext, type IssueCode } from './ops.js';
 import { structureProblems } from './plan-text.js';
 import { Recorder, flushDoc, loadDoc, type ChangedRow, type DocBlock } from './store.js';
 import { maybeBackup } from './backup.js';
+import { SAID_ON_BOARD, ASK_FIRST, askFirstRefusal, closeHeld, doesOnly, keepHeld, needsAsking, opsNow, opsThatAsk, readAskFirst, readHeld, type HeldChange, type ToAsk } from './ask-first.js';
 
 export interface BatchInput {
   ops: Op[];
@@ -132,6 +134,8 @@ interface BatchOptions {
   requestSource?: string;
   /** Internal draft imports contribute to the same transaction, validation, history and revision as ordinary ops. */
   draft?: { edit: (ctx: OpContext) => void; finish: (ctx: OpContext) => void; acceptsCompletedCheck?: (block: DocBlock) => boolean };
+  /** The person's yes: these are the ops of this question, applied when they do what was asked and nothing more. */
+  answers?: HeldChange;
   /** Captures a Board response from the transaction, before a successful commit is acknowledged. */
   capture?: (result: Extract<BatchResult, { ok: true }>) => void;
 }
@@ -158,6 +162,10 @@ async function applyLocked(db: WorkspaceDb, batch: BatchInput, options: BatchOpt
     if (batch.dbId !== dbId) {
       sqlite.exec('ROLLBACK');
       return refuse(current, { op: null, code: 'db_changed', message: `This is not the database you read: you sent dbId "${batch.dbId}", it is "${dbId}" (a backup was restored or the workspace was moved). Read the plan again (\`ctxspace plan\`) and rebuild the batch from it. Nothing was applied.`, dbId });
+    }
+    if (options.answers && !readHeld(sqlite).some((one) => one.id === options.answers!.id)) {
+      sqlite.exec('ROLLBACK');
+      return refuse(current, { op: null, code: 'stale_revision', message: 'This was answered already.' });
     }
     if (batch.requestId) {
       // a request older than 7 days is gone, whether or not a later write has pruned its row yet
@@ -227,9 +235,12 @@ async function applyLocked(db: WorkspaceDb, batch: BatchInput, options: BatchOpt
 
     const ctx: OpContext = { db: sqlite, doc, rec, by, at, dbId, observedRevision: !options.implicitRevision, revision: current, refs: new Map(), taken: new Set(), log: [], newIds: [] };
     const errors: Issue[] = [];
+    const madeBy = new Map<string, number>();
     batch.ops.forEach((raw, index) => {
+      const made = ctx.newIds.length;
       try {
         runOp(ctx, raw);
+        for (const id of ctx.newIds.slice(made)) madeBy.set(id, index);
       } catch (error) {
         if (!(error instanceof OpError)) throw error;
         const op = raw as Op | undefined;
@@ -259,6 +270,20 @@ async function applyLocked(db: WorkspaceDb, batch: BatchInput, options: BatchOpt
     flushDoc(sqlite, doc, rec, by, at);
     options.draft?.finish(ctx);
     const rows = rec.finish();
+    // An accepted draft is the person's own choice; everything else an agent sends is held here, in the transaction that would save it.
+    const asks = options.draft ? [] : asksIn(sqlite, rows, by, at);
+    if (options.answers) {
+      if (!doesOnly(options.answers, asks, rows)) {
+        sqlite.exec('ROLLBACK');
+        return refuse(current, { op: null, code: 'stale_revision', message: 'It would do something else now than what was asked.' });
+      }
+      for (const row of rows) if (row.table === 'blocks' && options.answers.asks.some((ask) => ask.id === row.id)) row.agreed = SAID_ON_BOARD;
+      closeHeld(sqlite, options.answers.id, 'yes', at);
+    } else if (asks.length) {
+      sqlite.exec('ROLLBACK');
+      const message = await holdForPerson(db, { batch, asks, madeBy, by, at });
+      return { ok: false, revision: current, errors: [{ op: null, code: 'ask_first', message }], note: 'All or none: no op of this batch was applied.' };
+    }
     const next = current + 1;
     setMeta(sqlite, 'revision', next);
     const summary = clip(ctx.log.join('; '), 300);
@@ -282,6 +307,77 @@ async function applyLocked(db: WorkspaceDb, batch: BatchInput, options: BatchOpt
   }
   afterCommit(db);
   return result;
+}
+
+/** Keeps the ops that need a yes as a question, after the batch was rolled back, and returns what to tell the agent. */
+async function holdForPerson(db: WorkspaceDb, { batch, asks, madeBy, by, at }: { batch: BatchInput; asks: ToAsk[]; madeBy: Map<string, number>; by: string; at: string }): Promise<string> {
+  const { sqlite } = db;
+  const parent = sqlite.prepare('SELECT parent_id AS up FROM blocks WHERE id = ?');
+  const above = (id: string): string[] => {
+    const out: string[] = [];
+    for (let up = (parent.get(id) as { up: string | null } | undefined)?.up; up && !out.includes(up); up = (parent.get(up) as { up: string | null } | undefined)?.up) out.push(up);
+    return out;
+  };
+  const { waits, also } = opsThatAsk(batch.ops, asks, above, madeBy);
+  const doc = loadDoc(sqlite);
+  const takes = waits.flatMap((i) => {
+    const from = batch.ops[i]!.op === 'remove' ? doc.blocks.findIndex((b) => b.id === batch.ops[i]!.id) : -1;
+    return from < 0 ? [] : doc.blocks.slice(from, rangeEnd(doc.blocks, from) + 1).map((b) => b.id);
+  });
+  const added = new Set(asks.filter((ask) => ask.kind === 'added').map((ask) => madeBy.get(ask.id)));
+  const ops = waits.map((i): Op => (added.has(i) ? { ...batch.ops[i]!, askedFor: SAID_ON_BOARD } : batch.ops[i]!));
+  let kept: ReturnType<typeof keepHeld> = { outcome: 'too big' };
+  try {
+    await beginImmediate(db);
+    kept = keepHeld(sqlite, { by, at, asks, ops, takes, also });
+    await commitTransaction(db);
+  } catch {
+    // The answer is still no: without a kept question the agent asks in the chat.
+    try { sqlite.exec('ROLLBACK'); } catch { /* already ended */ }
+    kept = { outcome: 'too big' };
+  }
+  return askFirstRefusal(kept.outcome === 'said no' ? kept.asks : asks, kept.outcome, { waits, others: waits.length < batch.ops.length });
+}
+
+/**
+ * The person's answer to a question that waits. A yes runs its ops, as the agent, when they still do what was asked. Null when there is
+ * nothing to answer any more: the first answer stands, whichever window or process it came from.
+ */
+export function answerHeld(db: WorkspaceDb, { dbId, id, yes }: { dbId: string; id: string; yes: boolean }): Promise<BatchResult | null> {
+  return db.serialize(async () => {
+    const waiting = () => {
+      if (readDbId(db.sqlite) !== dbId) throw new WorkspaceDbError('replaced', 'The plan was replaced since you read it. Look at the Board again.');
+      return readHeld(db.sqlite).find((one) => one.id === id);
+    };
+    const question = waiting();
+    if (!question) return null;
+    const result = yes ? await applyLocked(db, { ops: opsNow(db.sqlite, question), ifRevision: readRevision(db.sqlite), dbId }, { by: question.by, answers: question }) : null;
+    if (result?.ok) return result;
+    await beginImmediate(db);
+    try {
+      const still = waiting();
+      if (still) closeHeld(db.sqlite, id, yes ? 'gone' : 'no', new Date().toISOString());
+      await commitTransaction(db);
+      return still ? result : null;
+    } catch (error) {
+      try { db.sqlite.exec('ROLLBACK'); } catch { /* already ended */ }
+      throw error;
+    }
+  });
+}
+
+function asksIn(sqlite: WorkspaceDb['sqlite'], rows: readonly ChangedRow[], by: string, at: string): ToAsk[] {
+  const kinds = readAskFirst(sqlite);
+  if (!kinds.length) return [];
+  const added = new Set(rows.filter((row) => row.table === 'blocks' && !row.before).map((row) => String(row.id)));
+  const started = (goal: string) => {
+    const finished = sqlite.prepare("SELECT id FROM blocks WHERE checkpoint_id = ? AND kind = 'step' AND done = 1").all(goal) as Array<{ id: string }>;
+    const now = sqlite.prepare('SELECT b.id FROM now n JOIN blocks b ON b.id = n.item_id WHERE b.checkpoint_id = ?').get(goal) as { id: string } | undefined;
+    return finished.some((step) => !added.has(step.id)) || (now !== undefined && !added.has(now.id));
+  };
+  const nameOf = (id: string) => String((sqlite.prepare('SELECT name FROM blocks WHERE id = ?').get(id) as { name: string | null } | undefined)?.name ?? '');
+  return needsAsking(rows, { by, at, started }).filter((one) => kinds.includes(one.kind)).map((one) => (one.kind === 'moved' ? { ...one, after: nameOf(one.after!) } : one))
+    .sort((a, b) => ASK_FIRST.indexOf(a.kind) - ASK_FIRST.indexOf(b.kind));
 }
 
 /** Schedules the day's backup after a committed write, without waiting for it. */

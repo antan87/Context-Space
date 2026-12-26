@@ -28,6 +28,7 @@ export function renderPlanFileInstructions(moved = false): string {
     'Read it with `ctxspace plan` before you start, and one item with `ctxspace plan <id>`. Change the plan and the Board with `ctxspace plan apply` (MCP `change_plan`); `ctxspace plan apply --help` shows how to write each change. `PLAN.md` is an export: do not edit it.',
     '',
     '- When you start a step, run `ctxspace plan now <id>`. When it is done, run `ctxspace plan done <id>`: a checkpoint with a check is ticked only once it passes.',
+    '- The Board shows the user where the work left their plan. Say it in the change: `why` you drop, reword or move something, and on a tick what you `chose` for them or did not try (`notTried`).',
     '- Add `Plan-Step: <id>` to the trailer lines of a commit for that item.',
     '- A question only the user can answer is a decision under what it holds up, with suggestions and what you do without an answer. Carry on with the rest. Never answer it yourself.',
   ].join('\n');

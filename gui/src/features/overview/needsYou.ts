@@ -8,6 +8,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { useChatAttention } from '../chat/useChatAttention.js';
 import type { PlanObservation } from '../plan/planFile.js';
+import { heldTitle } from '../plan/heldChange.js';
 import type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
 export type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
 
@@ -15,7 +16,7 @@ export type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
 export type NeedItem =
   | { kind: 'chat'; workspaceId: string; text: string; by: string; at: string }
   | QuestionNeed
-  | { kind: 'proposal'; workspaceId: string; id: string; text: string; action: string; by: string; at: string }
+  | { kind: 'held'; workspaceId: string; id: string; text: string; by: string; at: string }
   | { kind: 'check'; workspaceId: string; id: string; text: string };
 
 export interface QuestionNeed extends PlanObservation { kind: 'question'; workspaceId: string; id: string; text: string; holdsUp: string[]; detail?: string; by?: string; at: string; waiting?: boolean }
@@ -25,10 +26,11 @@ export const isUrgent = (question: Pick<QuestionNeed, 'holdsUp' | 'waiting'>) =>
 
 /**
  * How many questions wait for the developer in one workspace, as its Overview card and its left-bar row say it:
- * the AI's chat question and the plan questions that hold up work or have an AI waiting, never the folded ones.
+ * the AI's chat question, the plan questions that hold up work or have an AI waiting, and the changes that wait for a yes; never the
+ * folded ones.
  */
-export const waitingQuestionCount = (workspace: Pick<WorkspaceNeeds, 'questions' | 'chatQuestion'>) =>
-  workspace.questions.filter(isUrgent).length + Number(Boolean(workspace.chatQuestion));
+export const waitingQuestionCount = (workspace: Pick<WorkspaceNeeds, 'questions' | 'chatQuestion' | 'proposals'>) =>
+  workspace.questions.filter(isUrgent).length + workspace.proposals.length + Number(Boolean(workspace.chatQuestion));
 
 /** An AI waits in the workspace's chat for the answer: its own chat question, or a plan question it waits on. */
 export const waitsInChat = (workspace: Pick<WorkspaceNeeds, 'questions' | 'chatQuestion'>) =>
@@ -65,7 +67,7 @@ export function useWorkspaceQuestionStatus(
 
 /**
  * What waits, one workspace at a time, the one that waited longest first; within one, the AI waiting in the chat,
- * then the questions, old approval requests and failed checks. A question nothing and nobody waits for goes `aside`,
+ * then the questions, the changes to the plan that wait for a yes, and failed checks. A question nothing and nobody waits for goes `aside`,
  * and does not count as needing the developer.
  */
 export function needItems(needs: readonly WorkspaceNeeds[]): { groups: Array<{ workspaceId: string; items: NeedItem[] }>; aside: QuestionNeed[] } {
@@ -77,7 +79,7 @@ export function needItems(needs: readonly WorkspaceNeeds[]): { groups: Array<{ w
     const items: NeedItem[] = [
       ...(workspace.chatQuestion ? [{ kind: 'chat' as const, workspaceId: workspace.workspaceId, text: workspace.chatQuestion.message, by: workspace.chatQuestion.harness, at: workspace.chatQuestion.timestamp }] : []),
       ...workspace.questions.filter(isUrgent).map((entry) => question(workspace.workspaceId, entry)),
-      ...workspace.proposals.map((proposal) => ({ kind: 'proposal' as const, workspaceId: workspace.workspaceId, id: proposal.id, text: proposal.title, action: proposal.action, by: proposal.by, at: proposal.at })),
+      ...workspace.proposals.map((held) => ({ kind: 'held' as const, workspaceId: workspace.workspaceId, id: held.id, text: heldTitle(held), by: held.by, at: held.at })),
       ...workspace.failedChecks.map((check) => ({ kind: 'check' as const, workspaceId: workspace.workspaceId, id: check.id, text: check.title })),
     ];
     return { workspaceId: workspace.workspaceId, items };
@@ -104,7 +106,7 @@ export function summarizeNeeds(needs: readonly WorkspaceNeeds[]) {
   const { groups, aside } = needItems(needs);
   const items = groups.flatMap((group) => group.items);
   const questions = items.filter((item) => item.kind === 'question' || item.kind === 'chat');
-  const other = items.filter((item) => item.kind === 'proposal' || item.kind === 'check');
+  const other = items.filter((item) => item.kind === 'held' || item.kind === 'check');
   const closed = aiClosedLately(needs).slice(0, 8);
   const waitingCount = questions.length + other.length;
   return {

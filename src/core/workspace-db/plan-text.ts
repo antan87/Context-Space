@@ -22,7 +22,7 @@ const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
 export const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const FENCE = /^\s*(```|~~~)/;
 const DECIDE = /^(?:\*\*|__)?(?:decide|decision|question)\s*:\s*(?:\*\*|__)?\s*/i;
-const FIELD = /^(check|suggested(?: answers)?|if no answer|answer|outcome)\s*:\s*(.*)$/i;
+const FIELD = /^(check|suggested(?: answers)?|if no answer|answer|outcome|asked for|chose|not tried)\s*:\s*(.*)$/i;
 export const CHECKPOINTS_HEADING = /^(?:checkpoints|milestones)\b/i;
 const WORKSPACE_CHECKS = /^the workspace(?:'s)? (?:own )?(?:checks|tests)\.?$/i;
 /** The id an export puts at the end of an item or heading line. */
@@ -113,6 +113,25 @@ export function parseDetail(kind: ItemKind, detail: string): DetailFields {
     else if (kind === 'decision' && name.startsWith('suggested')) out.suggested = value.split(/\s+·\s+|\s+\|\s+/).map((a) => a.trim()).filter(Boolean);
     else if (kind === 'decision' && name === 'if no answer') out.ifNoAnswer = value;
     else if (kind === 'decision' && name === 'answer') out.answer = value;
+  }
+  return out;
+}
+
+/**
+ * What an agent says about a step besides its words: who asked for it, what it chose for the person, and what nobody has tried
+ * for real. Plain lines under the item, so they stay readable in PLAN.md and older versions keep them as notes.
+ */
+export interface StepMarks { askedFor?: string; chose?: string; notTried?: string }
+export const MARK_FIELDS = { askedFor: 'Asked for', chose: 'Chose', notTried: 'Not tried' } as const satisfies Record<keyof StepMarks, string>;
+
+export function stepMarks(detail: string): StepMarks {
+  const out: StepMarks = {};
+  if (!detail) return out;
+  for (const { name, value } of fieldLines(detail)) {
+    if (!value) continue;
+    if (name === 'asked for') out.askedFor = value;
+    else if (name === 'chose') out.chose = value;
+    else if (name === 'not tried') out.notTried = value;
   }
   return out;
 }

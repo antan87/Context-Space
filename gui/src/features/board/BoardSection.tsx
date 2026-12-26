@@ -8,9 +8,9 @@ import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { type ReactFlowInstance } from '@xyflow/react';
-import { Archive } from 'lucide-react';
+import { Archive, ChevronLeft, Search } from 'lucide-react';
 
-import { Button } from '../../design/index.js';
+import { Button, IconButton } from '../../design/index.js';
 import { useReplaceAddress } from '../../lib/useReplaceAddress.js';
 import { cn } from '../../lib/utils.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
@@ -41,8 +41,10 @@ import { usePlanRequest } from './usePlanRequest.js';
 import { AreaHeader } from './AreaHeader.js';
 import { useAddStep } from './useAddStep.js';
 import { AddStepPanel } from './AddStepPanel.js';
-import { AddStepButton, NoteButton, ReviewButton } from './BoardButtons.js';
+import { AddStepButton, NoteButton, QuestionsButton, ReviewButton } from './BoardButtons.js';
 import { AreaCanvas, OverviewCanvas } from './BoardCanvases.js';
+import { goalArea } from './roads/goalArea.js';
+import { RoadsView } from './roads/RoadsView.js';
 import { BoardNotices, EmptyBoard } from './BoardNotices.js';
 import { BOARD_NODE, isViewGesture, moveMs, nodeById, revealOverviewNode, showFocused } from './canvasView.js';
 import { useLayoutElementSize } from './useLayoutElementSize.js';
@@ -60,6 +62,7 @@ import { AnswerDocument } from './AnswerDocument.js';
 import { isStoryArea } from './areaStory.js';
 import { PlanDraftNotice } from './PlanDraftNotice.js';
 import { BoardNowLine } from './BoardNowLine.js';
+import { BoardTools, type BoardToolsProps } from './BoardTools.js';
 import { finishedAreaOf } from './boardHistory.js';
 import { AssignmentCard } from './AssignmentCard.js';
 import { specTarget } from './assignmentCardView.js';
@@ -93,10 +96,18 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const handledPlace = useRef<string | null>(null);
   const {
     plan, planView, clock, guidance, newsView, boardNewsView, knowledgeEntries, knowledgeNews, board, commitNotes, workspaceFiles,
-    changes, codeOpen, areas, showArchived, setShowArchived,
+    roads, merged, changes, codeOpen, areas, showArchived, setShowArchived,
     parts, loading, problems, areasLoading, filesPending, questionsPending, draftsConnected,
   } = useBoardSources({ workspaceId, workspaceName, active, readOnly });
   const root = useRef<HTMLDivElement>(null);
+
+  // The roads: the first view of a plan with a history. They say what is going on themselves, so no line stands above them and what is
+  // needed now and then waits in their corner. While they are read nothing is drawn, so the cards never flash by before them.
+  const planGoals = useMemo(() => (planView?.checkpoints ?? []).map((cp) => ({ id: cp.key, title: cp.title, done: cp.done })), [planView?.checkpoints]);
+  const showsRoads = roads !== undefined && roads !== null && planGoals.length > 0 && areas.length > 0;
+  const roadsPending = roads === undefined && planView?.store === 'database' && planGoals.length > 0;
+  const onRoads = showsRoads || roadsPending;
+  const [corner, setCorner] = useState<HTMLElement | null>(null);
 
   // Local Board moves have no browser-history entry. Save the place on navigation instead of on data refresh.
   const rememberArea = useCallback((areaId?: string, rowId?: string | null) => {
@@ -135,8 +146,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     reader, setReader, layout, setLayout, show, openInReader, closeReader, openLinked, goBack, openerRef, openerWasRef, pressedLinkRef,
     activeReaderCardId, readerBack, readerIndexInfo, previousTarget, nextTarget, navigateToReaderTarget,
   } = useBoardReader({ workspaceId, workspacePath, active, areas, activeArea, stepped, steppedRef, activeAreaTitleRef, setThreadSelectedId });
-  const { setBoardRow, stageWidth, navSettling, drawerOpen, setNarrowNavOpen, navToggleRef, openSearch, leaveIndexFor, sidebar } = useBoardIndex({
-    active, root, areas, areasLoading, stageSize, reader, codeOpen, refitOverview,
+  const { setBoardRow, stageWidth, navSettling, drawerOpen, setNarrowNavOpen, navToggleRef, navExpanded, openSearch, leaveIndexFor, sidebar } = useBoardIndex({
+    active, root, areas, areasLoading, stageSize, reader, codeOpen, rail: !onRoads, refitOverview,
   });
   const stageDock = readerDock(stageWidth);
   const { overview, overviewNodes, overviewLines, foldOpen, setFoldOpen } = useOverviewLayout({
@@ -303,9 +314,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   // Restore keyboard focus to Area button when stepping out
   const tryFocusArea = useCallback((id: string): boolean => {
     if (steppedRef.current?.phase === 'open' || boardBackFocusRef.current !== null) return false;
-    const nodeEl = Array.from(stageContainer?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [])
-      .find((el) => el.dataset.id === id);
-    const btn = nodeEl?.querySelector<HTMLElement>('button.board-area');
+    const nodeEl = stageContainer?.querySelector<HTMLElement>(nodeById(id));
+    const btn = nodeEl?.querySelector<HTMLElement>('button.board-area, [data-card-main]');
     if (btn) {
       focusingRef.current = true;
       btn.focus({ preventScroll: true });
@@ -627,6 +637,12 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     `/workspaces/${encodeURIComponent(workspaceId)}/documents`, { state: { artifactsList: true } },
   ), [navigateTo, workspaceId]);
 
+  // On its own, not only in the actions below: those are new whenever a plan change starts or ends, and the roads would be drawn again with them.
+  const openStep = useCallback((areaId: string, stepKey: string, buttonEl?: HTMLElement | null) => {
+    recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
+    jumpToItem({ areaId, nodeId: `row:step:${stepKey}` }, false, true);
+  }, [recordBoardJump, jumpToItem]);
+
   // Actions for Plane 0 & Plane 1
   const overviewActions = useMemo<BoardActions>(() => ({
     workspaceId,
@@ -634,10 +650,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     readOnly,
     openArea: stepInto,
     openArtifacts,
-    openStep: (areaId: string, stepKey: string, buttonEl?: HTMLElement | null) => {
-      recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
-      jumpToItem({ areaId, nodeId: `row:step:${stepKey}` }, false, true);
-    },
+    openStep,
     openCount: (areaId: string, kind: AreaCountKind, buttonEl?: HTMLElement | null) => {
       recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
       const area = areas.find((a) => a.id === areaId);
@@ -699,7 +712,11 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     ...planChanges,
     ...noteActions,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
+  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, openStep, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf, escapeBackFromRef, openRef]);
+
+  const openGoal = useCallback((goal: string, from: HTMLElement) => stepInto(goalArea(goal), from), [stepInto]);
+  const openGoalStep = useCallback((goal: string, step: string, from: HTMLElement) => openStep(goalArea(goal), step, from), [openStep]);
+  const askInChat = useCallback((line: string) => askInCLI?.({ line }), [askInCLI]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.
   const openCode = useCallback<NonNullable<BoardActions['openCode']>>((target, from) => {
@@ -736,10 +753,39 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const paneIcons = panelActions && (
     <div data-pane-actions className="flex shrink-0 items-center gap-0.5 opacity-50 transition-opacity duration-150 focus-within:opacity-100 hover:opacity-100 pointer-coarse:opacity-100">{panelActions}</div>
   );
-  const paneCorner = (
+  const tools: BoardToolsProps = {
+    workspaceId, active, news: newsView, newsCount: nowParts.news, newsLines, readOnly,
+    gotIt: { pending: markSeen.isPending, error: markSeen.error instanceof Error ? markSeen.error.message : undefined, onGotIt: () => { if (newsView) markSeen.mutate(newsView); } },
+    onNewsLine: goToNews,
+    returnNewsLine,
+    onSearch: openSearch,
+    areaForFinished: (item) => finishedAreaOf(areas, item),
+    onFinishedJump: (areaId) => {
+      recordBoardJump(root.current?.querySelector<HTMLElement>('[data-testid="board-history-button"]'));
+      jumpToArea(areaId);
+    },
+  };
+  const backOnBoard = !stepped && boardBackTarget && boardBackTarget.level !== 'overview' ? { label: boardBackLabel!, onBack: goBackOnBoard } : undefined;
+  /** The index's own button is in its header while it is open, and otherwise the search that opens it. */
+  const searchRef = navExpanded ? undefined : navToggleRef;
+  const paneCorner = onRoads ? (
+    // Review stands in the menu, and a note goes into a goal, where the button is too.
+    <div data-testid="roads-tools" className="absolute right-2 top-2 z-10 flex flex-col-reverse items-end gap-x-2 @min-[40rem]:flex-row @min-[40rem]:items-center">
+      {/* Not before the roads are there: without them these stand on the line above the cards, and a list opened here would close. */}
+      {showsRoads && <div className="flex items-center gap-0.5 text-muted-foreground">
+        {backOnBoard && <IconButton data-testid="board-back-button" label={`Back to ${backOnBoard.label}`} shortcut="Alt+←" icon={<ChevronLeft aria-hidden="true" />} onClick={backOnBoard.onBack} />}
+        {nowParts.waiting > 0 && <QuestionsButton waiting={nowParts.waiting} onPress={goToQuestion} />}
+        <span ref={setCorner} className="contents" />
+        <BoardTools {...tools} searchRef={searchRef} />
+      </div>}
+      {paneIcons}
+    </div>
+  ) : (
     <div className="absolute right-2 top-1.5 z-10 flex items-center gap-1.5">
-      {!readOnly && <ReviewButton files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />}
-      {noteButton}
+      {!readOnly && <>
+        <ReviewButton files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />
+        {noteButton}
+      </>}
       {paneIcons}
     </div>
   );
@@ -820,13 +866,14 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                   readerOpen={Boolean(reader)}
                   openEmptyAssignment={openEmptyAssignment}
                   fallbackFocus={navToggleRef}
+                  corner={onRoads ? corner : undefined}
                   onOpenSource={(doc, from) => openInReader(specTarget(doc), from)}
                 />
               )}
               <div className="relative min-h-0 flex-1">
               <div
                 ref={setStageContainer}
-                className="absolute inset-0"
+                className={cn('absolute inset-0', onRoads && '@container')}
                 onPointerDownCapture={(event) => {
                   overviewTakenBefore.current = overviewTakenRef.current;
                   if (isViewGesture(stageContainer, event.target)) {
@@ -852,7 +899,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                 }}
               >
                 {stepped?.phase !== 'open' && paneCorner}
-                {areas.length > 0 && totalArchived > 0 && (
+                {areas.length > 0 && !showsRoads && totalArchived > 0 && (
                   <div className="absolute left-3 top-2 z-10">
                     <Button
                       size="xs"
@@ -866,7 +913,18 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                     </Button>
                   </div>
                 )}
-                {areas.length > 0 ? <BoardActionsContext value={overviewActions}>
+                {showsRoads ? <RoadsView
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  roads={roads}
+                  merged={merged}
+                  goals={planGoals}
+                  workedOn={nowParts.who}
+                  readOnly={readOnly}
+                  onOpenGoal={openGoal}
+                  onOpenStep={openGoalStep}
+                  onAsk={askInCLI && !readOnly ? askInChat : undefined}
+                /> : roadsPending ? null : areas.length > 0 ? <BoardActionsContext value={overviewActions}>
                     <OverviewCanvas
                       nodes={overviewNodes}
                       edges={overviewLines}
@@ -955,6 +1013,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                       <span className="hidden @[44rem]:inline">Archived </span>({activeArea.archivedCount})
                     </Button>
                   )}
+                  {onRoads && <IconButton ref={searchRef} label="Search the board" shortcut="/" icon={<Search aria-hidden="true" />} onClick={openSearch} />}
                   {paneIcons}
               </AreaHeader>
               {addStep.open && <AddStepPanel area={activeArea} addStep={addStep} />}
@@ -1034,30 +1093,9 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
         pressedLinkRef.current = event.target instanceof Element ? event.target.closest<HTMLElement>('a, button[data-markdown-image]') : null;
       }}
     >
-      <BoardNotices parts={parts} hasAreas={areas.length > 0} besideIcons={Boolean(panelActions)} />
+      <BoardNotices parts={parts} hasAreas={areas.length > 0} besideIcons={Boolean(panelActions)} quiet={onRoads && !stepped} />
       {active && planView?.store === 'database' && <PlanDraftNotice key={workspaceId} workspace={workspaceId} connected={draftsConnected} readOnly={readOnly} />}
-      {(areas.length > 0 || !areasLoading) && (
-        <BoardNowLine
-          workspaceId={workspaceId}
-          active={active}
-          parts={nowParts}
-          news={newsView}
-          newsLines={newsLines}
-          readOnly={readOnly}
-          gotIt={{ pending: markSeen.isPending, error: markSeen.error instanceof Error ? markSeen.error.message : undefined, onGotIt: () => { if (newsView) markSeen.mutate(newsView); } }}
-          back={!stepped && boardBackTarget && boardBackTarget.level !== 'overview' ? { label: boardBackLabel!, onBack: goBackOnBoard } : undefined}
-          onNow={goToNow}
-          onQuestion={goToQuestion}
-          onNewsLine={goToNews}
-          returnNewsLine={returnNewsLine}
-          onSearch={openSearch}
-          areaForFinished={(item) => finishedAreaOf(areas, item)}
-          onFinishedJump={(areaId) => {
-            recordBoardJump(root.current?.querySelector<HTMLElement>('[data-testid="board-history-button"]'));
-            jumpToArea(areaId);
-          }}
-        />
-      )}
+      {!onRoads && (areas.length > 0 || !areasLoading) && <BoardNowLine parts={nowParts} back={backOnBoard} onNow={goToNow} onQuestion={goToQuestion} tools={tools} />}
       {body}
       {noteDialogs}
     </div>

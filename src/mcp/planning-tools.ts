@@ -6,6 +6,7 @@ import {
 import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
 import type { NexusFlowTool } from './tools.js';
 import { applyPlanBatch, planBatchSchema, planDbJson } from '../core/plan/plan-db-command.js';
+import { MARKS_HELP } from '../core/workspace-db/index.js';
 import { storeOf } from '../core/database/workspace-db-app.js';
 import { readPlanTextReadOnly } from '../core/plan/plan-file-store.js';
 import { boardActorName } from '../core/board/board.js';
@@ -56,7 +57,7 @@ export const planTools: NexusFlowTool[] = [
       return storeOf(root) === 'database' ? planDbJson(root) : readPlanTextReadOnly(root);
     }, { readOnly: true }),
   planningTool('change_plan',
-    'Apply an atomic batch of plan and Board ops on a moved workspace. Send the ids, revision and dbId from read_plan, and item or card revs for edits. A refused batch reports the current revision and every refused op. Pass a unique requestId and resend it with the same batch to retry safely. Adds return the requestId used. Removing a card requires ifRevision and dbId.',
+    'Apply an atomic batch of plan and Board ops on a moved workspace. Send the ids, revision and dbId from read_plan, and item or card revs for edits. A refused batch reports the current revision and every refused op. Pass a unique requestId and resend it with the same batch to retry safely. Adds return the requestId used. Removing a card requires ifRevision and dbId. ' + MARKS_HELP,
     planBatchSchema.extend({ harness: z.string().max(40).optional() }),
     async ({ harness, ...input }, root) => {
       const by = boardActorName(harness);

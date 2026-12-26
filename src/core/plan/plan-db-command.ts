@@ -9,7 +9,7 @@ import { loadFeatureConfig } from '../workspace/workspace.js';
 import { readAppDb, storeOf } from '../database/workspace-db-app.js';
 import { pendingDraftInfo } from '../database/workspace-db-drafts.js';
 import { runDbWrite } from '../database/workspace-db-write.js';
-import { OP_FIELDS, planView, type Op, type PlanViewOptions } from '../workspace-db/index.js';
+import { OP_FIELDS, askFirstNote, planView, type Op, type PlanViewOptions } from '../workspace-db/index.js';
 
 export const planBatchSchema = z.object({
   ops: z.array(z.unknown()).describe(`All or none. Ops: ${Object.keys(OP_FIELDS).join(', ')}. Use ids from read_plan or ctxspace plan.`),
@@ -50,9 +50,10 @@ export function planDbText(root: string, options?: PlanViewOptions): Promise<str
 export async function planDbJson(root: string) {
   const { read, checks, now } = await planDbParts(root, 0);
   const { pendingDrafts } = await readAppDb(root, pendingDraftInfo);
+  const askFirst = await readAppDb(root, (view) => askFirstNote(view.sqlite));
   return {
     ...planFileToJson({ ...read, source: 'file' }, checks, read.revs),
-    store: 'database' as const, revision: read.revision, dbId: read.dbId, now, pendingDrafts,
+    store: 'database' as const, revision: read.revision, dbId: read.dbId, now, pendingDrafts, ...(askFirst ? { askFirst } : {}),
     ...(pendingDrafts ? { notice: 'Plan drafts are pending. Run ctxspace plan drafts to see them.' } : {}),
   };
 }

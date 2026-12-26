@@ -403,21 +403,22 @@ function forgetLeft(remembered: Set<string>, window: ReadonlySet<string>): void 
 
 const lastExportScan = new Map<string, string>();
 
-/** A moved workspace's revision, finished checks and pending drafts. A busy poll keeps the last token. */
+/** A moved workspace's revision, questions to the person, finished checks and pending drafts. A busy poll keeps the last token. */
 export async function dbPollToken(workspaceRoot: string, last: string | null | undefined = null): Promise<string | null> {
   if (readSwitch(workspaceRoot)?.state !== 'on') {
     lastExportScan.delete(workspaceRoot);
     return null;
   }
   const { readAppDb } = await import('../database/workspace-db-app.js');
-  const { readDbId, readRevision } = await import('../workspace-db/index.js');
+  const { readAsksSeq, readDbId, readRevision } = await import('../workspace-db/index.js');
   const { exportDiskSignature, pendingDraftInfo } = await import('../database/workspace-db-drafts.js');
   const { runDbWrite } = await import('../database/workspace-db-write.js');
   const read = () => readAppDb(workspaceRoot, (view) => {
     const { complete } = view.sqlite.prepare("SELECT count(*) AS complete FROM check_runs WHERE legacy = 0 AND status != 'running'").get() as { complete: number };
     const revision = `${readDbId(view.sqlite)}:${readRevision(view.sqlite)}`;
     const { pendingDrafts, pendingDraftDigest } = pendingDraftInfo(view);
-    const token = `${revision}${complete ? `:${complete}` : ''}${pendingDrafts ? `:drafts=${pendingDrafts}:${pendingDraftDigest}` : ''}`;
+    const asks = readAsksSeq(view.sqlite);
+    const token = `${revision}${asks ? `:asks=${asks}` : ''}${complete ? `:${complete}` : ''}${pendingDrafts ? `:drafts=${pendingDrafts}:${pendingDraftDigest}` : ''}`;
     return { revision, token };
   });
   const state = await read().catch(() => null);

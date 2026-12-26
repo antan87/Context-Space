@@ -11,6 +11,7 @@ import {
 } from '../workspace-db/index.js';
 import { doDraftAction, type DraftAction, type DraftResults } from './workspace-db-drafts.js';
 import type { SeenDbChange } from '../board/whats-new.js';
+import type { RoadsChange } from '../plan/roads-app.js';
 
 export interface DbBatchOptions {
   by: string;
@@ -31,7 +32,8 @@ type Write = DraftAction
   | { type: 'undo'; seq: number; options: { by: string; dbId: string } }
   | { type: 'check-start'; id: string; options: Parameters<typeof startCheckRun>[2] }
   | { type: 'check-finish'; id: number; outcome: Parameters<typeof finishCheckRun>[2] }
-  | { type: 'seen'; change: SeenDbChange };
+  | { type: 'seen'; change: SeenDbChange }
+  | { type: 'roads'; change: RoadsChange };
 
 type Results = DraftResults & {
   batch: BatchResult;
@@ -41,6 +43,7 @@ type Results = DraftResults & {
   'check-start': CheckRun;
   'check-finish': CheckRun;
   seen: void;
+  roads: BatchResult | null;
 };
 type Reply = { result: Results[Write['type']] } | { error: string; name?: string; code?: WorkspaceDbErrorCode; planCode?: PlanFileError['code'] };
 
@@ -64,6 +67,12 @@ async function performWrite(root: string, db: WorkspaceDb, write: Write): Promis
     case 'seen': {
       const { writeSeenInDb } = await import('../board/whats-new.js');
       return writeSeenInDb(db, write.change);
+    }
+    case 'roads': {
+      const { writeRoadsInDb } = await import('../plan/roads-app.js');
+      const result = await writeRoadsInDb(db, write.change);
+      if (result?.ok) await publishCommittedExports(root, db);
+      return result;
     }
     case 'undo': {
       const result = await undo(db, write.seq, write.options);

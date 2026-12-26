@@ -21,11 +21,13 @@ interface BoardIndexOptions {
   stageSize: { width: number; height: number };
   reader: OpenReader | null;
   codeOpen: boolean;
+  /** Closed, the index leaves a strip with its button at the side. The roads have that button in their corner. */
+  rail: boolean;
   /** Lays the overview's view out again, for the room the index takes or leaves. */
   refitOverview: () => void;
 }
 
-export function useBoardIndex({ active, root, areas, areasLoading, stageSize, reader, codeOpen, refitOverview }: BoardIndexOptions) {
+export function useBoardIndex({ active, root, areas, areasLoading, stageSize, reader, codeOpen, rail, refitOverview }: BoardIndexOptions) {
   const [boardRow, setBoardRow] = useState<HTMLDivElement | null>(null);
   const boardRowSize = useLayoutElementSize(boardRow);
   const navDock = sidebarDock(boardRowSize.width);
@@ -43,7 +45,7 @@ export function useBoardIndex({ active, root, areas, areasLoading, stageSize, re
     if (!navUndecided || areasLoading || areas.length === 0 || boardRowSize.width === 0) return;
     setNavAuto(navStartsOpen(areas, boardRowSize));
   }, [navUndecided, areasLoading, areas, boardRowSize]);
-  const stageWidth = boardRowSize.width - (navOpen ? SIDEBAR.width : SIDEBAR.railWidth);
+  const stageWidth = boardRowSize.width - (navOpen ? SIDEBAR.width : rail ? SIDEBAR.railWidth : 0);
 
   const navSettling = navChoice === null && !navShown && !navDock.overlays;
   useLayoutEffect(() => {
@@ -167,9 +169,9 @@ export function useBoardIndex({ active, root, areas, areasLoading, stageSize, re
     stageWidth, navSettling,
     /** The index lies over the Board, as a drawer that is open. */
     drawerOpen: navDock.overlays && narrowNavOpen, setNarrowNavOpen,
-    navToggleRef, openSearch, leaveIndexFor,
+    navToggleRef, navExpanded, openSearch, leaveIndexFor,
     sidebar: {
-      dock: navDock, open: navOpen, onToggleOpen: onToggleNavOpen,
+      rail, dock: navDock, open: navOpen, onToggleOpen: onToggleNavOpen,
       narrowOpen: narrowNavOpen, onOpenNarrow: openNarrowNav, onCloseNarrow: closeNarrowNav,
       mode: navMode, onModeChange: onNavModeChange, query: navQuery, onQueryChange: setNavQuery,
       sections: navSections, waitingCount: navWaitingCount, focusSearch: searchRequest, fileReturn,

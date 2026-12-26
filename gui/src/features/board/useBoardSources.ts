@@ -24,6 +24,7 @@ import { buildBoardAreas } from './areas/build.js';
 import { useBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
 import { commitNotesOf } from './commitNotes.js';
 import { questionsKey, useQuestions } from './questionsData.js';
+import { useRoads } from './roads/roadsRequests.js';
 
 interface BoardSourcesOptions {
   workspaceId: string;
@@ -45,6 +46,7 @@ export function useBoardSources({ workspaceId, workspaceName, active, readOnly }
   useIncomingCommits(workspaceId, { enabled: listening });
   const connected = useFeedConnected(workspaceId, listening);
   const boardQuery = useBoard(workspaceId, { poll: listening && !connected });
+  const roadsQuery = useRoads(workspaceId, { active: listening, connected });
   const queryClient = useQueryClient();
   const workspaceFilesQuery = useWorkspaceFiles(workspaceId, { active: listening });
   const repositoryArtifacts = useQuery({
@@ -110,6 +112,9 @@ export function useBoardSources({ workspaceId, workspaceName, active, readOnly }
     if (prev.workspaceId === workspaceId && prev.sig !== null && prev.sig !== knowledgeNewsSig) void queryClient.invalidateQueries({ queryKey: knowledgeFileKey(workspaceId) });
   }, [workspaceId, newsView, knowledgeNewsSig, queryClient]);
   const board = boardQuery.data;
+  // The same steps give the same set, so commits that are none of the plan's draw no road again
+  const mergedList = recent.data?.commits.length ? recent.data.merged?.join(' ') : undefined;
+  const merged = useMemo<ReadonlySet<string> | null>(() => (mergedList === undefined ? null : new Set(mergedList.split(' '))), [mergedList]);
   const commitNotes = useMemo(() => commitNotesOf(board?.cards), [board?.cards]);
   const workspaceFiles = workspaceFilesQuery.data?.files;
   const questions = questionsQuery.data;
@@ -140,6 +145,11 @@ export function useBoardSources({ workspaceId, workspaceName, active, readOnly }
 
   return {
     plan, planView, clock, guidance, newsView, boardNewsView, knowledgeEntries, knowledgeNews, board, commitNotes, workspaceFiles,
+    /**
+     * The goals as roads; null for a plan without a history, undefined until read. A failed read shows the cards, and they stay while it is
+     * read again: the query itself is pending then, as if it had never been asked.
+     */
+    roads: roadsQuery.data ?? (roadsQuery.isFetched ? null : undefined), merged,
     changes, codeOpen, areas, showArchived, setShowArchived,
     parts, loading, problems, areasLoading,
     /** The files, the document list or the pictures of the repositories were not read yet. */

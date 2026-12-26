@@ -28,6 +28,13 @@ describe('Waiting for you', () => {
     const cli = { workspaceId: 'alpha', message: 'Format?', timestamp: at, id: 'r', harness: 'codex' };
     expect(waitingWork([alpha], [{ ...summary, questions: [] }], [cli], []).map(item => item.kind)).toEqual(['cli']);
   });
+  it('lists a change that waits for a yes in its place, and gives a new one another key', () => {
+    const held = { id: 'h1', by: 'codex', at: '2026-10-12T09:00:00Z', goal: 'g', dbId: 'x', asks: [{ kind: 'dropped' as const, id: 's', title: 'Old step' }] };
+    const [first, ...rest] = waitingWork([alpha], [{ ...summary, proposals: [held] }], [], []);
+    expect(first).toMatchObject({ kind: 'held', text: 'Codex wants to drop a step', by: 'Codex' });
+    expect(rest).toHaveLength(1);
+    expect(waitingWork([alpha], [{ ...summary, proposals: [{ ...held, id: 'h2' }] }], [], [])[0]!.key).not.toBe(first!.key);
+  });
   it('drops archived workspaces and supersedes a stale poll with the current stream', () => {
     expect(waitingWork([{ ...alpha, archivedAt: at }, beta], [summary], [], [prompt],
       { branch: 'beta', snapshot: null })).toEqual([]);

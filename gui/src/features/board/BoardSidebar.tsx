@@ -39,6 +39,8 @@ export interface BoardSidebarProps {
   active: boolean;
   fileReturn: number;
   onOpenFile: (file: IndexFile, button: HTMLElement) => void;
+  /** Closed, a strip with the button stays. Without it the button stands elsewhere. */
+  rail: boolean;
   dock: SidebarDock;
   open: boolean;
   onToggleOpen: () => void;
@@ -88,6 +90,7 @@ function ItemIcon({ item }: { item: NavItem }) {
 
 export function BoardSidebar({
   workspaceId, workspacePath, active, fileReturn, onOpenFile,
+  rail: showRail,
   dock,
   open,
   onToggleOpen,
@@ -463,10 +466,10 @@ export function BoardSidebar({
 
   // A stable wrapper keeps file buttons and their snapshot alive while a viewer covers the board.
   return <>
-    {!expanded && rail}
+    {!expanded && showRail && rail}
     <div hidden={!expanded} style={expanded ? { display: 'contents' } : undefined}>
       {dock.overlays && <>
-        <div aria-hidden="true" style={{ width: SIDEBAR.railWidth }} className="shrink-0 border-r border-border/60 bg-card" />
+        {showRail && <div aria-hidden="true" style={{ width: SIDEBAR.railWidth }} className="shrink-0 border-r border-border/60 bg-card" />}
         <div aria-hidden="true" data-sidebar-backdrop="true" className="absolute inset-0 z-30 bg-background/60 backdrop-blur-xs" onClick={onCloseNarrow} />
       </>}
       {sidebarNav}
