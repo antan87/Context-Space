@@ -1,12 +1,13 @@
-import { Bell, Clock, Play, X } from 'lucide-react';
+import { Bell, Check, Clock, Play, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { ConversationLimitResume, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { Button, Checkbox, IconButton } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { useConfig } from '../../lib/api/config.js';
-import { useClockTick } from '../../lib/useClockTick.js';
-import { formatIn, formatReset, resumeCandidate, usageNow } from './chatLimits.js';
+import { accessLook, chosenMode } from './agentLook.js';
+import { AgentSign } from './AgentSign.js';
+import { formatIn, formatReset, type HandoverOptions } from './chatLimits.js';
 
 /** Told outside the window too when the browser or desktop allows it; the line in the chat says it either way. */
 function notify(text: string) {
@@ -52,10 +53,49 @@ export function AlwaysContinue({ onTurnedOn }: { onTurnedOn: () => void }) {
   );
 }
 
-/**
- * Beside the usage line, only once a limit has stopped an agent: continue by itself at the reset, or only be told.
- */
-export function LimitResume({ participants, focusedId, plan, queued, busy, disabled, act }: {
+function accessWords(agent: RoomParticipantSnapshot) {
+  const mode = chosenMode(agent);
+  return mode ? accessLook({ current: mode }).words : 'Access unknown';
+}
+
+/** A saved backup applies to future stops in this chat only. */
+export function LimitBackup({ handover, disabled, onBackup }: {
+  handover: HandoverOptions;
+  disabled: boolean;
+  onBackup: (id: string | null) => void;
+}) {
+  const { severalKinds, backups, backup } = handover;
+  return (
+    <section aria-label="When a limit stops an agent" className="space-y-1.5 border-t border-border pt-3 text-xs">
+      <p className="font-semibold">When a limit stops an agent</p>
+      {!severalKinds && <p className="text-muted-foreground">Add a different AI to this chat to choose a backup.</p>}
+      {(severalKinds || backup) && (
+        <>
+          <p className="text-muted-foreground">In this chat only, the backup automatically gets the request and attachments. It uses its own access setting.</p>
+          <div className="flex flex-wrap gap-1">
+            <Button type="button" size="sm" variant={!backup ? 'secondary' : 'outline'} aria-pressed={!backup}
+              disabled={disabled} onClick={() => onBackup(null)}>{!backup && <Check aria-hidden="true" />}Wait</Button>
+            {backups.map((agent) => (
+              <Button key={agent.id} type="button" size="sm" className="max-w-full" aria-pressed={agent === backup}
+                variant={agent === backup ? 'secondary' : 'outline'} disabled={disabled} onClick={() => onBackup(agent.id)}>
+                {agent === backup && <Check aria-hidden="true" />}
+                <AgentSign agent={agent.agent} />
+                <span className="truncate">{agent.alias}</span>
+                <span className="font-normal text-muted-foreground">{accessWords(agent)}</span>
+              </Button>
+            ))}
+          </div>
+          {backup && !backups.includes(backup) && <p className="text-state-needs">{backup.alias} is unavailable right now.</p>}
+          {!backup && !backups.length && <p className="text-muted-foreground">No backup is ready right now.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+interface ResetProps {
+  candidate: RoomParticipantSnapshot | null;
+  now: number;
   participants: readonly RoomParticipantSnapshot[];
   focusedId: string | null;
   plan: ConversationLimitResume | undefined;
@@ -63,8 +103,35 @@ export function LimitResume({ participants, focusedId, plan, queued, busy, disab
   busy: boolean;
   disabled: boolean;
   act: (body: Record<string, unknown>) => void;
+}
+
+/** A one-time handover works even when the agent has no known reset time. */
+export function LimitResume({ handover, onHandover, ...props }: ResetProps & {
+  handover: HandoverOptions;
+  onHandover: (from: string, to: string) => void;
 }) {
-  const now = usageNow(useClockTick(), participants);
+  const from = props.busy ? undefined : handover.from;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+      <ResetActions {...props} />
+      {from && handover.destinations.map((to) => (
+        <Button key={to.id} type="button" variant="ghost" size="sm" disabled={props.disabled}
+          aria-label={`Let ${to.alias} continue`} className="max-w-full text-primary"
+          title={`Hand over once. Send ${from.alias}’s request, available attachments and changed file names to ${to.alias}. ${to.alias} gets the next messages too.${props.plan ? ' This replaces the reset plan.' : ''}`}
+          onClick={() => onHandover(from.id, to.id)}>
+          <AgentSign agent={to.agent} />
+          <span className="truncate">Let {to.alias} continue</span>
+          <span className="font-normal text-muted-foreground">{accessWords(to)}</span>
+        </Button>
+      ))}
+      {from && !handover.destinations.length && (
+        <span className="text-xs text-muted-foreground">Add a different AI with usage left to continue now.</span>
+      )}
+    </div>
+  );
+}
+
+function ResetActions({ participants, focusedId, plan, queued, busy, disabled, act, candidate, now }: ResetProps) {
   const name = participants.find((each) => each.id === plan?.participantId)?.alias ?? 'The agent';
   const limit = plan?.limit?.toLowerCase() ?? 'usage limit';
   const before = useRef(plan?.state);
@@ -97,14 +164,14 @@ export function LimitResume({ participants, focusedId, plan, queued, busy, disab
     );
   }
 
-  const candidate = busy ? null : resumeCandidate(participants, focusedId, now);
   if (!candidate) return null;
   const choose = (then: 'continue' | 'notify') => act({ action: 'limit-resume', participantId: candidate.id, then });
   return (
-    <div data-limit-resume="offer" className="mr-auto flex items-center gap-1">
+    <div data-limit-resume="offer" className="mr-auto flex min-w-0 items-center gap-1">
       <Button type="button" size="sm" variant="ghost" disabled={disabled} className="text-primary" onClick={() => choose('continue')}
         title={`${candidate.alias} goes on by itself when the limit resets, while the app is open`}>
-        <Clock aria-hidden="true" />Continue at reset
+        <Clock aria-hidden="true" />
+        <span className="truncate">{candidate.id === focusedId ? 'Continue at reset' : `Continue ${candidate.alias} at reset`}</span>
       </Button>
       <IconButton type="button" size="sm" label="Only tell me at the reset" icon={<Bell className="size-3.5" aria-hidden="true" />} disabled={disabled}
         onClick={() => {

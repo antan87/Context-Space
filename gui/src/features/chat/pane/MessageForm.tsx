@@ -35,7 +35,7 @@ export function MessageForm({ snapshot, suggestions, onSubmit, onAll, onFocusAge
           onHopDecision={(hopId, decision) => void act({ action: 'hop-decision', hopId, decision })}
           onContinue={() => void act({ action: 'continue-agent-talk', extraHops: 3 })} />
         <AgentStatusRow snapshot={snapshot} room={room} disabled={disabled} canSend={box.availability.canSend} act={act}
-          onCommand={onCommand} onCompact={onCompact} />
+          onCommand={onCommand} onCompact={onCompact} onHandedOver={() => onAll(false)} />
         {!room.ended && !all && room.focused?.status === 'ended' && firstLive && (
           <div role="status" className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground">
             <span>{room.label} ended. Switch to an active agent to keep chatting.</span>

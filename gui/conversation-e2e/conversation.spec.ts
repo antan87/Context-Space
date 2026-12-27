@@ -2237,6 +2237,109 @@ test('the account limit shows beside the message box only when close or reached,
   await expect(notice).toHaveText(/^5-hour limit reached, continue \S+/);
 });
 
+async function addCodexForHandover(page: Page, access: 'Can edit' | 'Asks first', source = 'Claude') {
+  const chat = conversationFor(page);
+  await chat.getByRole('button', { name: 'Add an agent' }).click();
+  await page.getByRole('list', { name: 'Agents to add' }).getByText('Codex', { exact: true }).click();
+  await page.getByRole('button', { name: access, exact: true }).click();
+  await page.getByRole('button', { name: 'Bring into chat' }).click();
+  await expect(chat.locator('[data-agent-pill="Codex"]')).toHaveText('Codex' + access);
+  await chat.getByRole('button', { name: '@' + source, exact: true }).click();
+}
+
+test('Antigravity handover works without a reset time even when Codex joins after the stop', async ({ page }) => {
+  await startConversation(page, 'Antigravity');
+  await send(page, 'Report quota');
+  const chat = conversationFor(page);
+  await expect(chat.getByText('Antigravity reached its individual quota. Try again when the limit resets.').last()).toBeVisible();
+  await addCodexForHandover(page, 'Can edit', 'Antigravity');
+  await expect(chat.locator('[data-limit-resume]')).toHaveCount(0);
+  await chat.getByRole('button', { name: 'Let Codex continue' }).click();
+  await expect(messageFor(page)).toHaveAttribute('placeholder', 'Write to Codex');
+  await expect(chat.getByText('Antigravity reached its usage limit. Codex takes over.', { exact: true }).last()).toBeVisible();
+});
+
+test('one-time handover shows access, explains a refusal and lets the person retry', async ({ page }) => {
+  await startConversation(page);
+  await addCodexForHandover(page, 'Asks first');
+  const chat = conversationFor(page);
+  const transfer = chat.getByRole('button', { name: 'Let Codex continue' });
+  await expect(transfer).toHaveCount(0);
+  await send(page, 'Stop at the limit');
+  await expect(transfer).toContainText('Asks first');
+  await expect(messageFor(page)).toHaveAttribute('placeholder', 'Write to Claude');
+  await expect(chat.getByText(/Codex takes over/)).toHaveCount(0);
+  const reason = 'Codex has reached its limit too.';
+  await page.route('**' + route, (request) => request.fulfill({ status: 409, json: { error: reason } }), { times: 1 });
+  await transfer.click();
+  await expect(chat.getByRole('alert').filter({ hasText: reason })).toBeVisible();
+  await transfer.click();
+  await expect(chat.getByText('Claude reached its five-hour limit. Codex takes over.', { exact: true }).last()).toBeVisible();
+  await expect(messageFor(page)).toHaveAttribute('placeholder', 'Write to Codex');
+  await expect(transfer).toHaveCount(0);
+  await expect(chat.locator('[data-memory-share]')).not.toContainText('Backup:');
+  await expect(chat.locator('[data-limit-resume]')).toHaveCount(0);
+});
+
+test('automatic handover is off by default, can be cleared, and only runs after opt-in', async ({ page }) => {
+  await startConversation(page);
+  const chat = conversationFor(page);
+  const usage = chat.locator('[data-memory-share]');
+  const menu = page.getByRole('region', { name: 'When a limit stops an agent' });
+  await usage.click();
+  await expect(menu).toContainText('Add a different AI');
+  await page.keyboard.press('Escape');
+  await addCodexForHandover(page, 'Can edit');
+  await usage.click();
+  const wait = menu.getByRole('button', { name: 'Wait' });
+  const backup = menu.getByRole('button', { name: /^Codex/ });
+  await expect(wait).toHaveAttribute('aria-pressed', 'true');
+  await backup.click();
+  await expect(backup).toHaveAttribute('aria-pressed', 'true');
+  await wait.click();
+  await expect(wait).toHaveAttribute('aria-pressed', 'true');
+  await backup.click();
+  await expect(usage).toContainText('Backup: Codex');
+  await page.keyboard.press('Escape');
+  await send(page, 'Stop at the limit');
+  await expect(messageFor(page)).toHaveAttribute('placeholder', 'Write to Codex');
+  await expect(chat.getByText('Claude reached its five-hour limit. Codex takes over.', { exact: true }).last()).toBeVisible();
+});
+
+test('a handover cannot use a backup while it is being removed or after it leaves', async ({ page }) => {
+  await startConversation(page);
+  await addCodexForHandover(page, 'Asks first');
+  await send(page, 'Stop at the limit');
+  const chat = conversationFor(page);
+  const transfer = chat.getByRole('button', { name: 'Let Codex continue' });
+  await expect(transfer).toBeEnabled();
+  const usage = chat.locator('[data-memory-share]');
+  await usage.click();
+  const menu = page.getByRole('region', { name: 'When a limit stops an agent' });
+  const backup = menu.getByRole('button', { name: /^Codex/ });
+  await expect(backup).toContainText('Asks first');
+  await backup.click();
+  await expect(usage).toContainText('Backup: Codex');
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**' + route, async (request) => {
+    if (request.request().method() === 'POST' && request.request().postDataJSON().action === 'remove') await held;
+    await request.fallback();
+  });
+  try {
+    await page.getByRole('button', { name: 'Remove Codex from chat' }).click();
+    await expect(backup).toBeDisabled();
+    await expect(transfer).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(menu).toContainText('Add a different AI');
+  await expect(backup).toHaveCount(0);
+  await expect(usage).not.toContainText('Backup:');
+  await expect(transfer).toHaveCount(0);
+});
+
 test('a reached limit offers to continue at the reset, or only to tell, and writing takes over', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);

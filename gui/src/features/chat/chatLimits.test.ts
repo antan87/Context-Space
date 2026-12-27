@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
+import type { ConversationSnapshot, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import {
-  describeWindow, formatIn, formatReset, limitAnnouncement, memoryLabel, memoryNotice, memoryShare, memoryTone,
+  describeWindow, formatIn, formatReset, handoverOptions, limitAnnouncement, memoryLabel, memoryNotice, memoryShare, memoryTone,
   recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageDetails, usageHeadline, usageLine, windowTone,
 } from './chatLimits.js';
 
@@ -43,6 +43,34 @@ describe('chat limits', () => {
     ],
   };
   const attention = (...participants: RoomParticipantSnapshot[]) => usageAttention(usageAccounts(participants), now);
+
+  const handover = (participants: RoomParticipantSnapshot[], focus: string, target?: string, when = now) =>
+    handoverOptions({
+      room: { participants, entryMeta: target ? [{ targetParticipantIds: [target] }] : [] },
+      entries: target ? [{ kind: 'user', text: 'Work on this' }] : [],
+    } as ConversationSnapshot, focus, when);
+  const stopped = { ...claude, limits: { status: 'reached' as const, resetsAt: null, windows: [] } };
+
+  it('hands over without a reset time, excluding shared accounts, stopped and disconnected agents', () => {
+    const second = { ...claude, id: 'second', limits: null };
+    const choices = handover([stopped, second, codex, { ...stopped, id: 'other', agent: 'antigravity' },
+      { ...codex, id: 'gone', status: 'ended' }, { ...codex, id: 'starting', status: 'starting' }], stopped.id);
+    expect(choices.from).toBe(stopped);
+    expect(choices.destinations).toEqual([codex]);
+    expect(choices.backups).toEqual([codex]);
+    expect(handover([claude, second], claude.id).backups).toEqual([]);
+  });
+
+  it('uses the newest shared usage and stops offering a transfer at reset', () => {
+    const second = { ...claude, id: 'second', limits: { ...weeklyReached, reportedAt: now } };
+    expect(handover([stopped, codex, second], second.id).from).toBe(second);
+    expect(handover([stopped, codex, second], second.id, undefined, at(3, 9)).from).toBeUndefined();
+  });
+
+  it('keeps the stopped agent after joining a backup but drops the offer after the transfer', () => {
+    expect(handover([stopped, codex], codex.id, claude.id).from).toBe(stopped);
+    expect(handover([stopped, codex], codex.id, codex.id).from).toBeUndefined();
+  });
 
   it('counts down in the two largest units and never too early', () => {
     const minute = 60_000;
