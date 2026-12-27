@@ -195,8 +195,16 @@ function AppInner() {
             releaseUrl={update.offered.releaseUrl || GITHUB_RELEASE_URL}
             canInstall={update.canInstall}
             busy={update.updatingApp}
+            activeWork={update.activeWork}
+            activeWorkCheckError={update.activeWorkCheckError}
+            confirmingBusyRestart={update.confirmingBusyRestart}
+            waitingToRestart={update.waitingToRestart}
             onDownload={() => { void update.download(); }}
             onRestart={() => { void update.restart(); }}
+            onRestartWhenIdle={update.restartWhenIdle}
+            onRestartAnyway={() => { void update.restartAnyway(); }}
+            onRetryActiveWorkCheck={() => { void update.retryActiveWorkCheck(); }}
+            onCancelRestartWait={update.cancelRestartWait}
             onLater={update.putOff}
           />
         ) : undefined}

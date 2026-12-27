@@ -3,6 +3,7 @@ import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/workspace/archive-guard.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
@@ -96,23 +97,44 @@ export function registerConversationRoutes(
   });
 
   app.get(`${route}/agents`, requireDashboard, async (c) => {
-    if (!await resolveWorkspace(c.req.param('id'))) {
-      return c.json({ error: 'Workspace unavailable.' }, 404);
-    }
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
       const items = await listAgents(c.req.query('refresh') === '1');
+      const installed = new Set(items.filter(item => item.installed).map(item => item.id));
+      const last = conversations.lastAgent(cwd, installed);
+      const first = last ?? (await loadConfig({ quiet: true })).defaultAssistant;
       return c.json(items.map((item) => {
         if (!isConversationAgent(item.id)) return item;
         const known = conversations.getKnownAgentConfig(item.id);
-        if (!known?.model && !known?.effort) return item;
+        const preferred = conversations.preferredAgentConfig(item.id);
         return {
           ...item,
-          ...(known.model ? { model: known.model } : {}),
-          ...(known.effort ? { effort: known.effort } : {}),
+          ...known,
+          ...(item.installed && item.id === first && { suggested: last ? 'last' : 'default' }),
+          ...((preferred.model || preferred.effort) && { preferred }),
         };
       }));
     } catch {
       return c.json({ error: 'Could not check which agents are installed. Try again.' }, 503);
+    }
+  });
+
+  // Opening the join form may start a temporary process. Listing agents never does.
+  app.post(`${route}/agent-options/:agent`, requireDashboard, async (c) => {
+    const agent = c.req.param('agent');
+    if (!isConversationAgent(agent)) return c.json({ error: 'Unknown agent.' }, 400);
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
+    try {
+      assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'check agent options');
+      const known = conversations.getKnownAgentConfig(agent);
+      const config = known?.model?.options.length && c.req.query('refresh') !== '1'
+        ? known : await conversations.probeAgentConfig(agent);
+      return c.json({ ...config, preferred: conversations.preferredAgentConfig(agent) });
+    } catch (error) {
+      if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
+      return c.json({ error: 'Could not load agent options.' }, 503);
     }
   });
 
@@ -253,6 +275,13 @@ export function registerConversationRoutes(
         if (!isConversationAgent(body.agent) || (body.id !== null && typeof body.id !== 'string')) {
           return c.json({ error: 'Invalid conversation agent or conversation ID.' }, 400);
         }
+        const { model, effort } = body;
+        if (model !== undefined && (typeof model !== 'string' || !model.trim())) {
+          return c.json({ error: 'Invalid model.' }, 400);
+        }
+        if (effort !== undefined && (typeof effort !== 'string' || !effort.trim())) {
+          return c.json({ error: 'Invalid effort.' }, 400);
+        }
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
           const sessionId = (body.resume as { sessionId?: unknown } | null)?.sessionId;
@@ -267,7 +296,7 @@ export function registerConversationRoutes(
         // Read right before the start, serialized against queued room writes so another window's start/show cannot race.
         const result = await conversations.withSerializedRecords(cwd, () => {
           const before = conversations.get(cwd);
-          const id = conversations.start(cwd, agent, previousId, resume);
+          const id = conversations.start(cwd, agent, previousId, resume, resume ? undefined : { model, effort });
           return { id, ...(before && isUnusedConversation(before) ? { replacedId: before.id } : {}) };
         });
         return c.json(result, 202);

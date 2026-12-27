@@ -34,3 +34,34 @@ export function useConversationAgents(conversationPath: string, enabled: boolean
     },
   };
 }
+
+type AgentOptions = Pick<ChatAgentInfo, 'model' | 'effort' | 'preferred'>;
+
+/** Ask only for the open form. A retry bypasses the server's saved catalog. */
+export function useAgentOptions(conversationPath: string, agent: ChatAgentInfo) {
+  const refresh = useRef(false);
+  const query = useQuery<AgentOptions>({
+    queryKey: ['agent-options', conversationPath, agent.id],
+    enabled: agent.installed,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const suffix = refresh.current ? '?refresh=1' : '';
+      refresh.current = false;
+      const response = await dashboardSessionFetch(`${conversationPath}/agent-options/${encodeURIComponent(agent.id)}${suffix}`, {
+        method: 'POST', signal,
+      });
+      if (!response.ok) throw new Error('Could not load models.');
+      return response.json();
+    },
+  });
+  return {
+    ...query,
+    refreshOptions: () => {
+      refresh.current = true;
+      void query.refetch();
+    },
+  };
+}
