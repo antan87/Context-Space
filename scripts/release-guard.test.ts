@@ -303,13 +303,49 @@ describe('release required-check list', () => {
 describe('CI workflow wiring', () => {
   const { jobs } = readYaml('.github/workflows/ci.yml');
 
-  it.each([
-    ['ci.yml', 'ubuntu-latest', 5, '2'],
-    ['browser-windows.yml', 'windows-latest', 6, '1'],
-  ])('%s runs a complete set of Playwright shards on %s from one build', (file, os, count, workers) => {
-    const job = readYaml(`.github/workflows/${file}`).jobs['gui-e2e'];
+  it('ci.yml builds backend and GUI artifacts once and shares them across shards', () => {
+    type Step = { run?: string; uses?: string; with?: Record<string, unknown>; 'working-directory'?: string; env?: Record<string, string> };
+    const buildSteps = jobs['build-artifacts'].steps as Step[];
+    const backend = buildSteps.findIndex((step) => step.run === 'npm run build:backend');
+    const prodGui = buildSteps.findIndex((step) => step.run === 'npm run build --prefix gui');
+    const e2eGui = buildSteps.findIndex((step) => step.run?.startsWith('npm run build:e2e --prefix gui'));
+    const uploads = buildSteps
+      .filter((step) => step.uses?.startsWith('actions/upload-artifact@'))
+      .map((step) => step.with?.name);
+    expect(backend).toBeGreaterThanOrEqual(0);
+    expect(prodGui).toBeGreaterThan(backend);
+    expect(e2eGui).toBeGreaterThan(backend);
+    expect(uploads).toEqual(['ci-dist', 'ci-e2e-gui']);
+
+    const e2eJob = jobs['gui-e2e'];
+    expect(e2eJob.needs).toBe('build-artifacts');
+    expect(e2eJob.strategy.matrix.include).toEqual(
+      Array.from({ length: 5 }, (_, index) => ({ os: 'ubuntu-latest', shard: `${index + 1}/5` })),
+    );
+    const e2eSteps = e2eJob.steps as Step[];
+    const downloads = e2eSteps
+      .filter((step) => step.uses?.startsWith('actions/download-artifact@'))
+      .map((step) => step.with?.name);
+    expect(downloads).toEqual(['ci-dist', 'ci-e2e-gui']);
+    const playwright = e2eSteps.findIndex((step) => step.run?.startsWith('npx playwright test'));
+    expect(playwright).toBeGreaterThan(0);
+    expect(e2eSteps[playwright]).toMatchObject({
+      'working-directory': 'gui',
+      run: 'npx playwright test --grep-invert @dev-server --shard=${{ matrix.shard }}',
+      env: { E2E_DIST: '${{ runner.temp }}/e2e-gui', PLAYWRIGHT_WORKERS: '2' },
+    });
+
+    for (const consumer of ['unit-tests-windows', 'gui-e2e-windows-short']) {
+      expect(jobs[consumer].needs).toBe('build-artifacts');
+      const consumerSteps = jobs[consumer].steps as Step[];
+      expect(consumerSteps.some((step) => step.uses?.startsWith('actions/download-artifact@') && step.with?.name === 'ci-dist')).toBe(true);
+    }
+  });
+
+  it('browser-windows.yml runs a complete set of Playwright shards on windows-latest from one build', () => {
+    const job = readYaml('.github/workflows/browser-windows.yml').jobs['gui-e2e'];
     expect(job.strategy.matrix.include).toEqual(
-      Array.from({ length: count }, (_, index) => ({ os, shard: `${index + 1}/${count}` })),
+      Array.from({ length: 6 }, (_, index) => ({ os: 'windows-latest', shard: `${index + 1}/6` })),
     );
     const steps: { run?: string; 'working-directory'?: string }[] = job.steps;
     const backend = steps.findIndex((step) => step.run === 'npm run build:backend');
@@ -321,7 +357,7 @@ describe('CI workflow wiring', () => {
     expect(steps[playwright]).toMatchObject({
       'working-directory': 'gui',
       run: 'npx playwright test --grep-invert @dev-server --shard=${{ matrix.shard }}',
-      env: { E2E_DIST: '${{ runner.temp }}/e2e-gui', PLAYWRIGHT_WORKERS: workers },
+      env: { E2E_DIST: '${{ runner.temp }}/e2e-gui', PLAYWRIGHT_WORKERS: '1' },
     });
   });
 
