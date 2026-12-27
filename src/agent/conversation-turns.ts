@@ -82,6 +82,7 @@ export class ConversationTurns {
     }
     // Writing first takes over from what was planned for the reset.
     clearLimitResume(room);
+    room.queuePausedByTurn = undefined;
     const turnModeLabel: RoomEntryMeta['turnModeLabel'] = targets.length === 1 ? 'single' : turnMode;
     const targetLabel = targets.map((target) => target.alias).join(', ');
     for (const hop of room.pendingHops) {
@@ -291,7 +292,10 @@ export class ConversationTurns {
       if (participant.status === 'working') {
         finishEntries(room, participant.id);
         participant.status = 'ready';
-        if (failed && room.queue.length) room.queuePaused = true;
+        if (failed && room.queue.length && !room.queuePaused) {
+          room.queuePaused = true;
+          room.queuePausedByTurn = turnId;
+        }
         if (completed && !failed && !reportsLimits(participant.agent) && participant.limits) {
           participant.limits = null;
         }
@@ -312,7 +316,7 @@ export class ConversationTurns {
         }
         this.parts.agentMessages.deliver(cwd, room);
         this.parts.queue.advance(cwd, room);
-        if (failed) void this.parts.limits.planAlways(cwd, room, participant, turnId);
+        if (failed) void this.parts.limits.afterFailedTurn(cwd, room, participant, turnId);
       } else if (sequenceId && participant.status !== 'stopping') {
         this.finishStep(cwd, room, sequenceId, participant.id, turnId);
       }

@@ -783,6 +783,40 @@ describe('multi-agent room routes', () => {
     expect(conversations.get(cwd)?.room?.leftParticipants.some((p) => p.id === codexId)).toBe(true);
   });
 
+  it('hands the work to the backup agent when a limit stops one, by itself or on a click', async () => {
+    const id = await start('claude');
+    const join = async (agent: string) => {
+      const { participantId } = await (await post({ action: 'join', id, agent, contextScope: 'short', canEdit: true })).json() as { participantId: string };
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === participantId)?.status).toBe('ready'), { timeout: 5_000 });
+      return participantId;
+    };
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = await join('codex');
+    const antigravityId = await join('antigravity');
+
+    for (const backupParticipantId of ['', '  ', 7, {}]) {
+      expect((await post({ action: 'room-settings', id, backupParticipantId })).status).toBe(400);
+    }
+    expect((await post({ action: 'room-settings', id, backupParticipantId: 'gone' })).status).toBe(409);
+    expect((await post({ action: 'limit-handover', id, participantId: claudeId })).status).toBe(400);
+    const early = await post({ action: 'limit-handover', id, participantId: claudeId, toParticipantId: codexId });
+    expect(early.status).toBe(409);
+    expect((await early.json()).error).toContain('not reached any more');
+
+    expect((await post({ action: 'room-settings', id, backupParticipantId: codexId })).status).toBe(200);
+    expect((await readReconnectedSnapshot()).room.backupParticipantId).toBe(codexId);
+    expect((await post({ action: 'send', id, text: 'Stop at the limit', targetParticipantIds: [claudeId] })).status).toBe(202);
+    const requests = () => conversations.get(cwd)!.entries.filter((entry) => entry.kind === 'user' && entry.text.includes('Take over and finish its work.'));
+    await vi.waitFor(() => expect(requests()).toHaveLength(1), { timeout: 5_000 });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+    expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'notice', text: 'Claude reached its five-hour limit. Codex takes over.' }));
+
+    expect((await post({ action: 'room-settings', id, backupParticipantId: null })).status).toBe(200);
+    expect((await post({ action: 'limit-handover', id, participantId: claudeId, toParticipantId: antigravityId })).status).toBe(202);
+    await vi.waitFor(() => expect(requests()).toHaveLength(2), { timeout: 5_000 });
+    expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'notice', text: 'Claude reached its five-hour limit. Antigravity takes over.' }));
+  });
+
   it('rejects empty targetParticipantIds and invalid optional participantId with 400 and forwards queue targeting', async () => {
     const id = await start('claude');
     expect((await post({ action: 'send', id, text: 'hi', targetParticipantIds: [] })).status).toBe(400);

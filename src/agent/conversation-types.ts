@@ -479,6 +479,8 @@ export interface ConversationRoomSnapshot {
   focusedParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
+  /** The agent that takes over when a usage limit stops another one. Absent: the person chose none. */
+  backupParticipantId?: string;
   turnOrder?: string[];
   turnSequence?: {
     sequenceId: string;

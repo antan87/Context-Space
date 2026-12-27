@@ -144,6 +144,8 @@ export interface ConversationRoom {
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
   turnOrder: string[];
+  /** The agent that takes over when a usage limit stops another one; null until the person chooses one. */
+  backupParticipantId?: string | null;
   activeExchange: RoomExchangeState | null;
   pendingHops: PendingAgentHop[];
   processedA2aMessages: Map<string, { fingerprint: string; result: AgentMessageDispatchResult }>;
@@ -155,6 +157,10 @@ export interface ConversationRoom {
   limitResumeTimer?: ReturnType<typeof setTimeout>;
   /** How many times it is being found out whether an agent goes on by itself after its limit. */
   planningResumes?: number;
+  /** Takeovers that wait for the chat to be free. Stopping an agent drops them: then the person wants quiet, not more work. */
+  waitingHandovers?: Set<symbol>;
+  /** The turn whose failure paused the queue, while nothing else has: only then may a takeover let the queue go on. */
+  queuePausedByTurn?: string;
   saveTimer?: ReturnType<typeof setTimeout>;
   /** When this chat last continued by itself, so a wrong reset time cannot make it try again and again. */
   limitResumedAt?: number;
@@ -333,6 +339,7 @@ export function buildRoomSnapshot(room: ConversationRoom): ConversationRoomSnaps
     focusedParticipantId: room.focusedParticipantId,
     agentTalkMode: room.agentTalkMode,
     turnMode: room.turnMode,
+    ...(room.backupParticipantId && room.participants.has(room.backupParticipantId) ? { backupParticipantId: room.backupParticipantId } : {}),
     turnOrder: normalizedTurnOrder(room),
     turnSequence: room.pendingSequence
       ? {

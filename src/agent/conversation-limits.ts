@@ -6,11 +6,13 @@ import { ConversationError, appendEntry, clearLimitResume, isRoomBusy } from './
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
 import type { ChatHost } from './chat-host.js';
 import type { ConversationQueue } from './conversation-queue.js';
+import type { LimitHandovers } from './conversation-handover.js';
 
 export class LimitResumes {
   constructor(
     private readonly chat: ChatHost,
     private readonly queue: ConversationQueue,
+    private readonly handovers: LimitHandovers,
     /** The person's "Always continue" setting, read when a limit stops an agent. */
     private readonly alwaysContinue?: () => Promise<boolean>,
   ) {}
@@ -38,12 +40,16 @@ export class LimitResumes {
     this.step(cwd, room, room.limitResume);
   }
 
-  /** With "Always continue" on, a turn a limit stopped is planned as if the person had pressed "Continue at reset". */
-  async planAlways(cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string): Promise<void> {
-    if (!this.alwaysContinue) return;
+  /**
+   * A turn failed, maybe at a limit: the chat's backup agent takes over. Without one, and with "Always continue" on, it
+   * is planned as if the person had pressed "Continue at reset".
+   */
+  async afterFailedTurn(cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string): Promise<void> {
+    if (!this.alwaysContinue && !room.backupParticipantId) return;
     room.planningResumes = (room.planningResumes ?? 0) + 1;
     try {
-      await this.planIfAlways(cwd, room, participant, turnId, this.alwaysContinue);
+      if (await this.handovers.takeOver(cwd, room, participant, turnId)) return;
+      if (this.alwaysContinue) await this.planIfAlways(cwd, room, participant, turnId, this.alwaysContinue);
     } finally {
       room.planningResumes -= 1;
       this.chat.changed(cwd, room);

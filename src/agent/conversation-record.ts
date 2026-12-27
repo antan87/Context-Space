@@ -47,6 +47,7 @@ interface PersistedRoomRecord {
   focusedParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
+  backupParticipantId?: string;
   turnOrder?: string[];
   activeExchange: RoomExchangeState | null;
   pendingHops: PendingAgentHop[];
@@ -554,6 +555,7 @@ export class ConversationRecords {
                 focusedParticipantId: focusedId,
                 agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
                 turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
+                ...(participants.some((p) => p.id === parsed.backupParticipantId) ? { backupParticipantId: parsed.backupParticipantId } : {}),
                 activeExchange: recovered.activeExchange,
                 pendingHops: recovered.pendingHops,
                 entryMeta,
@@ -827,6 +829,9 @@ export class ConversationRecords {
         focusedParticipantId,
         agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
         turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
+        backupParticipantId: typeof parsed.backupParticipantId === 'string' && participants.has(parsed.backupParticipantId)
+          ? parsed.backupParticipantId
+          : null,
         turnOrder: Array.isArray(parsed.turnOrder)
           ? parsed.turnOrder.filter((id): id is string => typeof id === 'string' && participants.has(id))
           : [...participants.keys()],
@@ -891,6 +896,7 @@ export class ConversationRecords {
       focusedParticipantId: room.focusedParticipantId,
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
+      ...(room.backupParticipantId ? { backupParticipantId: room.backupParticipantId } : {}),
       turnOrder: normalizedTurnOrder(room),
       activeExchange: room.activeExchange,
       pendingHops: room.pendingHops,
