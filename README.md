@@ -22,7 +22,7 @@ It's free and open source, and it works with the Claude Code, Codex or Antigravi
 | Bring the repos together | Follow the plan |
 |:---|:---|
 | ![Choosing two repos for a new workspace](docs/images/tour-repos.webp) | ![A plan with two finished steps and the step Claude is on now](docs/images/tour-plan.webp) |
-| Say what you want to build and pick the repos. ContextSpace writes the instruction files your AI reads, such as `AGENTS.md` and `CLAUDE.md`. | See what's finished and what your AI is doing now, and look back at what changed. |
+| Say what you want to build and pick the repos. ContextSpace writes the instruction files your AI reads, such as `AGENTS.md`. | See what's finished and what your AI is doing now, and look back at what changed. |
 
 | Answer its questions | Review before you commit |
 |:---|:---|
@@ -44,16 +44,24 @@ chmod +x ContextSpace-*.AppImage
 ./ContextSpace-*.AppImage
 ```
 
+If it stops with `libfuse.so.2`, which newer Ubuntu versions don't include, start it like this instead:
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./ContextSpace-*.AppImage
+```
+
+The first time, the app asks where your repos are and where to keep workspaces.
+
 There is no Mac download yet. You can [install from source](docs/reference.md#install-from-source-cli-gui-and-desktop-development) instead.
 
 ## Your first feature
 
 1. Choose **New workspace** and say what you want to build.
-2. Choose the repos it touches, then **Create workspace**.
+2. Choose the repos it touches. To let your AI change code, open **More options** and choose **New branch & worktree**. Otherwise the repos start read-only. Then **Create workspace**.
 3. Choose an AI and ask it to plan the work.
 4. Follow the plan, answer its questions, and open **Review** to read the changes.
 
-Prefer the terminal? The `ctxspace` command does this too. See [Getting started](GETTING_STARTED.md).
+Prefer the terminal? The `ctxspace` command does this too. You install it separately: see [Getting started](GETTING_STARTED.md).
 
 ## Which AI tools work
 
