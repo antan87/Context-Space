@@ -12,7 +12,6 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import {
   BRAND_NAME,
@@ -22,13 +21,14 @@ import {
   GITHUB_RELEASE_PAGE_URL,
   DESKTOP_INSTALLER_USER_AGENT,
 } from '../../utils/constants.js';
+import { findPackageRoot } from '../../utils/package-root.js';
 
 /**
- * The Electron project, `desktop/` at the root of this repository. This file compiles to `dist/core/app/desktop-install.js`,
- * three levels below that root.
+ * The Electron project, `desktop/` at the root of this repository. Works from
+ * `src/core/app/`, `dist/core/app/`, and single-file bundles under `dist/`.
  */
 export function desktopProjectDir(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'desktop');
+  return path.join(findPackageRoot(import.meta.url, 3), 'desktop');
 }
 
 interface ReleaseAsset {

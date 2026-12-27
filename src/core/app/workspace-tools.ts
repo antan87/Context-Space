@@ -7,6 +7,7 @@ import type { AIAssistant } from '../../types.js';
 import { BRAND_CONFIG } from '../../utils/constants.js';
 import { customHomeEnv } from '../../utils/brand-config.js';
 import { assertNoLinkedPathComponents, atomicWriteFile } from '../../utils/fs-safety.js';
+import { findPackageRoot } from '../../utils/package-root.js';
 import { isVersionAfter } from './versions.js';
 import { installedLastingRuntime, isTemporaryRuntimePath, startedLastingRuntime } from './lasting-runtime.js';
 
@@ -20,7 +21,10 @@ export const CLI_ALIAS_LAUNCHER = '.contextspace/bin/contextspace';
 export const CLAUDE_CLI_PERMISSIONS = ['plan', 'knowledge search', 'ask', 'news'].flatMap((command) => [`Bash(ctxspace ${command}:*)`, `Bash(./${CLI_LAUNCHER} ${command}:*)`]);
 export interface CliRuntime { command: string; entry: string; electron?: boolean }
 export function currentCliRuntime(): CliRuntime {
-  return { command: process.execPath, entry: fileURLToPath(new URL('../../index.js', import.meta.url)), electron: Boolean(process.versions.electron) };
+  const entry = import.meta.url.endsWith('.ts')
+    ? fileURLToPath(new URL('../../index.js', import.meta.url))
+    : path.join(findPackageRoot(import.meta.url, 3), 'dist', 'index.js');
+  return { command: process.execPath, entry, electron: Boolean(process.versions.electron) };
 }
 
 /**

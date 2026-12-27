@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Parser, Language, type Node as SyntaxNode, type Tree } from 'web-tree-sitter';
 
 import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { findPackageRoot } from '../utils/package-root.js';
 import type { ExtractedSymbol } from '../shared/commits.js';
 export type { ExtractedSymbol, SymbolKindLabel } from '../shared/commits.js';
 
@@ -93,7 +93,7 @@ function resolveWasmPath(filename: string): string {
     if (existsSync(directPath)) {
       return directPath;
     }
-    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../node_modules/@vscode/tree-sitter-wasm/wasm', filename);
+    return path.join(findPackageRoot(import.meta.url, 2), 'node_modules/@vscode/tree-sitter-wasm/wasm', filename);
   }
 }
 

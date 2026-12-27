@@ -1,9 +1,12 @@
+import { writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'rolldown';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const entry = resolve(dist, 'index.js');
+const desktopEntry = resolve(dist, 'desktop-server.js');
+const desktopBundle = resolve(dist, 'desktop-server.bundle.js');
 const bundledModules = new Set([
   'commands/explain-cli.js',
   'commands/note-cli.js',
@@ -41,3 +44,32 @@ await build({
   }],
   output: { file: entry, format: 'esm', sourcemap: true },
 });
+
+// Bundle the desktop backend's internal modules into one file so launch avoids
+// resolving ~300 local ESM files, and turn on Node's compile cache BEFORE
+// importing the bundle so both the bundle and external packages are cached.
+await build({
+  input: desktopEntry,
+  platform: 'node',
+  plugins: [{
+    name: 'desktop-external-packages',
+    resolveId(source, importer) {
+      if (!importer) return;
+      if (!source.startsWith('.') && !isAbsolute(source)) {
+        return { id: source, external: true };
+      }
+    },
+  }],
+  output: {
+    file: desktopBundle,
+    format: 'esm',
+    sourcemap: true,
+    codeSplitting: false,
+  },
+});
+
+await writeFile(
+  desktopEntry,
+  `import { enableCompileCache } from 'node:module';\n\nenableCompileCache();\nawait import('./desktop-server.bundle.js');\n`,
+  'utf8',
+);

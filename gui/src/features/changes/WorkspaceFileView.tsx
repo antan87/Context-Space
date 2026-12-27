@@ -1,8 +1,12 @@
 import type { LineRange } from '../board/lineNotes.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch } from '../../lib/api/client.js';
+import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import type { WorkspaceFile } from '../workspace-shell/openRequests.js';
-import { MonacoFileViewer } from './adapters/MonacoFileViewer.js';
+
+const MonacoFileViewer = loadWhenShown(() => import('./adapters/MonacoFileViewer.js').then((module) => module.MonacoFileViewer), {
+  loading: <p role="status" className="p-3 text-xs text-muted-foreground">Opening the viewer…</p>,
+});
 
 type ReadResult = { content: string; omitted?: 'binary' | 'too-large' };
 

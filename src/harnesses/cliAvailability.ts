@@ -19,7 +19,7 @@
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import { posix, win32 } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { findPackageRoot } from '../utils/package-root.js';
 import { DEFAULT_PROBE_TIMEOUT_MS, runProcessProbe, type ProcessProbeResult } from '../utils/process-probe.js';
 import { findExecutable, getAugmentedPath, type FindExecutableFs } from '../utils/user-paths.js';
 import { HARNESSES } from './registry.js';
@@ -139,7 +139,7 @@ const defaultCliLookupFs: CliLookupFs = {
   realpathSync: (filePath) => fsSync.realpathSync(filePath),
 };
 
-const DEFAULT_APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const DEFAULT_APP_ROOT = findPackageRoot(import.meta.url, 2);
 let testAppRootsOverride: readonly string[] | null = null;
 
 /** Test-only override for the app's own root directories whose `node_modules/.bin` entries are stripped. */

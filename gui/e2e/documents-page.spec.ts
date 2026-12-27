@@ -2983,16 +2983,21 @@ test.describe('DC2 adversarial probes', () => {
     const alert = page.getByRole('alertdialog');
 
     const assertConflictFocus = async (label: string) => {
+      await expect(alert).toBeHidden();
       await expect(reader.getByTestId('document-conflict-bar')).toBeVisible();
-      await page.waitForTimeout(100);
-      const info = await page.evaluate(() => ({
-        tag: document.activeElement?.tagName ?? null,
-        inReader: Boolean(document.querySelector('[data-documents-reader]')?.contains(document.activeElement)),
-        inConflictBar: Boolean(document.querySelector('[data-testid="document-conflict-bar"]')?.contains(document.activeElement)),
-      }));
-      expect(info.tag, `${label}: dropped to BODY`).not.toBe('BODY');
-      expect(info.inReader, `${label}: left Reader`).toBe(true);
-      expect(info.inConflictBar, `${label}: did not focus conflict bar`).toBe(true);
+      await expect.poll(
+        () => page.evaluate(() => ({
+          tag: document.activeElement?.tagName ?? null,
+          inReader: Boolean(document.querySelector('[data-documents-reader]')?.contains(document.activeElement)),
+          inConflictBar: Boolean(document.querySelector('[data-testid="document-conflict-bar"]')?.contains(document.activeElement)),
+        })),
+        { message: `${label}: focus should land inside Reader's conflict bar (never BODY)` },
+      ).toMatchObject({
+        inReader: true,
+        inConflictBar: true,
+      });
+      const activeTag = await page.evaluate(() => document.activeElement?.tagName ?? null);
+      expect(activeTag, `${label}: dropped to BODY`).not.toBe('BODY');
     };
 
     // 1. open-link -> Save & continue -> 409
