@@ -6,25 +6,15 @@ import type { ConversationRoom, ParticipantSession } from './conversation-room.j
 import type { ConversationFile } from './conversation-types.js';
 import { handoverMessage, limitWords } from './limit-handover.js';
 import { CONTINUE_MESSAGE } from './limit-resume.js';
-import { limitAttention, newestLimits } from './usage-limits.js';
+import { blocksWork, limitAttention, newestLimits } from './usage-limits.js';
 
 /** Another agent may still be answering: the backup waits this long for its turn before the person is asked instead. */
 const WAIT_MS = 10 * 60_000;
 const LOOK_AGAIN_MS = 5_000;
-/** An agent that never says when its limit resets is worth trying again after this long. */
-const TRY_AGAIN_MS = 5 * 3_600_000;
 
 const reachedLimit = (room: ConversationRoom, participant: ParticipantSession) => {
   const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
   return attention?.reached ? attention : null;
-};
-
-/** Whether a limit keeps this agent from taking over now. */
-const isBlocked = (room: ConversationRoom, participant: ParticipantSession): boolean => {
-  const reached = reachedLimit(room, participant);
-  if (!reached) return false;
-  const reportedAt = newestLimits(room.participants.values(), participant.agent)?.reportedAt;
-  return reached.resetsAt !== null || reportedAt === undefined || Date.now() - reportedAt < TRY_AGAIN_MS;
 };
 
 export class LimitHandovers {
@@ -127,7 +117,7 @@ export class LimitHandovers {
     if (!reachedLimit(room, from)) return `${from.alias}'s limit is not reached any more. You can write to it.`;
     if (to.agent === from.agent) return `${to.alias} shares its limit with ${from.alias}.`;
     if (to.removing || to.status === 'ended' || (to.status === 'ready' && !to.adapter)) return `${to.alias} is not connected.`;
-    if (isBlocked(room, to)) return `${to.alias} has reached its limit too.`;
+    if (blocksWork(newestLimits(room.participants.values(), to.agent))) return `${to.alias} has reached its limit too.`;
     return null;
   }
 

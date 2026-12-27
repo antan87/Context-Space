@@ -61,6 +61,20 @@ describe('chat limits', () => {
     expect(handover([claude, second], claude.id).backups).toEqual([]);
   });
 
+  it('lets a busy agent be the backup, but offers a one-time handover only to a free one', () => {
+    const busy = { ...codex, status: 'working' as const };
+    const choices = handover([stopped, busy], stopped.id);
+    expect(choices.backups).toEqual([busy]);
+    expect(choices.destinations).toEqual([]);
+  });
+
+  it('offers an agent without a reset time again hours after its limit, like the handover itself', () => {
+    const antigravity = { ...stopped, id: 'other', agent: 'antigravity' as const, limits: { ...stopped.limits, reportedAt: now } };
+    const hour = 3_600_000;
+    expect(handover([stopped, antigravity], stopped.id, undefined, now + 4 * hour).destinations).toEqual([]);
+    expect(handover([stopped, antigravity], stopped.id, undefined, now + 5 * hour).destinations).toEqual([antigravity]);
+  });
+
   it('uses the newest shared usage and stops offering a transfer at reset', () => {
     const second = { ...claude, id: 'second', limits: { ...weeklyReached, reportedAt: now } };
     expect(handover([stopped, codex, second], second.id).from).toBe(second);

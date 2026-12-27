@@ -68,7 +68,7 @@ export function LimitBackup({ handover, disabled, onBackup }: {
   return (
     <section aria-label="When a limit stops an agent" className="space-y-1.5 border-t border-border pt-3 text-xs">
       <p className="font-semibold">When a limit stops an agent</p>
-      {!severalKinds && <p className="text-muted-foreground">Add a different AI to this chat to choose a backup.</p>}
+      {!severalKinds && !backup && <p className="text-muted-foreground">Add a different AI to this chat to choose a backup.</p>}
       {(severalKinds || backup) && (
         <>
           <p className="text-muted-foreground">In this chat only, the backup automatically gets the request and attachments. It uses its own access setting.</p>

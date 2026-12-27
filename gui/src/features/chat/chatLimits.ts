@@ -1,5 +1,5 @@
 import type { ConversationSnapshot, ConversationLimitWindow, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import { hasReset, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
+import { blocksWork, hasReset, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
 
 export const MEMORY_WARNING_PERCENT = 75;
 export const MEMORY_DANGER_PERCENT = 90;
@@ -96,7 +96,8 @@ export function handoverOptions(snapshot: ConversationSnapshot, focusedId: strin
   const live = participants.filter((p) => p.status !== 'ended');
   const limited = (p: RoomParticipantSnapshot) => limitAttention(newestLimits(participants, p.agent), now)?.reached;
   const stopped = live.filter((p) => p.status === 'ready' && limited(p));
-  const ready = live.filter((p) => p.status === 'ready' && !limited(p));
+  // One that is still answering can be the backup: the handover waits for it.
+  const able = live.filter((p) => (p.status === 'ready' || p.status === 'working') && !blocksWork(newestLimits(participants, p.agent), now));
   const backup = participants.find((p) => p.id === snapshot.room?.backupParticipantId);
   const severalKinds = new Set(live.map((p) => p.agent)).size > 1;
 
@@ -106,8 +107,8 @@ export function handoverOptions(snapshot: ConversationSnapshot, focusedId: strin
   const targets = snapshot.room?.entryMeta[last]?.targetParticipantIds;
   const from = stopped.find((p) => p.id === focusedId)
     ?? stopped.find((p) => !targets?.length || targets.includes(p.id));
-  const destinations = from ? ready.filter((p) => p.agent !== from.agent) : [];
-  return { from, destinations, backup, backups: severalKinds ? ready : [], severalKinds };
+  const destinations = from ? able.filter((p) => p.status === 'ready' && p.agent !== from.agent) : [];
+  return { from, destinations, backup, backups: severalKinds ? able : [], severalKinds };
 }
 
 export type HandoverOptions = ReturnType<typeof handoverOptions>;
