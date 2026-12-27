@@ -373,6 +373,7 @@ export const testAcpContract = (agent: ConversationAgent) => describe(`${agent} 
         { label: 'Weekly Gemini limit', usedPercent: 21, status: 'ok' },
       ] });
       expect(view().limitsReported).toBe(true);
+      await conversations.dispose();
       conversations = new Conversations(() => open('--usage-reached'));
       conversations.start(cwd, agent, null);
       await expect.poll(() => view().limits).toMatchObject({ status: 'reached', windows: [
