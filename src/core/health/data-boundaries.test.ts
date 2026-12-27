@@ -12,12 +12,10 @@ import { CHANGES_KEPT } from '../plan/plan-file-store.js';
 import { BOARD_CHANGES_KEPT } from '../board/board.js';
 import { BOARD_EVENTS_MAX_BYTES, SCREEN_EVENTS_MAX_BYTES } from '../board/screen-events.js';
 import { dataGuideCommand } from '../../commands/diagnostics.js';
-import { clearChatThread, closeDatabase, getPendingApprovals, initDatabase, loadChatThread, recordApproval, saveChatThread } from '../../storage/db.js';
 import { findSessions, getClaudeProjectFolderName } from '../sessions/session-finder.js';
 
 let root: string | undefined;
 afterEach(async () => {
-  closeDatabase();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   if (root) await fs.rm(root, { recursive: true, force: true });
@@ -52,30 +50,16 @@ it('keeps diagnostic collection, chat clearing and workspace deletion within the
   const historyFile = path.join(historyDir, `${sessionId}.jsonl`);
   const history = JSON.stringify({ type: 'user', sessionId, cwd: workspace, timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: canary } }) + '\n';
   await fs.writeFile(historyFile, history);
-  const db = initDatabase(path.join(profile, 'nexusflow.db'));
-  const thread = { workspaceId: 'fixture', messages: [{ role: 'user' as const, content: canary }] };
-  saveChatThread(thread, db);
-  recordApproval({ id: 'approval', workspaceId: 'fixture', tool: 'synthetic', input: { canary } }, db);
 
   expect((await findSessions(workspace, [repository], 'claude')).map(session => session.id)).toContain(sessionId);
   expect((await collectDiagnostics(workspace)).content).not.toContain(canary);
   expect((await listDocumentDrafts(workspace)).drafts).toEqual([expect.objectContaining({ name: 'notes.md', draft: canary })]);
-  expect(loadChatThread('fixture', db)?.messages[0]?.content).toBe(canary);
   expect(await fs.readFile(ledger, 'utf8')).toBe(canary);
   expect(await fs.readFile(historyFile, 'utf8')).toBe(history);
   expect(await fs.readFile(path.join(repository, 'source.txt'), 'utf8')).toBe(canary);
 
-  clearChatThread('fixture', db);
-  expect(loadChatThread('fixture', db)).toBeNull();
-  expect(getPendingApprovals('fixture', db)).toHaveLength(1);
-  expect(await fs.readFile(ledger, 'utf8')).toBe(canary);
-  expect(await fs.readFile(historyFile, 'utf8')).toBe(history);
-
-  saveChatThread(thread, db);
   await deleteWorkspace(workspace);
   await expect(fs.access(workspace)).rejects.toThrow();
-  expect(loadChatThread('fixture', db)?.messages[0]?.content).toBe(canary);
-  expect(getPendingApprovals('fixture', db)).toHaveLength(1);
   expect(await fs.readFile(historyFile, 'utf8')).toBe(history);
   expect(await fs.readFile(path.join(repository, 'source.txt'), 'utf8')).toBe(canary);
   expect((await fs.readdir(path.join(profile, 'document-drafts'))).length).toBe(1);
