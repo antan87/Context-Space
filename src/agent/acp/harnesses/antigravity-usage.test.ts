@@ -201,15 +201,23 @@ describe('runAntigravityUsage', () => {
     if (result.ok) expect(result.limits?.windows).toHaveLength(3);
   });
 
-  it('keeps non-acp arguments intact', async () => {
+  it('keeps non-acp arguments intact and forwards AbortSignal', async () => {
+    const controller = new AbortController();
     const runProbe = vi.fn(async () => ({
       exitCode: 0,
       stdout: JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } }),
       stderr: '',
       timedOut: false,
     }));
-    await runAntigravityUsage({ ...launch, args: ['--flag'] }, { timeoutMs: 1_000, runProbe });
-    expect(runProbe).toHaveBeenCalledWith('/fixture/agy', ['--flag', 'usage', '--json'], expect.anything());
+    await runAntigravityUsage(
+      { ...launch, args: ['--flag'] },
+      { timeoutMs: 1_000, signal: controller.signal, runProbe },
+    );
+    expect(runProbe).toHaveBeenCalledWith(
+      '/fixture/agy',
+      ['--flag', 'usage', '--json'],
+      expect.objectContaining({ signal: controller.signal, timeoutMs: 1_000 }),
+    );
   });
 
   it('reports signed-out CLI output', async () => {

@@ -40,7 +40,7 @@ export type AccountQuotaSource =
     mode: 'cli';
     read(
       launch: Launch,
-      options: { cwd?: string; timeoutMs: number },
+      options: { cwd?: string; timeoutMs: number; signal?: AbortSignal },
     ): Promise<{ ok: true; limits: ConversationLimits | undefined } | { ok: false; problem: string }>;
   };
 

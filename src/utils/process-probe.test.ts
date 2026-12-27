@@ -204,4 +204,37 @@ describe('runProcessProbe', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
     }
   });
+
+  it('aborts immediately when signal is already aborted and terminates a running probe on abort', async () => {
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+    const immediate = await runProcessProbe(
+      process.execPath,
+      ['-e', 'setInterval(() => {}, 1000)'],
+      { signal: alreadyAborted.signal, timeoutMs: 5_000 },
+    );
+    expect(immediate).toEqual({
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+      error: 'Command aborted',
+    });
+
+    const controller = new AbortController();
+    const started = Date.now();
+    const pending = runProcessProbe(
+      process.execPath,
+      ['-e', 'setInterval(() => {}, 1000)'],
+      { signal: controller.signal, timeoutMs: 5_000 },
+    );
+    setTimeout(() => controller.abort(), 50);
+    const aborted = await pending;
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(aborted).toMatchObject({
+      exitCode: null,
+      timedOut: false,
+      error: 'Command aborted',
+    });
+  });
 });

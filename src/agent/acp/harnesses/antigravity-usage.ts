@@ -139,6 +139,7 @@ export async function runAntigravityUsage(
   options: {
     cwd?: string;
     timeoutMs: number;
+    signal?: AbortSignal;
     loginCommand?: string;
     runProbe?: typeof runProcessProbe;
   },
@@ -153,6 +154,7 @@ export async function runAntigravityUsage(
       shell: launch.shell,
       cwd: options.cwd,
       timeoutMs: options.timeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
     },
   );
 

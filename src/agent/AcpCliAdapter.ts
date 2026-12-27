@@ -94,7 +94,7 @@ export class AcpCliAdapter extends EventEmitter {
   private sessionId: string | null = null;
   /** The connection whose agent answers `quota/status`. */
   private quotaTransport: AcpTransport | null = null;
-  private cwd: string | null = null;
+  private cliQuotaAbort: AbortController | null = null;
   private cliQuotaRefresh: Promise<void> | null = null;
   private rootSessionId: string | null = null;
   private confirmMode?: (sessionId: string, modeId: string) => void;
@@ -149,7 +149,8 @@ export class AcpCliAdapter extends EventEmitter {
     this.updates.turnProducedMessage = false;
     this.sessionId = null;
     this.rootSessionId = null;
-    this.cwd = cwd;
+    this.cliQuotaAbort?.abort();
+    this.cliQuotaAbort = null;
     this.cliQuotaRefresh = null;
 
     const generation = ++this.generation;
@@ -415,7 +416,7 @@ export class AcpCliAdapter extends EventEmitter {
    */
   public async refreshQuota(): Promise<void> {
     const transport = this.transport;
-    if (!transport) return;
+    if (!transport || this.stopped) return;
     if (this.quotaTransport === transport && transport.connection.quotaStatus) {
       try {
         const quota = await withTimeout(transport.connection.quotaStatus(), 10_000, `${this.options.label} usage limits`);
@@ -427,28 +428,33 @@ export class AcpCliAdapter extends EventEmitter {
     }
     const accountQuota = getAdapterHooks(this.options.harness)?.accountQuota;
     if (accountQuota?.mode !== 'cli') return;
-    const launch = {
-      command: this.options.executable,
-      args: [...this.options.args],
-      env: { ...process.env, ...this.options.env },
-      shell: this.options.shell ?? false,
-    };
-    const cwd = this.cwd;
-    this.cliQuotaRefresh ??= (async () => {
-      try {
-        const result = await accountQuota.read(launch, {
-          ...(cwd ? { cwd } : {}),
-          timeoutMs: 10_000,
-        });
-        if (this.transport === transport && !this.stopped && result.ok && result.limits) {
-          this.emit('limits', result.limits);
+    if (!this.cliQuotaRefresh) {
+      const launch = {
+        command: this.options.executable,
+        args: [...this.options.args],
+        env: { ...process.env, ...this.options.env },
+        shell: this.options.shell ?? false,
+      };
+      const abort = new AbortController();
+      this.cliQuotaAbort = abort;
+      const pending = (async () => {
+        try {
+          const result = await accountQuota.read(launch, {
+            timeoutMs: 10_000,
+            signal: abort.signal,
+          });
+          if (this.transport === transport && !this.stopped && result.ok && result.limits) {
+            this.emit('limits', result.limits);
+          }
+        } catch {
+          // Unknown limits stay as they were; the next turn asks again.
         }
-      } catch {
-        // Unknown limits stay as they were; the next turn asks again.
-      }
-    })().finally(() => {
-      if (this.cliQuotaRefresh) this.cliQuotaRefresh = null;
-    });
+      })().finally(() => {
+        if (this.cliQuotaRefresh === pending) this.cliQuotaRefresh = null;
+        if (this.cliQuotaAbort === abort) this.cliQuotaAbort = null;
+      });
+      this.cliQuotaRefresh = pending;
+    }
     await this.cliQuotaRefresh;
   }
 
@@ -593,14 +599,20 @@ export class AcpCliAdapter extends EventEmitter {
     this.transport = null;
     this.sessionId = null;
     this.rootSessionId = null;
-    this.cwd = null;
+    const quotaAbort = this.cliQuotaAbort;
+    const quotaRefresh = this.cliQuotaRefresh;
+    this.cliQuotaAbort = null;
     this.cliQuotaRefresh = null;
+    quotaAbort?.abort();
     this.currentTurn = null;
     this.updates.clear();
 
-    this.stopPromise = this.processes.shutdown(transport, sessionId, (error) => {
+    const shutdown = this.processes.shutdown(transport, sessionId, (error) => {
       if (this.generation === stopGeneration && this.stopped && this.listenerCount('error') > 0) this.emit('error', error);
     });
+    this.stopPromise = quotaRefresh
+      ? Promise.all([shutdown, quotaRefresh.catch(() => undefined)]).then(() => undefined)
+      : shutdown;
     this.emit('close', 0);
     return this.stopPromise;
   }
@@ -648,6 +660,8 @@ export class AcpCliAdapter extends EventEmitter {
     if (kill) killTree(child, { detached: process.platform !== 'win32' });
     this.transport = null;
     this.sessionId = null;
+    this.cliQuotaAbort?.abort();
+    this.cliQuotaAbort = null;
     this.cliQuotaRefresh = null;
   }
 
