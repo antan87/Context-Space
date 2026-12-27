@@ -1,9 +1,6 @@
 import { z } from 'zod';
 
-import { BOARD_LIMITS, BoardWorkspaceError, boardFields } from '../core/board/board.js';
-import { boardRequestId } from '../core/board/board-db-app.js';
-import { addCommitNote, listCommitNotes } from '../core/board/commit-notes.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
+import { BOARD_LIMITS, boardFields, boardRequestId } from '../core/board/board-schemas.js';
 import type { NexusFlowTool } from './tools.js';
 
 const HARNESS_PROP = {
@@ -67,7 +64,11 @@ function commitNoteTool<T extends z.ZodObject>(
         z.string().optional().parse(_workspaceId);
         const harness = z.string().max(40).optional().parse(rawHarness);
         const validated = schema.strict().parse(rest) as z.output<T>;
-        if (!(await loadFeatureConfig(ctx.workspacePath))) throw new BoardWorkspaceError();
+        const { findWorkspaceRoot, loadFeatureConfig } = await import('../core/workspace/workspace.js');
+        if (!(await loadFeatureConfig(ctx.workspacePath))) {
+          const { BoardWorkspaceError } = await import('../core/board/board.js');
+          throw new BoardWorkspaceError();
+        }
         // This server can be started below the workspace root; the board and manifest live at the root.
         const root = (await findWorkspaceRoot(ctx.workspacePath)) ?? ctx.workspacePath;
         const result = await action(validated, { root, cwd: ctx.workspacePath }, harness);
@@ -101,8 +102,9 @@ export const commitNoteTools: NexusFlowTool[] = [
     'Leave an AI note on a commit (full or >=7-char hash, HEAD, HEAD~1, or remote-tracking ref such as origin/...). Use this after a merge, pull, or rebase that needed decisions or went wrong, or when you notice something important in a commit. Commit notes stay attached to the commit for Review and What\'s new rather than cluttering board Areas. On a moved workspace, pass a unique requestId and resend it with the same inputs to retry safely. The result includes the requestId used.',
     noteOnCommitSchema,
     false,
-    async (input, { root, cwd }, harness) =>
-      addCommitNote(root, {
+    async (input, { root, cwd }, harness) => {
+      const { addCommitNote } = await import('../core/board/commit-notes.js');
+      return addCommitNote(root, {
         commit: input.commit,
         text: input.text,
         repo: input.repo,
@@ -110,19 +112,23 @@ export const commitNoteTools: NexusFlowTool[] = [
         requestId: input.requestId,
         by: harness,
         cwd,
-      }),
+      });
+    },
   ),
   commitNoteTool(
     'notes_on_commit',
     'List AI commit notes for a specific commit or across the entire workspace, newest first (hash, repository, author, timestamp, title, and body). Notes stay readable even if the commit was later rebased away.',
     notesOnCommitSchema,
     true,
-    async (input, { root, cwd }) => ({
-      notes: await listCommitNotes(root, {
-        commit: input.commit,
-        repo: input.repo,
-        cwd,
-      }),
-    }),
+    async (input, { root, cwd }) => {
+      const { listCommitNotes } = await import('../core/board/commit-notes.js');
+      return {
+        notes: await listCommitNotes(root, {
+          commit: input.commit,
+          repo: input.repo,
+          cwd,
+        }),
+      };
+    },
   ),
 ];

@@ -8,17 +8,10 @@
 import { z } from 'zod';
 
 import { planKey, type PlanFile } from '../core/plan/plan-file.js';
-import { boardDbForApp, boardRequestId, changeBoardDb, DB_CARD_ID, replayBoardAdd } from '../core/board/board-db-app.js';
-import { PlanDbChangeError, planDbParts } from '../core/plan/plan-db-app.js';
-import { storeOf } from '../core/database/workspace-db-app.js';
-import { readPlanFile } from '../core/plan/plan-file-store.js';
 import {
-  BOARD_LIMITS, BOARD_NODE_ID_FORMATS, boardActorName, boardFields, changeBoard, isBoardId, isBoardNodeId, isBoardStepKey, readBoard,
-  type Board, type BoardCard, type BoardChange,
-} from '../core/board/board.js';
-import { readQuestions, summarizeAnswers } from '../core/questions/questions.js';
-import { loadWorkGuidance } from '../core/plan/work-guidance.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
+  BOARD_LIMITS, BOARD_NODE_ID_FORMATS, DB_CARD_ID, boardFields, boardRequestId, isBoardId, isBoardNodeId, isBoardStepKey,
+} from '../core/board/board-schemas.js';
+import type { Board, BoardCard, BoardChange } from '../core/board/board.js';
 import type { NexusFlowTool } from './tools.js';
 
 const harness = z.string().max(40).optional().describe('Optional name of the assistant calling this, for example "claude" or "codex". The board shows it as the one who made the change.');
@@ -45,7 +38,8 @@ function friendly(error: unknown): string {
 }
 
 /** The name a change is logged under: the tool's own, never `user`, which is the person at the app. */
-function actorOf(name: string | undefined): string {
+async function actorOf(name: string | undefined): Promise<string> {
+  const { boardActorName } = await import('../core/board/board.js');
   const actor = boardActorName(name);
   return !actor || actor === 'user' ? 'ai' : actor;
 }
@@ -75,14 +69,21 @@ function boardTool<T extends z.ZodObject>(
         const { workspaceId: _workspaceId, ...input } = args;
         z.string().optional().parse(_workspaceId);
         const validated = schema.strict().parse(input) as z.output<T>;
+        const [{ findWorkspaceRoot, loadFeatureConfig }, { storeOf }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../core/database/workspace-db-app.js'),
+        ]);
         if (!(await loadFeatureConfig(ctx.workspacePath))) throw new Error('Workspace not found.');
         // This server can be started below the workspace root; the board lives at the root.
         const root = (await findWorkspaceRoot(ctx.workspacePath)) ?? ctx.workspacePath;
-        const result = await action(validated, { root, by: actorOf((validated as { harness?: string }).harness), database: storeOf(root) === 'database' });
+        const result = await action(validated, { root, by: await actorOf((validated as { harness?: string }).harness), database: storeOf(root) === 'database' });
         // Compact: a board read can be large, and the one reading it is a model.
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (error) {
-        const message = error instanceof PlanDbChangeError && error.detail ? error.detail : friendly(error);
+        const detail = error && typeof error === 'object' && 'detail' in error && typeof (error as { detail?: unknown }).detail === 'string'
+          ? (error as { detail: string }).detail
+          : undefined;
+        const message = detail ?? friendly(error);
         return { isError: true, content: [{ type: 'text', text: message }] };
       }
     },
@@ -90,7 +91,11 @@ function boardTool<T extends z.ZodObject>(
 }
 
 async function boardPlan(ctx: BoardToolContext): Promise<PlanFile> {
-  if (!ctx.database) return (await readPlanFile(ctx.root)).plan;
+  if (!ctx.database) {
+    const { readPlanFile } = await import('../core/plan/plan-file-store.js');
+    return (await readPlanFile(ctx.root)).plan;
+  }
+  const { planDbParts } = await import('../core/plan/plan-db-app.js');
   const { read } = await planDbParts(ctx.root, 0);
   ctx.dbId = read.dbId;
   return read.plan;
@@ -132,6 +137,7 @@ async function change(ctx: BoardToolContext, input: { revision?: number; dbId?: 
     if (input.dbId === undefined && (rev !== undefined || revision !== undefined)) {
       throw new Error('Send the dbId from the same Board read as the revision or rev. Read the board again.');
     }
+    const { changeBoardDb } = await import('../core/board/board-db-app.js');
     return changeBoardDb(ctx.root, [{ ...make, ...(rev !== undefined ? { rev } : {}) }], {
       by: ctx.by, revision, dbId: input.dbId ?? ctx.dbId, strictRevision: revision !== undefined,
       requestId: input.requestId, requestSource: input.requestSource,
@@ -140,6 +146,7 @@ async function change(ctx: BoardToolContext, input: { revision?: number; dbId?: 
   if (input.dbId !== undefined || input.rev !== undefined || input.requestId !== undefined) {
     throw new Error('This workspace uses the Board file. Read the board again before changing it.');
   }
+  const { changeBoard } = await import('../core/board/board.js');
   const result = await changeBoard(ctx.root, [make], { by: ctx.by, revision: input.revision, stepIsHint: input.stepIsHint });
   return { ...result, revision: result.board.revision, savedCards: [] };
 }
@@ -263,6 +270,7 @@ async function linkTargets(ctx: BoardToolContext) {
     problems.push(`The plan could not be read: ${friendly(error)}`);
   }
 
+  const { loadWorkGuidance } = await import('../core/plan/work-guidance.js');
   const documents = await loadWorkGuidance(root)
     .then(({ documents }) => documents.map((document) => ({ id: `document:${document.id}`, title: document.title })))
     .catch((error) => { problems.push(`The source documents could not be read: ${friendly(error)}`); return []; });
@@ -277,7 +285,9 @@ export const boardTools: NexusFlowTool[] = [
     readSchema,
     async ({ cardId }, ctx) => {
       const { root } = ctx;
-      const board = await (ctx.database ? boardDbForApp(root) : readBoard(root));
+      const board = ctx.database
+        ? await (await import('../core/board/board-db-app.js')).boardDbForApp(root)
+        : await (await import('../core/board/board.js')).readBoard(root);
       if (cardId !== undefined) {
         const card = cardOf(board, cardId);
         if (!card) throw new Error(`There is no card with id ${cardId} on the board. Read the board again.`);
@@ -287,7 +297,10 @@ export const boardTools: NexusFlowTool[] = [
           ...(board.positions[cardId] ? { position: board.positions[cardId] } : {}),
         };
       }
-      const { problems, areas, ...canLinkTo } = await linkTargets(ctx);
+      const [{ problems, areas, ...canLinkTo }, { readQuestions, summarizeAnswers }] = await Promise.all([
+        linkTargets(ctx),
+        import('../core/questions/questions.js'),
+      ]);
       return {
         board: { ...board, cards: board.cards.map(previewOf) },
         areas,
@@ -311,6 +324,7 @@ export const boardTools: NexusFlowTool[] = [
       const requestSource = JSON.stringify({ tool: 'board_add_card', by: ctx.by, ...input });
       if (ctx.database && requestId) {
         if (revision !== undefined && !dbId) throw new Error('Send the dbId from the same Board read as the revision.');
+        const { replayBoardAdd } = await import('../core/board/board-db-app.js');
         const replay = await replayBoardAdd(ctx.root, requestId, requestSource, dbId);
         if (replay) return { revision: replay.revision, dbId: replay.board.dbId, requestId: replay.requestId, card: replay.savedCards.find((card) => card.id === replay.results[0]?.id) };
       }
