@@ -5,7 +5,7 @@
 
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronRight, Hand, Pause, Play } from 'lucide-react';
-import { IconButton } from '../../../design/index.js';
+import { Button, IconButton } from '../../../design/index.js';
 import type { AskFirstKind, RoadHeld, RoadSurprise, RoadsView as Roads } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { useAnswerHeld } from '../../plan/heldChange.js';
@@ -101,6 +101,8 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
   const first = played ? moments.slice(0, passed).reverse().find(bigAt)?.surprise?.id : roads.held[0] ? `held:${roads.held[0].id}` : big[0]?.id;
   const selected = selectedOf(chosen, big, small, roads) ?? (chosen === null ? null : first ?? null);
   const surprise = big.find((s) => s.id === selected);
+  /** The finished steps of the mark that was pressed. */
+  const picked = useMemo(() => pickedOf(selected), [selected]);
   const held = roads.held.find((one) => `held:${one.id}` === selected);
   // A road shows one question: the one that is open, or the one that waits longest.
   const heldBy = useMemo(() => {
@@ -109,32 +111,49 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
     return map;
   }, [roads.held, held]);
   const finishedGoal = useMemo(() => {
-    const goal = selected?.startsWith('done:') ? roads.goals.find((g) => `done:${g.id}` === selected) : undefined;
-    return goal && played ? { ...goal, finished: goal.finished.filter((s) => scale.x(Date.parse(s.at)) <= reach) } : goal;
-  }, [selected, roads.goals, played, scale, reach]);
+    const goal = picked ? roads.goals.find((g) => g.finished.some((s) => picked.has(s.id))) : selected?.startsWith('done:') ? roads.goals.find((g) => `done:${g.id}` === selected) : undefined;
+    return goal && { ...goal, finished: goal.finished.filter((s) => (!played || scale.x(Date.parse(s.at)) <= reach) && (!picked || picked.has(s.id))), count: goal.finished.length };
+  }, [selected, picked, roads.goals, played, scale, reach]);
 
   const titleRef = useRef<HTMLHeadingElement>(null);
   const knowRef = useRef<HTMLButtonElement>(null);
-  /** What was just answered, until the roads are drawn without it. */
-  const answered = useRef<string[] | null>(null);
+  /** What was just answered, until the roads are drawn without it; or taken back, until they are drawn with it. */
+  const answered = useRef<{ ids: string[]; back?: true } | null>(null);
   const { mutate, isPending, variables, error, reset } = answer;
   const { mutate: answerHeld, isPending: answering, error: heldError, reset: resetHeld } = heldAnswer;
   const leaving = useMemo(() => (isPending && variables ? new Set(variables.ids) : null), [isPending, variables]);
   const moment = useRef(passed);
   useLayoutEffect(() => { moment.current = passed; }, [passed]);
   const choose = useCallback((what: string | null) => setChoice({ what, when: moment.current }), []);
-  const select = useCallback((what: string | null) => { reset(); resetHeld(); pause(); choose(what); }, [reset, resetHeld, pause, choose]);
+  /** The latest "Fine by me", until the person goes on to something else. */
+  const [fine, setFine] = useState<{ ids: string[]; words: string } | null>(null);
+  const select = useCallback((what: string | null) => { reset(); resetHeld(); pause(); setFine(null); choose(what); }, [reset, resetHeld, pause, choose]);
+  const undo = () => {
+    if (!fine || isPending) return;
+    const { ids } = fine;
+    const one = roads.known.find((s) => s.id === ids[0]);
+    answered.current = { ids, back: true };
+    mutate({ say: 'unknown', dbId: roads.dbId, ids }, {
+      onSuccess: () => { choose(one?.size === 'small' ? 'small' : ids[0]!); setFine(null); },
+      onError: () => setFine(null),
+    });
+  };
   const say = (kind: 'known' | 'back', ids: string[]) => {
     // While the roads are played the story stays where it is; otherwise the next one is shown.
     const next = played ? undefined : big.find((s) => !ids.includes(s.id));
     pause();
-    answered.current = ids;
+    setFine(null);
+    answered.current = { ids };
     mutate({ say: kind, dbId: roads.dbId, ids }, {
-      onSuccess: () => { if (!played) setChoice(next ? { what: next.id, when: null } : null); },
+      onSuccess: () => {
+        if (!played) setChoice(next ? { what: next.id, when: null } : null);
+        if (kind === 'known') setFine({ ids, words: ids.length === 1 ? 'Marked as fine.' : `${ids.length} marked as fine.` });
+      },
     });
   };
   const sayHeld = (id: string, yes: boolean) => {
-    answered.current = [id];
+    setFine(null);
+    answered.current = { ids: [id] };
     answerHeld({ dbId: roads.dbId, id, yes }, { onSuccess: () => setChoice(null) });
   };
   const setKinds = askFirst.mutate;
@@ -145,11 +164,12 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
   }), [readOnly, kinds, roads.askFirst.week, roads.dbId, setKinds]);
   // The button that was pressed is gone, or was off meanwhile: the keyboard goes to the next answer, or to what is said now.
   useEffect(() => {
-    const ids = answered.current;
-    if (!ids || isPending || answering || (!error && !heldError && [...roads.surprises, ...roads.held].some((s) => ids.includes(s.id)))) return;
+    const said = answered.current;
+    if (!said || isPending || answering || (said.back && fine)) return;
+    if (!error && !heldError && [...roads.surprises, ...roads.held].some((s) => said.ids.includes(s.id)) !== Boolean(said.back)) return;
     answered.current = null;
     if (document.activeElement === document.body) (knowRef.current ?? titleRef.current)?.focus({ preventScroll: true });
-  }, [roads, isPending, error, answering, heldError]);
+  }, [roads, isPending, error, answering, heldError, fine]);
   const close = () => {
     const from = selected ? container?.querySelector<HTMLElement>(`[data-surprise="${selected}"]`) : null;
     select(null);
@@ -167,6 +187,16 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
     const { length } = roads.held;
     select(`held:${roads.held[(roads.held.indexOf(held!) + by + length) % length]!.id}`);
   };
+  // Wherever the keyboard is on the roads: the arrows go from one to the next, and Escape closes what is open.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !selected) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return; }
+    const by = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (!by || (event.target as HTMLElement).closest('input, textarea, [role=switch]')) return;
+    if (held ? roads.held.length < 2 : !surprise || big.length < 2) return;
+    event.preventDefault();
+    (held ? walkHeld : walk)(by);
+  };
   // Where an agent is at work: Now, on the time line, goes there.
   const work = useMemo(() => roads.goals.flatMap((g) => g.next.filter((n) => n.agents?.length).map((n) => ({ goal: g.id, title: n.title })))[0], [roads.goals]);
   const goToWork = () => {
@@ -175,32 +205,34 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
     (lane?.querySelector<HTMLElement>('[data-now]') ?? lane?.querySelector<HTMLElement>('[data-card-main]'))?.focus({ preventScroll: true });
   };
   const surprised = surprise && roads.goals.find((g) => g.id === surprise.goal);
-  // In a low window the panel takes the room the bend stood in, so the roads move to it.
-  const about = surprise || held ? selected : undefined;
+  // In a low window the panel takes the room the bend or the mark stood in, so the roads move to it.
+  const about = surprise || held || picked ? selected : undefined;
   useEffect(() => {
     if (about && width > 0) container?.querySelector<HTMLElement>(`[aria-pressed="true"][data-surprise]`)?.scrollIntoView({ block: 'nearest' });
   }, [about, container, width, size.height]);
   const [title, line] = played ? storyLines(moments, passed) : [headline(roads), subline(roads, now)];
-  const shared = { now, goalTitle, onClose: close, busy: isPending, error: error instanceof Error ? error.message : undefined, knowRef };
+  // An undo has no card of its own to say it on.
+  const undoError = variables?.say === 'unknown' ? error : null;
+  const shared = { now, goalTitle, onClose: close, busy: isPending, error: error instanceof Error && !undoError ? error.message : undefined, knowRef };
 
   return (
-    <div ref={setContainer} data-testid="roads" className="@container/roads flex h-full min-h-0 flex-col">
+    <div ref={setContainer} data-testid="roads" onKeyDown={onKeyDown} className="@container/roads flex h-full min-h-0 flex-col">
       <header className="px-4 pt-2.5 pb-1 @min-[40rem]/roads:pb-0 @min-[51.25rem]/roads:px-6">
         <h2 ref={titleRef} tabIndex={-1} aria-live={replay.playing ? 'off' : 'polite'} className={cn('pr-32 text-base leading-6 font-semibold outline-none @min-[30rem]/roads:text-lg @min-[40rem]/roads:pr-56', played && 'truncate')}>{title}</h2>
         <div className="mt-0.5 flex items-start gap-1.5">
           {moments.length > 0 && <IconButton label={replay.playing ? 'Pause' : 'Replay'} size="xs" icon={replay.playing ? <Pause /> : <Play />} onClick={replay.toggle} className="-ml-1" />}
           {/* The words change while the roads are played, and their height does not. */}
-          <p className={cn('min-h-11 min-w-0 py-0.5 pr-28 text-sm leading-5 text-muted-foreground @min-[30rem]/roads:min-h-6 @min-[40rem]/roads:pr-0', played && 'line-clamp-2 @min-[30rem]/roads:line-clamp-1')}>{line}</p>
+          <p className={cn('min-h-11 min-w-0 py-0.5 pr-28 text-sm leading-5 text-muted-foreground @min-[30rem]/roads:min-h-6 @min-[40rem]/roads:pr-0', played && 'line-clamp-2 @min-[30rem]/roads:line-clamp-1')}>{fine && !played ? <>{fine.words} <Button variant="link" size="xs" onClick={undo} className="-my-1 h-6 px-1 text-sm">Undo</Button></> : line}</p>
         </div>
-        {heldError && <p role="alert" className="pb-1 text-sm text-destructive-foreground">{heldError.message}</p>}
+        {(heldError ?? undoError) && <p role="alert" className="pb-1 text-sm text-destructive-foreground">{(heldError ?? undoError)!.message}</p>}
       </header>
       {width > 0 && (
         <div ref={pane} data-replay={played || undefined} style={{ '--now': scale.right } as CSSProperties} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 @min-[51.25rem]/roads:px-6">
-          {roads.goals.length > 0 && <Axis scale={scale} replay={replay} work={work && { label: `Now: ${shortTitle(work.title)}${workedOn ? `, ${workedOn}` : ''}`, onGo: goToWork }} small={!small.length ? '' : big.length ? plural(small.length, 'small one', 'small ones') : small.length > 1 ? 'See them' : 'See it'} on={selected === 'small'} onSmall={() => select('small')} />}
+          {roads.goals.length > 0 && <Axis scale={scale} replay={replay} work={work && { label: `Now: ${shortTitle(work.title)}${workedOn ? `, ${workedOn}` : ''}`, onGo: goToWork }} small={!small.length ? '' : big.length ? plural(small.length, 'small one', 'small ones') : small.length > 1 ? 'See them' : 'See it'} on={selected === 'small'} onSmall={() => select(selected === 'small' ? null : 'small')} />}
           <ul aria-label="The goals and how they went">
             {roads.goals.map((goal) => {
               const own = byGoal.get(goal.id);
-              const mine = selected !== null && (selected === 'small' ? Boolean(own?.small.length) : selected === `done:${goal.id}` || (held !== undefined && (held.goal ?? '') === goal.id) || Boolean(own?.big.some((s) => s.id === selected)));
+              const mine = selected !== null && (selected === 'small' ? Boolean(own?.small.length) : selected === `done:${goal.id}` || (picked !== null && goal.finished.some((s) => picked.has(s.id))) || (held !== undefined && (held.goal ?? '') === goal.id) || Boolean(own?.big.some((s) => s.id === selected)));
               return (
                 <RoadLane
                   key={goal.id}
@@ -251,20 +283,25 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
           onBack={readOnly || settled?.has(surprise.id) ? undefined : () => say('back', [surprise.id])}
           onAsk={readOnly ? undefined : onAsk}
           askFirst={ask}
+          onOpenStep={onOpenStep}
           onOpenGoal={!surprised || opens(surprised) ? onOpenGoal : undefined}
         />
       ) : selected === 'small' ? (
         <SmallSurprises {...shared} surprises={small} askFirst={ask} onKnow={readOnly ? undefined : () => say('known', small.map((s) => s.id))} onOpenStep={onOpenStep} />
       ) : finishedGoal ? (
-        <FinishedSteps goal={finishedGoal} merged={merged} now={now} onOpenStep={onOpenStep} onClose={close} />
+        <FinishedSteps goal={finishedGoal} merged={merged} now={now} onOpenStep={onOpenStep} onClose={close} all={picked && !played ? { count: finishedGoal.count, onShow: () => select(`done:${finishedGoal.id}`) } : undefined} />
       ) : null}
     </div>
   );
 });
 
+const pickedOf = (what: string | null) => (what?.startsWith('steps:') ? new Set(what.slice(6).split(',')) : null);
+
 /** What the person chose, while it is still there to look at. */
 function selectedOf(chosen: string | null | undefined, big: readonly RoadSurprise[], small: readonly RoadSurprise[], roads: Roads): string | null {
   if (!chosen) return null;
+  const picked = pickedOf(chosen);
+  if (picked) return roads.goals.some((g) => g.finished.some((s) => picked.has(s.id))) ? chosen : null;
   const there = chosen === 'small' ? small.length > 0 : chosen === 'ask' || roads.held.some((h) => `held:${h.id}` === chosen) || big.some((s) => s.id === chosen) || roads.goals.some((g) => `done:${g.id}` === chosen && g.finished.length);
   return there ? chosen : null;
 }

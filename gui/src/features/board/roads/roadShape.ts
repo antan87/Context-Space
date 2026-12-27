@@ -14,7 +14,9 @@ const BUMP_APART = 20;
 const DOT_APART = 11;
 
 export interface Bend { x: number; ids: string[]; surprises: RoadSurprise[] }
-export interface RoadDot { x: number; n: number; kind: 'plan' | 'asked' | 'added' }
+export interface RoadDot { x: number; n: number; kind: 'plan' | 'asked' | 'added'; /** The steps it stands for. */ ids: string[] }
+/** Where finished steps are pressed: `high` for the flags of what the person asked for, which stand above the road. */
+export interface DotArea { left: number; width: number; high: boolean; ids: string[] }
 export interface RoadGround { x: number; width: number; kind: 'merged' | 'untried' }
 export interface RoadShape {
   /** Where the solid road begins; null when nothing is finished on it yet. */
@@ -73,8 +75,8 @@ export function roadShape({ goal, surprises, scale, merged }: RoadShapeInput): R
   for (const step of goal.finished) {
     const x = beside(Math.min(at(step.at), right - 6), 5);
     const near = [...dots].reverse().find((d) => d.kind === step.origin);
-    if (near && x - near.x < DOT_APART) near.n += 1;
-    else dots.push({ x, n: 1, kind: step.origin });
+    if (near && x - near.x < DOT_APART) { near.n += 1; near.ids.push(step.id); }
+    else dots.push({ x, n: 1, kind: step.origin, ids: [step.id] });
   }
 
   const ground: RoadGround[] = [];
@@ -106,6 +108,23 @@ export function roadShape({ goal, surprises, scale, merged }: RoadShapeInput): R
     if (end > from) straights.push([from, end]);
   }
   return { start, end, ended, bends, bumps, straights, dots, ground };
+}
+
+/** Marks that lie nearly on each other are pressed as one; neighbours share the room between them, so none lies over another. */
+export function dotAreas(dots: readonly RoadDot[]): DotArea[] {
+  return [false, true].flatMap((high) => {
+    const spots: Array<{ x: number; ids: string[] }> = [];
+    for (const dot of dots.filter((d) => (d.kind === 'asked') === high).sort((a, b) => a.x - b.x)) {
+      const near = spots[spots.length - 1];
+      if (near && dot.x - near.x < DOT_APART) near.ids.push(...dot.ids);
+      else spots.push({ x: dot.x, ids: [...dot.ids] });
+    }
+    const half = (a?: { x: number }, b?: { x: number }) => (a && b ? Math.min(12, (b.x - a.x) / 2) : 12);
+    return spots.map((spot, i) => {
+      const before = half(spots[i - 1], spot);
+      return { left: spot.x - before, width: before + half(spot, spots[i + 1]), high, ids: spot.ids };
+    });
+  });
 }
 
 /** A bend around `x`, drawn from a base line at 0 upwards. Flattened with a transform it is the straight road again. */

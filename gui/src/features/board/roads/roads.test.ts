@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RoadGoal, RoadStep, RoadSurprise } from '../../../../../src/shared/roads.js';
 import { roadScale } from './roadScale.js';
-import { BEND, bendPath, labelPlaces, roadShape } from './roadShape.js';
+import { BEND, bendPath, labelPlaces, roadShape, dotAreas } from './roadShape.js';
 
 const at = (day: number, hour = 12, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 const iso = (...args: Parameters<typeof at>) => new Date(at(...args)).toISOString();
@@ -97,6 +97,16 @@ describe('a road', () => {
   it('counts finished steps that stand on each other, by where they came from', () => {
     const { dots } = shape({ finished: [step('a', iso(19)), step('b', iso(19, 12, 1)), step('c', iso(19, 12, 2), { origin: 'asked' }), step('d', iso(22))] });
     expect(dots.map((d) => [d.kind, d.n])).toEqual([['plan', 2], ['asked', 1], ['plan', 1]]);
+  });
+
+  it('lets every mark be pressed, with neighbours sharing the room between them', () => {
+    const dot = (x: number, id: string, kind: 'plan' | 'asked' | 'added' = 'plan') => ({ x, n: 1, kind, ids: [id] });
+    expect(dotAreas([dot(100, 'a'), dot(116, 'b'), dot(120, 'c', 'added'), dot(118, 'd', 'asked'), dot(200, 'e')])).toEqual([
+      { left: 88, width: 20, high: false, ids: ['a'] },
+      { left: 108, width: 20, high: false, ids: ['b', 'c'] },
+      { left: 188, width: 24, high: false, ids: ['e'] },
+      { left: 106, width: 24, high: true, ids: ['d'] },
+    ]);
   });
 
   it('has ground only under what is merged, and says what nobody tried even when it is', () => {

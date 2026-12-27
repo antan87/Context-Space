@@ -65,7 +65,8 @@ export const roadsForApp = async (root: string, now = Date.now()): Promise<Roads
 
 /** What the person says about the roads: that they know these surprises, what they want to be asked about first, or their answer to that. */
 export type RoadsChange =
-  | { say: 'known'; dbId: string; at: string; since: string; known: string[]; level: boolean }
+  | { say: 'known'; dbId: string; at: string; since: string; known: string[]; level: boolean; /** "Fine by me" can be taken back; what was put back in the plan cannot. */ undoable: boolean }
+  | { say: 'unknown'; dbId: string; at: string; ids: string[] }
   | { say: 'ask-first'; dbId: string; kinds: AskFirst[] }
   | { say: 'answer'; dbId: string; id: string; yes: boolean };
 
@@ -77,6 +78,7 @@ export async function writeRoadsInDb(db: WorkspaceDb, change: RoadsChange): Prom
     try {
       if (change.dbId !== readDbId(db.sqlite)) throw new WorkspaceDbError('replaced', 'The plan was replaced since you read it. Look at the Board again.');
       if (change.say === 'ask-first') writeAskFirst(db.sqlite, change.kinds);
+      else if (change.say === 'unknown') takeBack(db, change);
       else saveRecord(db, change);
       await commitTransaction(db);
     } catch (error) {
@@ -92,14 +94,30 @@ function saveRecord(db: WorkspaceDb, change: Extract<RoadsChange, { say: 'known'
   const cutoff = Date.parse(change.at) - KNOWN_DAYS * DAY;
   const known = Object.fromEntries(Object.entries(record.known ?? {}).filter(([, at]) => Date.parse(at) >= cutoff));
   for (const id of change.known) known[id] = change.at;
-  const next: RoadsRecord = { since: record.since ?? change.since, known, ...(change.level ? { levelAt: change.at } : record.levelAt ? { levelAt: record.levelAt } : {}) };
-  db.sqlite.prepare(`INSERT INTO seen(reader, at, seen, pending) VALUES (?, ?, ?, '[]')
-    ON CONFLICT(reader) DO UPDATE SET at = excluded.at, seen = excluded.seen`).run(ROADS_READER, change.at, JSON.stringify(next));
+  const next: RoadsRecord = { since: record.since ?? change.since, known, ...(change.level ? { levelAt: change.at } : record.levelAt ? { levelAt: record.levelAt } : {}),
+    ...(change.undoable ? { last: { ids: change.known, ...(record.levelAt ? { levelAt: record.levelAt } : {}) } } : {}) };
+  writeRecord(db, change.at, next);
 }
 
-async function saveKnown(root: string, view: RoadsView, ids: string[], now: number): Promise<RoadsView> {
+/** Takes the latest "Fine by me" back, with the plan it said they know. An older one stays: later answers were given on top of it. */
+function takeBack(db: WorkspaceDb, change: Extract<RoadsChange, { say: 'unknown' }>): void {
+  const { last, levelAt: _levelled, ...record } = readRecord(db);
+  if (!last || !last.ids.every((id) => change.ids.includes(id))) {
+    throw new WorkspaceDbError('rev_conflict', 'Something else was answered since, so this can no longer be undone.');
+  }
+  const gone = new Set(last.ids);
+  const known = Object.fromEntries(Object.entries(record.known ?? {}).filter(([id]) => !gone.has(id)));
+  writeRecord(db, change.at, { ...record, known, ...(last.levelAt ? { levelAt: last.levelAt } : {}) });
+}
+
+function writeRecord(db: WorkspaceDb, at: string, record: RoadsRecord): void {
+  db.sqlite.prepare(`INSERT INTO seen(reader, at, seen, pending) VALUES (?, ?, ?, '[]')
+    ON CONFLICT(reader) DO UPDATE SET at = excluded.at, seen = excluded.seen`).run(ROADS_READER, at, JSON.stringify(record));
+}
+
+async function saveKnown(root: string, view: RoadsView, ids: string[], now: number, undoable: boolean): Promise<RoadsView> {
   const left = view.surprises.filter((s) => !ids.includes(s.id));
-  await runDbWrite(root, { type: 'roads', change: { say: 'known', dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0 } });
+  await runDbWrite(root, { type: 'roads', change: { say: 'known', dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0, undoable } });
   return roadsForApp(root, now);
 }
 
@@ -111,7 +129,13 @@ export async function knowSurprises(root: string, input: { dbId: string; ids: st
   if (view.dbId !== input.dbId) throw changedMeanwhile('The plan was replaced since you read it. Look at the Board again.');
   const open = new Set(view.surprises.map((s) => s.id));
   const ids = input.ids.filter((id) => open.has(id));
-  return ids.length ? saveKnown(root, view, ids, now) : view;
+  return ids.length ? saveKnown(root, view, ids, now, true) : view;
+}
+
+/** Undo of the latest "Fine by me": the person is asked about these again. */
+export async function unknowSurprises(root: string, input: { dbId: string; ids: string[] }, now = Date.now()): Promise<RoadsView> {
+  await runDbWrite(root, { type: 'roads', change: { say: 'unknown', at: new Date(now).toISOString(), ...input } });
+  return roadsForApp(root, now);
 }
 
 /** "Ask me first": from now on the app holds these kinds of change until an agent has the person's answer. */
@@ -137,7 +161,7 @@ export async function putBack(root: string, input: { dbId: string; id: string },
   if (!ops.length) throw changedMeanwhile('There is nothing to put back: the plan moved on.');
   const result = await runDbWrite(root, { type: 'batch', ops, options: { by: 'user', ifRevision: got.revision, dbId: got.dbId, requestId: `roads-back:${surprise.id}`.slice(0, 100) } });
   if (!result.ok) throw changedMeanwhile(result.errors[0]?.message ?? 'The plan moved on. Look at the Board again.');
-  return saveKnown(root, (await viewOf(root, now)).view, [surprise.id], now);
+  return saveKnown(root, (await viewOf(root, now)).view, [surprise.id], now, false);
 }
 
 async function backOps(root: string, surprise: RoadSurprise, blocks: readonly RoadBlock[]): Promise<Op[]> {

@@ -182,6 +182,8 @@ export interface RoadsRecord {
   levelAt?: string;
   /** Surprises they said are fine, and when. */
   known?: Record<string, string>;
+  /** Their latest "Fine by me", so it can be taken back: what it was about, and the `levelAt` it took the place of. */
+  last?: { ids: string[]; levelAt?: string };
 }
 export const ROADS_READER = '#roads';
 

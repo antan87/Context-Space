@@ -1599,6 +1599,12 @@ test('the roads: an agent leaves the plan, the user puts it back, and from then 
   await page.keyboard.press('Escape');
   await roads.getByRole('switch', { name: 'Ask me before steps are dropped' }).click();
   await expect(roads.getByRole('switch', { name: 'Ask me before steps are dropped' })).toBeChecked();
+  // Pressed too soon: the surprise comes back, and the plan was never touched
+  await roads.getByRole('button', { name: 'Fine by me' }).click();
+  await expect(headline).not.toContainText('1 surprise');
+  await roads.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(headline).toContainText('1 surprise');
+  expect(await steps()).not.toContain(queue);
   await roads.getByRole('button', { name: 'Put it back' }).click();
   await expect(headline).toHaveText('Nothing new finished');
   expect(await steps()).toContain(queue);
