@@ -32,12 +32,12 @@ flowchart TD
 
 The recommended path for most users is the **desktop app** (Windows NSIS installer or
 Linux AppImage from [GitHub Releases](https://github.com/antan87/Context-Space/releases));
-see the [README installation section](./README.md#installation). It needs no Node.js.
+see [Install in the README](./README.md#install). It needs no Node.js.
 
 > [!NOTE]
 > Installing via `npm install -g @mrpatronz/nexusflow` is deprecated. Users should download
 > Desktop installers or release binaries from [GitHub Releases](https://github.com/antan87/Context-Space/releases).
-> For CLI development, install from source via `npm link` (see [README](./README.md#install-from-source-cli-gui-desktop-and-extension-development)).
+> For CLI development, install from source via `npm link` (see [Install from source](./docs/reference.md#install-from-source-cli-gui-and-desktop-development)).
 
 This guide follows the **CLI** path (available system-wide after linking or from the release):
 
