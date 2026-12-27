@@ -10,6 +10,7 @@ const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 
 export interface ProcessProbeOptions {
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
   timeoutMs?: number;
   shell?: boolean;
   maxOutputBytes?: number;
@@ -38,6 +39,7 @@ export function runProcessProbe(
     try {
       child = spawn(spawnCommand, args, {
         env: options.env,
+        ...(options.cwd ? { cwd: options.cwd } : {}),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         shell: options.shell ?? false,

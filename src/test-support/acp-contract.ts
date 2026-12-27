@@ -25,6 +25,7 @@ interface ContractProfile {
   quotaReply?: string;
   reportsLimits?: boolean;
   reportsQuota?: boolean;
+  reportsCliQuota?: boolean;
   sandboxAllowScope: 'once' | 'turn';
   sessionMetadata?: Record<string, unknown>;
   disabledRegistrations: string[];
@@ -342,6 +343,7 @@ export const testAcpContract = (agent: ConversationAgent) => describe(`${agent} 
     });
 
     it.runIf(agent === 'antigravity')('shows the reached limit from a quota reply until a good reply, then not', async () => {
+      conversations = new Conversations(() => open('--no-usage'));
       await start();
       await say('Report quota');
       expect(view().limits).toMatchObject({ status: 'reached', resetsAt: null });
@@ -363,6 +365,20 @@ export const testAcpContract = (agent: ConversationAgent) => describe(`${agent} 
       expect(view().limitsReported).toBe(true);
       await say('Report limit reached');
       await expect.poll(() => view().limits).toMatchObject({ status: 'reached', windows: [{ usedPercent: 100, status: 'reached' }, { status: 'ok' }] });
+      return;
+    }
+    if (profile.reportsCliQuota) {
+      await expect.poll(() => view().limits).toMatchObject({ status: 'ok', windows: [
+        { label: 'Five-hour Gemini limit', usedPercent: 12, status: 'ok' },
+        { label: 'Weekly Gemini limit', usedPercent: 21, status: 'ok' },
+      ] });
+      expect(view().limitsReported).toBe(true);
+      conversations = new Conversations(() => open('--usage-reached'));
+      conversations.start(cwd, agent, null);
+      await expect.poll(() => view().limits).toMatchObject({ status: 'reached', windows: [
+        { label: 'Five-hour Gemini limit', usedPercent: 100, status: 'reached' },
+        { label: 'Weekly Gemini limit', usedPercent: 21, status: 'ok' },
+      ] });
       return;
     }
     expect(view()).toMatchObject({ limits: null, limitsReported: Boolean(profile.reportsLimits) });

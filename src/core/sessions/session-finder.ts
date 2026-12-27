@@ -17,6 +17,21 @@ function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null;
 }
 
+function isFiniteNumber(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val);
+}
+
+function hasDirectTokenFields(record: Record<string, unknown>): boolean {
+  return isFiniteNumber(record.input_tokens)
+    || isFiniteNumber(record.output_tokens)
+    || isFiniteNumber(record.inputTokens)
+    || isFiniteNumber(record.outputTokens)
+    || isFiniteNumber(record.cache_read_tokens)
+    || isFiniteNumber(record.cacheReadTokens)
+    || isFiniteNumber(record.thinking_tokens)
+    || isFiniteNumber(record.thinkingTokens);
+}
+
 export function extractRecordUsage(record: unknown): { usage?: NormalizedUsage; quota?: NormalizedRemainingQuota } {
   if (!isRecord(record)) return {};
 
@@ -26,7 +41,9 @@ export function extractRecordUsage(record: unknown): { usage?: NormalizedUsage; 
     ? record.usage
     : (message && isRecord(message.usage)
         ? message.usage
-        : (payload && isRecord(payload.usage) ? payload.usage : undefined));
+        : (payload && isRecord(payload.usage)
+            ? payload.usage
+            : (hasDirectTokenFields(record) ? record : undefined)));
   const rawQuota = isRecord(record.quota)
     ? record.quota
     : (payload && isRecord(payload.quota)
@@ -45,7 +62,11 @@ export function extractRecordUsage(record: unknown): { usage?: NormalizedUsage; 
 
     const cacheRead = typeof rawUsage.cacheReadInputTokens === 'number'
       ? rawUsage.cacheReadInputTokens
-      : (typeof rawUsage.cache_read_input_tokens === 'number' ? rawUsage.cache_read_input_tokens : undefined);
+      : (typeof rawUsage.cache_read_input_tokens === 'number'
+          ? rawUsage.cache_read_input_tokens
+          : (typeof rawUsage.cacheReadTokens === 'number'
+              ? rawUsage.cacheReadTokens
+              : (typeof rawUsage.cache_read_tokens === 'number' ? rawUsage.cache_read_tokens : undefined)));
     const cacheWrite = typeof rawUsage.cacheWriteInputTokens === 'number'
       ? rawUsage.cacheWriteInputTokens
       : (typeof rawUsage.cache_creation_input_tokens === 'number'
@@ -63,7 +84,11 @@ export function extractRecordUsage(record: unknown): { usage?: NormalizedUsage; 
 
     const reasoning = typeof rawUsage.reasoningOutputTokens === 'number'
       ? rawUsage.reasoningOutputTokens
-      : (typeof rawUsage.reasoning_output_tokens === 'number' ? rawUsage.reasoning_output_tokens : undefined);
+      : (typeof rawUsage.reasoning_output_tokens === 'number'
+          ? rawUsage.reasoning_output_tokens
+          : (typeof rawUsage.thinkingTokens === 'number'
+              ? rawUsage.thinkingTokens
+              : (typeof rawUsage.thinking_tokens === 'number' ? rawUsage.thinking_tokens : undefined)));
 
     const cost = typeof rawUsage.costUsdEstimate === 'number'
       ? rawUsage.costUsdEstimate

@@ -94,6 +94,8 @@ export class AcpCliAdapter extends EventEmitter {
   private sessionId: string | null = null;
   /** The connection whose agent answers `quota/status`. */
   private quotaTransport: AcpTransport | null = null;
+  private cwd: string | null = null;
+  private cliQuotaRefresh: Promise<void> | null = null;
   private rootSessionId: string | null = null;
   private confirmMode?: (sessionId: string, modeId: string) => void;
   private configRequest = 0;
@@ -147,6 +149,8 @@ export class AcpCliAdapter extends EventEmitter {
     this.updates.turnProducedMessage = false;
     this.sessionId = null;
     this.rootSessionId = null;
+    this.cwd = cwd;
+    this.cliQuotaRefresh = null;
 
     const generation = ++this.generation;
     const role = executionProfile === 'workspace-write' ? 'developer' : 'review';
@@ -411,13 +415,41 @@ export class AcpCliAdapter extends EventEmitter {
    */
   public async refreshQuota(): Promise<void> {
     const transport = this.transport;
-    if (!transport || this.quotaTransport !== transport || !transport.connection.quotaStatus) return;
-    try {
-      const quota = await withTimeout(transport.connection.quotaStatus(), 10_000, `${this.options.label} usage limits`);
-      if (this.transport === transport) this.reportQuota(quota);
-    } catch {
-      // Unknown limits stay as they were; the next turn asks again.
+    if (!transport) return;
+    if (this.quotaTransport === transport && transport.connection.quotaStatus) {
+      try {
+        const quota = await withTimeout(transport.connection.quotaStatus(), 10_000, `${this.options.label} usage limits`);
+        if (this.transport === transport) this.reportQuota(quota);
+      } catch {
+        // Unknown limits stay as they were; the next turn asks again.
+      }
+      return;
     }
+    const accountQuota = getAdapterHooks(this.options.harness)?.accountQuota;
+    if (accountQuota?.mode !== 'cli') return;
+    const launch = {
+      command: this.options.executable,
+      args: [...this.options.args],
+      env: { ...process.env, ...this.options.env },
+      shell: this.options.shell ?? false,
+    };
+    const cwd = this.cwd;
+    this.cliQuotaRefresh ??= (async () => {
+      try {
+        const result = await accountQuota.read(launch, {
+          ...(cwd ? { cwd } : {}),
+          timeoutMs: 10_000,
+        });
+        if (this.transport === transport && !this.stopped && result.ok && result.limits) {
+          this.emit('limits', result.limits);
+        }
+      } catch {
+        // Unknown limits stay as they were; the next turn asks again.
+      }
+    })().finally(() => {
+      if (this.cliQuotaRefresh) this.cliQuotaRefresh = null;
+    });
+    await this.cliQuotaRefresh;
   }
 
   private reportQuota(quota: acp.QuotaStatusResponse): void {
@@ -561,6 +593,8 @@ export class AcpCliAdapter extends EventEmitter {
     this.transport = null;
     this.sessionId = null;
     this.rootSessionId = null;
+    this.cwd = null;
+    this.cliQuotaRefresh = null;
     this.currentTurn = null;
     this.updates.clear();
 
@@ -614,6 +648,7 @@ export class AcpCliAdapter extends EventEmitter {
     if (kill) killTree(child, { detached: process.platform !== 'win32' });
     this.transport = null;
     this.sessionId = null;
+    this.cliQuotaRefresh = null;
   }
 
   /** Answers a permission request, once. A repeated or late answer does nothing. */

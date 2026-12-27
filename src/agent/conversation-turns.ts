@@ -181,7 +181,7 @@ export class ConversationTurns {
       if (!last) return;
       room.entries[last.index] = { kind: 'notice', text: notice };
       failed = true;
-      participant.limits = { status: 'reached', resetsAt: null, windows: [], reportedAt: Date.now() };
+      participant.limits = { status: 'reached', resetsAt: null, windows: participant.limits?.windows ?? [], reportedAt: Date.now() };
       for (const { index } of messages.reverse()) spliceEntry(room, index);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
@@ -292,7 +292,13 @@ export class ConversationTurns {
         finishEntries(room, participant.id);
         participant.status = 'ready';
         if (failed && room.queue.length) room.queuePaused = true;
-        if (completed && !failed && !reportsLimits(participant.agent) && participant.limits) {
+        const isSyntheticQuotaLimit = Boolean(
+          participant.limits
+          && participant.limits.status === 'reached'
+          && !participant.limits.windows.length
+          && participant.limits.resetsAt === null,
+        );
+        if (completed && !failed && participant.limits && (!reportsLimits(participant.agent) || isSyntheticQuotaLimit)) {
           participant.limits = null;
         }
         try {

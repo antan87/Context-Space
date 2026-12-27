@@ -95,6 +95,16 @@ export class AccountUsageReader {
       if (!quota) return { installed: true };
       const cwd = this.deps.cwd();
       mkdirSync(cwd, { recursive: true });
+      if (quota.mode === 'cli') {
+        const result = await quota.read(found.launch, { cwd, timeoutMs: this.deps.timeoutMs ?? READ_TIMEOUT_MS });
+        if (!result.ok) return { installed: true, problem: result.problem };
+        return {
+          installed: true,
+          limits: result.limits
+            ? { ...result.limits, reportedAt: (this.deps.now ?? Date.now)() }
+            : { status: 'ok', resetsAt: null, windows: [] },
+        };
+      }
       const { command, args, env, shell } = found.launch;
       const transport = (this.deps.transport ?? createAcpTransport)({
         executable: command, args, env, shell, cwd, harness: agent,
