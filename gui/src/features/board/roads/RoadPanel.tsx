@@ -14,7 +14,6 @@ export function Frame({ title, meta, walk, actions, onClose, error, children, la
     <section
       aria-label={label}
       data-testid="surprise-panel"
-      onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }}
       className="@container max-h-[48%] shrink-0 overflow-y-auto border-t border-border bg-card px-4 py-3 @min-[54rem]/roads:px-6"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 @min-[44rem]:grid-cols-[minmax(0,1fr)_auto_auto]">
@@ -65,10 +64,15 @@ export const Column = ({ title, children, className }: { title: string; children
 export const Box = ({ children, quiet }: { children: ReactNode; quiet?: boolean }) => (
   <div className={cn('rounded-card border px-3 py-2 text-sm leading-5', quiet ? 'border-border bg-muted text-muted-foreground' : 'border-border-hover bg-card')}>{children}</div>
 );
-export function Steps({ items, gone }: { items: ReadonlyArray<{ id: string; title: string }>; gone?: boolean }) {
+/** A step's few words. Pressed, it opens the step. */
+export const StepLink = ({ title, onOpen, className }: { title: string; onOpen: (from: HTMLElement) => void; className?: string }) => (
+  <button type="button" title={fullTitle(title)} onClick={(event) => onOpen(event.currentTarget)} className={cn('min-h-6 rounded-sm text-left outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring', className)}>{shortTitle(title)}</button>
+);
+/** With `onOpen` each step can be opened; what is gone from the plan cannot. */
+export function Steps<Item extends { id: string; title: string }>({ items, gone, onOpen }: { items: readonly Item[]; gone?: boolean; onOpen?: (item: Item, from: HTMLElement) => void }) {
   return (
     <ul className="grid gap-1">
-      {items.slice(0, SHOWN).map((item) => <li key={item.id} title={fullTitle(item.title)} className={cn('line-clamp-2', gone && 'text-muted-foreground line-through')}>{shortTitle(item.title)}</li>)}
+      {items.slice(0, SHOWN).map((item) => <li key={item.id} title={fullTitle(item.title)} className={cn('line-clamp-2', gone && 'text-muted-foreground line-through')}>{onOpen ? <StepLink title={item.title} onOpen={(from) => onOpen(item, from)} /> : shortTitle(item.title)}</li>)}
       {items.length > SHOWN && <li className="text-xs text-muted-foreground">and {items.length - SHOWN} more</li>}
     </ul>
   );

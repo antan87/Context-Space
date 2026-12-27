@@ -38,6 +38,7 @@ async function call(method: 'GET' | 'POST', url: string, body?: unknown): Promis
 }
 const roads = async () => (await call('GET', '/api/workspace/csv/roads')).body.roads;
 const known = (dbId: string, ids: string[]) => call('POST', '/api/workspace/csv/roads/known', { dbId, ids });
+const unknown = (dbId: string, ids: string[]) => call('POST', '/api/workspace/csv/roads/unknown', { dbId, ids });
 const back = (dbId: string, id: string) => call('POST', '/api/workspace/csv/roads/back', { dbId, id });
 
 /** Another process with the same database, as an agent's CLI is. */
@@ -109,6 +110,38 @@ describe('answering', () => {
     expect((await record()).levelAt).toBeUndefined();
     await known(view.dbId, [view.surprises[1]!.id]);
     expect((await record()).levelAt).toBeDefined();
+  });
+
+  it('"Fine by me" can be taken back once, and with it the plan it said they know', async () => {
+    const record = () => withDb((db) => JSON.parse((db.sqlite.prepare("SELECT seen FROM seen WHERE reader = '#roads'").get() as { seen: string }).seen) as { levelAt?: string; known: object });
+    await claude({ op: 'remove', id: await id('Docs') });
+    const first = await roads();
+    await known(first.dbId, [first.surprises[0]!.id]);
+    const levelled = (await record()).levelAt;
+    expect(levelled).toBeDefined();
+    await claude({ op: 'reword', id: await id('Ask before a file is overwritten'), text: 'Never warn anyone' });
+    const second = await roads();
+    const ids = second.surprises.map((s) => s.id);
+    await known(second.dbId, ids);
+
+    const undone = await unknown(second.dbId, ids);
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect(undone.body.roads.surprises).toEqual(second.surprises);
+    expect(undone.body.roads.revision).toBe(second.revision);
+    expect(await record()).toMatchObject({ levelAt: levelled, known: { [first.surprises[0]!.id]: expect.any(String) } });
+    expect((await unknown(second.dbId, ids)).status).toBe(409);
+  });
+
+  it('an answer is not taken back over a later one, over a step put back, or in another database', async () => {
+    await claude({ op: 'remove', id: await id('Write the CSV writer') }, { op: 'reword', id: await id('Ask before a file is overwritten'), text: 'Never warn anyone' });
+    const view = await roads();
+    const [one, two] = view.surprises.map((s) => s.id);
+    await known(view.dbId, [one!]);
+    expect((await unknown('0000000000000000', [one!])).status).toBe(409);
+    expect((await unknown(view.dbId, [two!])).status).toBe(409);
+    expect((await back(view.dbId, two!)).status).toBe(200);
+    expect(await unknown(view.dbId, [one!])).toMatchObject({ status: 409, body: { error: expect.stringContaining('answered since') } });
+    expect((await roads()).surprises).toEqual([]);
   });
 
   it('dropped steps come back in their place in the tree, with their words and lines, and a second press changes nothing', async () => {

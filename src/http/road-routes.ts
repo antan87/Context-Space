@@ -1,6 +1,6 @@
 /**
  * @module http/road-routes
- * The Board's roads for the app: read them, say something is fine, put it back, say what to be asked about first,
+ * The Board's roads for the app: read them, say something is fine or take that back, put it back, say what to be asked about first,
  * or answer it. Only a plan in the workspace database has the history they are made of; for any other the answer says so and the Board
  * shows its cards.
  */
@@ -9,7 +9,7 @@ import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { storeOf } from '../core/database/workspace-db-app.js';
-import { answerChange, askFirst, knowSurprises, putBack, roadsForApp } from '../core/plan/roads-app.js';
+import { answerChange, askFirst, knowSurprises, putBack, roadsForApp, unknowSurprises } from '../core/plan/roads-app.js';
 import { PlanDbChangeError } from '../core/plan/plan-db-app.js';
 import { ASK_FIRST } from '../core/workspace-db/index.js';
 import { planErrorAnswer } from './plan-file-routes.js';
@@ -43,6 +43,10 @@ export function registerRoadRoutes(app: Hono, resolveWorkspace: (id: string) => 
   app.post('/api/workspace/:id/roads/known', small, handle(async (root, c) => {
     inDatabase(root);
     return { roads: await knowSurprises(root, knownRequest.parse(await c.req.json())) };
+  }));
+  app.post('/api/workspace/:id/roads/unknown', small, handle(async (root, c) => {
+    inDatabase(root);
+    return { roads: await unknowSurprises(root, knownRequest.parse(await c.req.json())) };
   }));
   app.post('/api/workspace/:id/roads/ask-first', small, handle(async (root, c) => {
     inDatabase(root);

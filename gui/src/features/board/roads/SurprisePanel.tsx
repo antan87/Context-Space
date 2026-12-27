@@ -3,13 +3,13 @@
 import type { Ref } from 'react';
 import { Check, MessageCircleQuestion, Undo2 } from 'lucide-react';
 import { Button } from '../../../design/index.js';
-import type { RoadGoal, RoadStep, RoadSurprise } from '../../../../../src/shared/roads.js';
+import type { RoadGoal, RoadStep, RoadSurprise, SurpriseItem } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { whoName } from '../../plan/planView.js';
 import { AskFirstSwitch, type AskFirst } from './AskFirst.js';
 import type { OpenStep } from './RoadLane.js';
-import { Box, Column, Frame, Steps, Walk, When } from './RoadPanel.js';
-import { askOtherway, askWhy, fullTitle, momentText, plural, shortTitle, surpriseTitle, whoWithin } from './roadWords.js';
+import { Box, Column, Frame, StepLink, Steps, Walk, When } from './RoadPanel.js';
+import { askOtherway, askWhy, momentText, plural, shortTitle, surpriseTitle, whoWithin } from './roadWords.js';
 
 export interface SurpriseCardProps {
   surprise: RoadSurprise;
@@ -31,19 +31,21 @@ export interface SurpriseCardProps {
   askFirst?: AskFirst;
   /** Left out when there is nothing left to open. */
   onOpenGoal?: (goal: string, from: HTMLElement) => void;
+  onOpenStep: OpenStep;
   onClose: () => void;
   busy: boolean;
   error?: string;
   knowRef?: Ref<HTMLButtonElement>;
 }
 
-export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, askFirst, onOpenGoal, onClose, busy, error, knowRef }: SurpriseCardProps) {
+export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, askFirst, onOpenGoal, onOpenStep, onClose, busy, error, knowRef }: SurpriseCardProps) {
   const who = whoName(s.by);
   const title = goalTitle(s.goal);
   const many = s.items.length > 1;
   /** What is gone reads the same before and after; only a change needs both. */
   const compared = s.kind !== 'dropped';
   const places = [...new Set(s.items.map((item) => item.to).filter((to): to is string => Boolean(to)))];
+  const open = (item: SurpriseItem, from: HTMLElement) => onOpenStep(item.to ?? s.goal, item.id, from);
   return (
     <Frame
       label="Surprise"
@@ -61,15 +63,15 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
     >
       <div className={cn('mt-3 grid gap-4', compared ? '@min-[34rem]:grid-cols-2 @min-[60rem]:grid-cols-[1fr_1fr_16rem]' : '@min-[34rem]:grid-cols-[1fr_16rem]')}>
         {compared && <Column title="You expected">
-          <Box quiet>{s.kind === 'rewritten' ? <span title={s.before}>{shortTitle(s.before ?? '')}</span> : <Steps items={s.items} />}</Box>
+          <Box quiet>{s.kind === 'rewritten' ? <span title={s.before}>{shortTitle(s.before ?? '')}</span> : <Steps items={s.items} onOpen={open} />}</Box>
         </Column>}
         <Column title={compared ? 'What happened' : 'No longer in the plan'}>
           <Box>
-            {s.kind === 'rewritten' ? <span title={s.after}>{shortTitle(s.after ?? '')}</span>
+            {s.kind === 'rewritten' ? <StepLink title={s.after ?? ''} onOpen={(from) => open(s.items[0]!, from)} />
               : s.kind === 'chose' ? s.after
               : s.kind === 'moved' ? <>Now under {places.map((to) => shortTitle(goalTitle(to)) || 'another goal').join(' and ')}</>
               : s.items.length ? <Steps items={s.items} gone /> : 'The goal itself'}
-            {s.instead && <div className="mt-2 border-t border-border/60 pt-2"><span className="text-xs text-muted-foreground">Added at the same time</span><Steps items={s.instead} /></div>}
+            {s.instead && <div className="mt-2 border-t border-border/60 pt-2"><span className="text-xs text-muted-foreground">Added at the same time</span><Steps items={s.instead} onOpen={open} /></div>}
           </Box>
         </Column>
         <Column title="Why" className={compared ? '@min-[34rem]:@max-[60rem]:col-span-2' : undefined}>
@@ -109,7 +111,7 @@ export function SmallSurprises({ surprises, now, goalTitle, askFirst, onKnow, on
       <ul className="mt-2 divide-y divide-border/60">
         {rows.map(({ s, item }) => (
           <li key={`${s.id}${item.id}`} className="flex flex-wrap items-baseline gap-x-3 py-1">
-            <StepLink title={item.title} onOpen={(from) => onOpenStep(item.to ?? s.goal, item.id, from)} />
+            <StepLink className={ROW} title={item.title} onOpen={(from) => onOpenStep(item.to ?? s.goal, item.id, from)} />
             <span className="text-xs text-muted-foreground">{s.kind === 'moved' ? `Moved to ${shortTitle(goalTitle(item.to ?? ''))}` : `Added to ${shortTitle(goalTitle(s.goal))}`} by {whoName(s.by)}, {momentText(s.at, now)}</span>
           </li>
         ))}
@@ -119,20 +121,19 @@ export function SmallSurprises({ surprises, now, goalTitle, askFirst, onKnow, on
   );
 }
 
-const StepLink = ({ title, onOpen }: { title: string; onOpen: (from: HTMLElement) => void }) => (
-  <button type="button" title={fullTitle(title)} onClick={(event) => onOpen(event.currentTarget)} className="min-h-6 min-w-0 flex-1 basis-72 truncate rounded-sm text-left text-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">{shortTitle(title)}</button>
-);
+const ROW = 'min-w-0 flex-1 basis-72 truncate text-sm';
 
 const ORIGIN = { plan: '', asked: 'You asked for it', added: 'Added on the way' } as const;
 
-export function FinishedSteps({ goal, merged, now, onOpenStep, onClose }: { goal: RoadGoal; merged: ReadonlySet<string>; now: number; onOpenStep: OpenStep; onClose: () => void }) {
+/** `all`, for a mark on the road that stands for some of the steps, shows every finished step of the goal. */
+export function FinishedSteps({ goal, merged, now, onOpenStep, onClose, all }: { goal: RoadGoal; merged: ReadonlySet<string>; now: number; onOpenStep: OpenStep; onClose: () => void; all?: { count: number; onShow: () => void } }) {
   return (
-    <Frame label="Finished steps" title={`${plural(goal.finished.length, 'step', 'steps')} finished`} meta={`In ${shortTitle(goal.title)}, newest first.${goal.finishedBefore ? ` ${plural(goal.finishedBefore, 'step was', 'steps were')} finished before that.` : ''}`} onClose={onClose}>
+    <Frame label="Finished steps" title={`${plural(goal.finished.length, 'step', 'steps')} finished`} meta={`In ${shortTitle(goal.title)}${all ? '' : ', newest first.'}${!all && goal.finishedBefore ? ` ${plural(goal.finishedBefore, 'step was', 'steps were')} finished before that.` : ''}`} onClose={onClose} actions={all && all.count > goal.finished.length && <Button variant="outline" size="sm" onClick={all.onShow}>See all {all.count}</Button>}>
       <ul className="mt-2 divide-y divide-border/60">
         {[...goal.finished].reverse().map((step) => (
           <li key={step.id} className="py-1">
             <div className="flex flex-wrap items-baseline gap-x-3">
-              <StepLink title={step.title} onOpen={(from) => onOpenStep(goal.id, step.id, from)} />
+              <StepLink className={ROW} title={step.title} onOpen={(from) => onOpenStep(goal.id, step.id, from)} />
               <span className="text-xs text-muted-foreground">{[step.agreed ? 'Added on the way, with your yes' : ORIGIN[step.origin], merged.has(step.id) && 'Merged', `${whoName(step.by)}, ${momentText(step.at, now)}`].filter(Boolean).join('. ')}</span>
             </div>
             {step.askedFor && <p className="text-xs text-muted-foreground">Your words: {step.askedFor}</p>}
