@@ -1,7 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AgentRole } from './mcp-roles.js';
+import { BRAND_NAME } from '../utils/constants.js';
+import { findPackageRoot } from '../utils/package-root.js';
 
 export interface LocalMcpServerConfig {
   command: string;
@@ -13,12 +14,8 @@ export interface LocalMcpServerConfig {
  * This avoids supply-chain risks from unpinned `npx` downloads and ensures
  * harness sessions run against the exact local package version.
  */
-import { BRAND_NAME } from '../utils/constants.js';
-
 export function getLocalCliEntry(distIndexOverride?: string): string {
-  const currentFile = fileURLToPath(import.meta.url);
-  const baseDir = path.dirname(currentFile);
-  const packageDir = path.resolve(baseDir, '..', '..');
+  const packageDir = findPackageRoot(import.meta.url, 2);
   const distIndex = distIndexOverride ?? path.join(packageDir, 'dist', 'index.js');
 
   if (!fs.existsSync(distIndex)) {

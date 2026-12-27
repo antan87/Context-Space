@@ -51,9 +51,13 @@ export function resourcePathCandidates(moduleDir: string, ...segments: string[])
     path.resolve(moduleDir, '..', '..', 'resources', ...segments),
     // Three levels up, for a module one directory deeper, e.g. src/core/foo.
     path.resolve(moduleDir, '..', '..', '..', 'resources', ...segments),
+    // One level up, for single-file bundles emitted directly under `dist/`.
+    path.resolve(moduleDir, '..', 'resources', ...segments),
     // One level up. From dist/utils this is `dist/static-resources/`, the copy that
     // `scripts/copy-resources.mjs` makes — reached only when the package root has
     // no `resources/`, so it is a fallback rather than the primary path.
     path.resolve(moduleDir, '..', 'static-resources', ...segments),
+    // Same directory, for single-file bundles emitted directly under `dist/`.
+    path.resolve(moduleDir, 'static-resources', ...segments),
   ];
 }

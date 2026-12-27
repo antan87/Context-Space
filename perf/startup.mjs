@@ -21,11 +21,12 @@ import { fixtureEnv } from './lib/env.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LIB = path.join(REPO_ROOT, 'perf', 'lib');
 const CLI = path.join(REPO_ROOT, 'dist', 'index.js');
+const DESKTOP_SERVER = path.join(REPO_ROOT, 'dist', 'desktop-server.js');
 const GUI = path.join(REPO_ROOT, 'dist', 'gui');
 const TIMEOUT_MS = 60_000;
 
 /** The most modules each start may load, leaving out Node's own. */
-const LIMITS = { version: 24, plan: 620, toolServer: 800 };
+const LIMITS = { version: 24, plan: 620, toolServer: 800, desktopServer: 860 };
 
 /** The most the window may load at its start, in KB before compression. A part a person may never open loads when it is shown. */
 const WINDOW_LIMITS_KB = { js: 1450, css: 290 };
@@ -217,6 +218,38 @@ function reportModules(name, { total, byOwner }, limit) {
   return ok;
 }
 
+/** Starts the bundled desktop backend until it reports its ready port, then stops it cleanly and returns its module counts. */
+async function modulesLoadedByDesktopServer() {
+  const countFile = path.join(scratch, 'desktop-modules.json');
+  rmSync(countFile, { force: true });
+  const child = spawn(process.execPath, ['--import', pathToFileURL(path.join(LIB, 'count-modules.mjs')).href, DESKTOP_SERVER, '0'], {
+    cwd: workspace,
+    env: env({ CS_MODULE_COUNT_FILE: countFile }),
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    detached: process.platform !== 'win32',
+  });
+  let stdout = '';
+  let stderr = '';
+  let ready = false;
+  child.stdout.on('data', (data) => {
+    stdout += data;
+    if (!ready && /NEXUSFLOW_READY_PORT=\d+/.test(stdout)) {
+      ready = true;
+      child.send('flush-and-exit');
+    }
+  });
+  child.stderr.on('data', (data) => { stderr += data; });
+  try {
+    const code = await exitOf(child, 'desktop-server');
+    if (!ready || code !== 0) {
+      throw new Error(`desktop-server ended with code ${code} (ready=${ready}).\n${stderr || stdout}`);
+    }
+    return { ...JSON.parse(readFileSync(countFile, 'utf8')), stdout, stderr };
+  } finally {
+    await endWithChildren(child);
+  }
+}
+
 /** The files the built page asks for by itself: its scripts, what they import, and its styles. */
 function filesTheWindowLoads() {
   const page = path.join(GUI, 'index.html');
@@ -254,6 +287,9 @@ try {
   const toolServer = await modulesLoadedBy(['mcp', 'run', workspace, '--role', 'developer'], askForTools());
   expectTools(toolServer);
   passed = reportModules('Tool server', toolServer, LIMITS.toolServer) && passed;
+
+  const desktopServer = await modulesLoadedByDesktopServer();
+  passed = reportModules('Desktop server', desktopServer, LIMITS.desktopServer) && passed;
 
   const windowFiles = filesTheWindowLoads();
   passed = reportWindow(windowFiles, 'js', WINDOW_LIMITS_KB.js) && passed;
