@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, Globe, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -303,7 +303,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const tool = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
+  const tool = (entry: 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
     <MenuTool to={workspaceMenuPath(branch!, entry)} label={label} icon={icon} count={count}
       current={!codeOpen && section === (entry === 'plan' ? 'board' : entry)} onClick={closeSheet} />;
 
@@ -370,6 +370,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         {!archived && tool('goal', 'Goal', <Target size={16} />)}
         {tool('plan', 'Plan', <ListChecks size={16} />, !!progress?.total && `${progress.done} of ${progress.total}`)}
         {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
+        {!archived && tool('browser', 'Browser', <Globe size={16} />)}
         {!archived && <MenuTool label="Review" icon={<FileDiff size={16} />} current={codeOpen} onClick={review} />}
         {!archived && tool('pulls', 'Pull requests', <GitPullRequest size={16} />)}
         {tool('overview', archived ? 'Record' : 'Overview', <House size={16} />)}

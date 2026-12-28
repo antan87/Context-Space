@@ -2,6 +2,7 @@ import { type LineRange, type LineNote } from './lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import {
   Check,
   ChevronLeft,
@@ -41,7 +42,8 @@ import { isPicturePath } from './boardLayout.js';
 import { LARGE_DOCUMENT_WINDOW, LARGE_WINDOW, type ReaderLayout } from './boardReaderLayout.js';
 import { ReaderPage } from './ReaderPage.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { findOpenerTarget, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
+import { workspaceMenuPath } from '../workspace-shell/destinations.js';
+import { findOpenerTarget, openInAppBrowser, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
 import { useDockRect } from '../chat/dockPlacement.js';
 
 /** How many frames the reader keeps trying to take the keyboard: something that is closing (a dialog) may hold it back for a moment. */
@@ -117,6 +119,7 @@ export function BoardReader({
   readOnly?: boolean;
 }) {
   const codeOpen = useCodeWindowOpen(workspaceId);
+  const navigate = useNavigate();
   const title = useRef<HTMLHeadingElement>(null);
   /** What the reader is drawn in, directly in the section's row: the dimmed board behind the window, or nothing when docked. */
   const panel = useRef<HTMLDivElement>(null);
@@ -830,6 +833,10 @@ export function BoardReader({
               raw={raw}
               onViewUrlReady={handleViewUrlReady}
               onAskInCLI={!readOnly && onAskInCLI ? (text) => onAskInCLI({ line: text, preserveFocus: false }) : undefined}
+              onOpenInBrowser={!readOnly ? (url, label) => {
+                openInAppBrowser(workspaceId, { url, title: label });
+                navigate(workspaceMenuPath(workspaceId, 'browser'));
+              } : undefined}
             />
           ) : (
             <DiagramFixContext value={fixDiagram}>

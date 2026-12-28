@@ -60,7 +60,12 @@ export function MessageFiles({ workspaceId, files }: { workspaceId: string; file
 }
 
 /** Pages, pictures and documents an agent made in the workspace: they open in the reader beside the chat. */
-export function MadeFiles({ workspaceId, files, onOpen }: { workspaceId: string; files: readonly MadeFile[]; onOpen: (path: string) => void }) {
+export function MadeFiles({ workspaceId, files, onOpen, onOpenInBrowser }: {
+  workspaceId: string;
+  files: readonly MadeFile[];
+  onOpen: (path: string) => void;
+  onOpenInBrowser?: (url: string, title?: string) => void;
+}) {
   // By the entry that wrote it too: a file that is written again gets a new try.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   return (
@@ -77,7 +82,7 @@ export function MadeFiles({ workspaceId, files, onOpen }: { workspaceId: string;
               onError={breaks} />
           </button>
         );
-        if (file.live && !isBroken) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} />;
+        if (file.live && !isBroken) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} onOpenInBrowser={onOpenInBrowser} />;
         return (
           <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={CARD} onClick={() => onOpen(path)}>
             <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />

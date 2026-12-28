@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { lastSaidAt } from '../../../../src/agent/conversation-summary.js';
 import { isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
@@ -14,6 +15,8 @@ import { PullRequestCardsActive } from '../pulls/pullRequestCardsActive.js';
 import { PullRequestNews } from '../pulls/PullRequestNews.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { toPromptText } from '../terminal/promptFill.js';
+import { workspaceMenuPath } from '../workspace-shell/destinations.js';
+import { openInAppBrowser } from '../workspace-shell/openRequests.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { EmptyRoomLauncher, HARNESS_DRAG_TYPE } from './AddAgent.js';
 import { AgentPills } from './AgentPills.js';
@@ -238,6 +241,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     onOpenFile: openMessageFile,
   }), [workspace.workspacePath, id, openMessageFile]);
   const openMadeFile = useCallback((file: string) => openMessageFile(file), [openMessageFile]);
+  const navigate = useNavigate();
+  const openPageInBrowser = useSteadyCallback((url: string, title?: string) => {
+    openInAppBrowser(id, { url, title });
+    navigate(workspaceMenuPath(id, 'browser'));
+  });
   const answerPermission = useSteadyCallback(actions.answerPermission);
   const answerQuestion = useSteadyCallback(actions.answerQuestion);
   const answerSignIn = useSteadyCallback(actions.answerSignIn);
@@ -348,6 +356,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                     turns={steps.finished} openTurnKey={steps.openKey} onToggleSteps={steps.toggle}
                     open={connected} changingIds={changingIds} handoffDisabled={handoffDisabled}
                     links={links} renderAfterParagraph={pullRequests.cardsFor} onOpenFile={openMadeFile}
+                    onOpenInBrowser={archived ? undefined : openPageInBrowser}
                     onPermission={answerPermission} onQuestion={answerQuestion} onSignIn={answerSignIn}
                     onPrefillReview={prefillReview} onDismiss={dismissAgent} />
                 </PullRequestCardsActive>

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Spinner } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { cn } from '../../lib/utils.js';
 import { askCard, type AskLine } from '../board/askText.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
+import { workspaceMenuPath } from '../workspace-shell/destinations.js';
+import { openInAppBrowser } from '../workspace-shell/openRequests.js';
 import type { DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
 import { groupArtifacts, searchArtifactGroups } from './artifactGroups.js';
@@ -85,6 +87,7 @@ function WorkspaceDocuments({
   const newTriggerRef = useRef<HTMLButtonElement>(null);
   const navigationRef = useRef<DocumentViewerNavigation | null>(null);
   const { key: locationKey, state: locationState } = useLocation();
+  const navigate = useNavigate();
   const handledListIntent = useRef<string | null>(null);
 
   const filter = useArtifactFilter({ active, seed: draftSeed, listRef, crumbsRef });
@@ -401,6 +404,10 @@ function WorkspaceDocuments({
           onAskMessage={!readOnly && askInCLI
             ? (message) => askInCLI({ line: message, preserveFocus: false })
             : undefined}
+          onOpenInBrowser={!readOnly ? (url, label) => {
+            openInAppBrowser(workspaceId, { url, title: label });
+            navigate(workspaceMenuPath(workspaceId, 'browser'));
+          } : undefined}
           onClose={closeReader}
           onSave={(content, options) => handleReaderSave(openPath, content, options)}
           onSaveAsCopy={(content) => handleReaderSaveAsCopy(openPath, content)}
