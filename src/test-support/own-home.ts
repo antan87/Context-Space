@@ -35,6 +35,8 @@ export default async function setup(): Promise<() => Promise<void>> {
   await fs.writeFile(path.join(home, '.gitconfig'), '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n');
   process.env.HOME = home;
   process.env.USERPROFILE = home;
+  // Test files run side by side in this one home folder: a verify in one must not wait for a verify in another.
+  process.env.CTXSPACE_TEST_TURN = 'held';
   // These would lead past the home folder: to other settings, and to the agent a run is started from.
   for (const name of [
     'XDG_CONFIG_HOME', 'CONTEXTSPACE_HOME', 'NEXUSFLOW_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDE_CODE_EXECUTABLE', 'CODEX_PATH',

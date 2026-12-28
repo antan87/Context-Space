@@ -335,6 +335,9 @@ A milestone gate (`ctxspace flow --step <id> --action complete`) runs that miles
 
 ### Verification Invariants & Security
 - **Strict Sequential Execution**: Tests are executed sequentially per repository to prevent resource starvation and test harness interference.
+- **Full Runs Take Turns**: Only one workspace on the computer runs its full tests at a time. `ctxspace verify` waits for the other run and says whose it is; the chat shows "Tests wait for their turn" with a **Run now** button for each waiting run. The `verify_workspace` tool answers after a short wait that it did not start. A run with `--filter` does not wait.
+- **Fewer Test Workers**: Agents in the app's chats and terminals, and `ctxspace verify`, start with `VITEST_MAX_WORKERS` set to what the computer's memory holds, about one per 6 GB. Set that variable yourself to choose another number.
+- **Out of Memory**: When the system stops processes for lack of memory during a run, the report says so (`outOfMemory`), because the failure may not be a real one.
 - **Dangerous Operator Rejection**: Command strings containing shell operators (`&&`, `||`, `;`, `|`, `` ` ``, `$()`) are rejected to eliminate command injection risks and ensure deterministic status reporting.
 - **Cryptographic SHA Anchoring**: Results are pinned to the exact Git commit SHA of each repository.
 - **Dirty Tree Detection (`pass_dirty`)**: If tests pass but uncommitted changes remain in the repository working tree, ContextSpace reports `pass_dirty` with warnings to commit before finishing, ensuring that verification proof is anchored to immutable Git history.

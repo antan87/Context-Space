@@ -139,6 +139,9 @@ async function requireWorkspace(ctx: ToolContext): Promise<void> {
 
 // ─── Tools ──────────────────────────────────────────────────────────────────
 
+/** An AI tool gives up on a call that takes long, so a run that must wait longer than this says so instead. */
+const MCP_TURN_WAIT_MS = 45_000;
+
 export const tools: NexusFlowTool[] = [
   ...planTools,
   ...planningTools,
@@ -1343,7 +1346,7 @@ export const tools: NexusFlowTool[] = [
   {
     name: 'verify_workspace',
     description:
-      'Run mechanical verification gates (tests, builds, lints) across workspace repositories and record cryptographic proof in workspace state. Returns structured pass/fail status, process exit codes, execution duration, and Git commit SHAs.',
+      'Run mechanical verification gates (tests, builds, lints) across workspace repositories and record cryptographic proof in workspace state. Returns structured pass/fail status, process exit codes, execution duration, and Git commit SHAs. Full runs take turns on this computer: when another workspace is still running its tests after a short wait, this answers that and starts nothing.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
@@ -1370,9 +1373,12 @@ export const tools: NexusFlowTool[] = [
           command: args.command ? String(args.command).trim() : undefined,
           allowDirty: Boolean(args.allowDirty),
           timeoutMs: typeof args.timeoutSeconds === 'number' ? args.timeoutSeconds * 1000 : undefined,
+          turnWaitMs: MCP_TURN_WAIT_MS,
         });
         return json(report);
       } catch (error) {
+        const { TestTurnBusyError } = await import('../core/workspace/test-turn.js');
+        if (error instanceof TestTurnBusyError) return errorResult(error.message);
         return errorResult(`Error verifying workspace: ${toErrorMessage(error)}`);
       }
     },

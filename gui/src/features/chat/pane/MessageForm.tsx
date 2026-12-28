@@ -3,6 +3,7 @@ import type { ConversationSnapshot } from '../../../../../src/agent/conversation
 import { Button } from '../../../design/index.js';
 import { PendingHopsBar } from '../AgentMessageHandoffs.js';
 import { QueuedMessages } from '../QueuedMessages.js';
+import { WaitingTests } from '../WaitingTests.js';
 import { AgentStatusRow } from './AgentStatusRow.js';
 import { MessageBox } from './MessageBox.js';
 import { MessageRecipients } from './MessageRecipients.js';
@@ -34,6 +35,7 @@ export function MessageForm({ snapshot, suggestions, onSubmit, onAll, onFocusAge
         <PendingHopsBar pendingHops={room.pendingHops} participants={room.participants} activeExchange={room.activeExchange} disabled={disabled}
           onHopDecision={(hopId, decision) => void act({ action: 'hop-decision', hopId, decision })}
           onContinue={() => void act({ action: 'continue-agent-talk', extraHops: 3 })} />
+        <WaitingTests workspaceId={box.workspaceId} watching={room.running} />
         <AgentStatusRow snapshot={snapshot} room={room} disabled={disabled} canSend={box.availability.canSend} act={act}
           onCommand={onCommand} onCompact={onCompact} onHandedOver={() => onAll(false)} />
         {!room.ended && !all && room.focused?.status === 'ended' && firstLive && (

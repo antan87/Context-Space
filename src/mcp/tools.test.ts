@@ -658,6 +658,15 @@ describe('MCP tools', () => {
     );
   });
 
+  it('waits a short while for its turn, and then answers whom it waits for', async () => {
+    const { TestTurnBusyError } = await import('../core/workspace/test-turn.js');
+    vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({ id: 'feat-test' } as any);
+    vi.mocked(verifyCore.verifyWorkspace).mockRejectedValueOnce(new TestTurnBusyError('The tests did not start: "board" is running its tests.'));
+    const result = await findTool('verify_workspace')!.handler({}, { config: mockConfig, workspacePath: '/dev/workspaces/feat-test' });
+    expect(result).toMatchObject({ isError: true, content: [{ text: 'The tests did not start: "board" is running its tests.' }] });
+    expect(verifyCore.verifyWorkspace).toHaveBeenCalledWith('/dev/workspaces/feat-test', expect.objectContaining({ turnWaitMs: 45_000 }));
+  });
+
   it('executes create_skill tool handler successfully for workspace scope', async () => {
     const tool = findTool('create_skill');
     expect(tool).toBeDefined();
