@@ -30,6 +30,7 @@ export default async function verifyBackend(context) {
   const required = [
     'package.json',
     path.join('dist', 'desktop-server.js'),
+    path.join('dist', 'desktop-server.bundle.js'),
     path.join('node_modules', 'node-pty'),
     path.join('dist', 'terminal', 'smoke.js'),
     path.join('node_modules', 'hono'),

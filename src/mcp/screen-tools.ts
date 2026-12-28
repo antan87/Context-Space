@@ -8,21 +8,12 @@
 
 import * as fs from 'node:fs/promises';
 import { z } from 'zod';
-import { addLineNote, lineAnchor } from '../core/commits/line-notes.js';
-
-import { readScreenContext } from '../core/board/screen-context.js';
 import {
-  SCREEN_COMMENT_LIMIT, SCREEN_NOTE_LIMIT, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
-  appendScreenEvent,
-} from '../core/board/screen-events.js';
-import { listPullRequests, type PullRequestListItem } from '../core/commits/pull-request-view.js';
+  SCREEN_COMMENT_LIMIT, SCREEN_NOTE_LIMIT, SCREEN_PATH_MAX_LENGTH, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
+} from '../core/board/screen-limits.js';
+import type { PullRequestListItem } from '../core/commits/pull-request-view.js';
 import { cleanRelativePath } from '../core/board/screen-clean.js';
 import { PLAN_LINE_MAX, findPlanItem } from '../core/plan/plan-file.js';
-import { changePlanDbForApp, planDbParts } from '../core/plan/plan-db-app.js';
-import { storeOf } from '../core/database/workspace-db-app.js';
-import { clearPlanNow, readPlanFile, setPlanNow } from '../core/plan/plan-file-store.js';
-import { resolveScreenRepo, resolveScreenTarget, SCREEN_PATH_MAX_LENGTH } from '../core/board/screen-paths.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
 import type { NexusFlowTool } from './tools.js';
 
 const harness = z.string().max(40).optional().describe('Optional name of the assistant calling this, for example "claude" or "codex".');
@@ -64,6 +55,7 @@ function screenTool<T extends z.ZodObject>(
         const { workspaceId: _workspaceId, ...input } = args;
         z.string().optional().parse(_workspaceId);
         const validated = schema.strict().parse(input) as z.output<T>;
+        const { findWorkspaceRoot, loadFeatureConfig } = await import('../core/workspace/workspace.js');
         if (!(await loadFeatureConfig(ctx.workspacePath))) throw new Error('Workspace not found.');
         // This server can be started below the workspace root; the ledgers live at the root.
         const root = (await findWorkspaceRoot(ctx.workspacePath)) ?? ctx.workspacePath;
@@ -217,6 +209,10 @@ export const screenTools: NexusFlowTool[] = [
     `Open a document, a file at a line, a diff, or a pull request (view "pull-request") beside the user's chat. Use it when you want the user to read something you wrote or changed, or when they ask about the pull request (what a reviewer said, what changed, what is left before merge), and say in your answer what you opened. It only shows the thing: nothing is edited, and the user decides whether to look. Showing the same thing twice within a minute is ignored.`,
     showSchema,
     async (input, { root, workspacePath }) => {
+      const [{ resolveScreenRepo, resolveScreenTarget }, { appendScreenEvent }] = await Promise.all([
+        import('../core/board/screen-paths.js'),
+        import('../core/board/screen-events.js'),
+      ]);
       if (input.view === 'pull-request') {
         if (input.line !== undefined && input.path === undefined) {
           throw new Error('line needs a path.');
@@ -224,7 +220,10 @@ export const screenTools: NexusFlowTool[] = [
         if (input.endLine !== undefined && (input.line === undefined || input.endLine < input.line)) {
           throw new Error('endLine needs a line, and cannot come before it.');
         }
-        const resolvedRepo = input.repo !== undefined ? await resolveScreenRepo(workspacePath, input.repo) : undefined;
+        const [{ listPullRequests }, resolvedRepo] = await Promise.all([
+          import('../core/commits/pull-request-view.js'),
+          input.repo !== undefined ? resolveScreenRepo(workspacePath, input.repo) : Promise.resolve(undefined),
+        ]);
         const list = await listPullRequests(root, { refresh: false });
         const candidates = resolvedRepo
           ? list.pullRequests.filter((p) => p.repo.toLowerCase() === resolvedRepo.name.toLowerCase())
@@ -320,6 +319,11 @@ export const screenTools: NexusFlowTool[] = [
     `Leave a lasting note on a line or range of a file or document. The file opens beside the user's chat and the note is drawn in its margin, labelled as yours, until the user presses Done. Use tag question for something you need decided, risk for a concern, todo for something left to do. It never changes the file. The file and line must exist.`,
     annotateSchema,
     async (input, { root, workspacePath }) => {
+      const [{ resolveScreenTarget }, { addLineNote, lineAnchor }, { appendScreenEvent }] = await Promise.all([
+        import('../core/board/screen-paths.js'),
+        import('../core/commits/line-notes.js'),
+        import('../core/board/screen-events.js'),
+      ]);
       const resolved = await resolveScreenTarget(workspacePath, { path: input.path, repo: input.repo });
       if (resolved.isDirectory) throw new Error(`"${input.path}" is a folder. Name a file.`);
       const endLine = input.endLine ?? input.line;
@@ -345,6 +349,10 @@ export const screenTools: NexusFlowTool[] = [
     `Tell the user the one next move you suggest, with the reason. It appears as a Next button in the progress strip, and a newer suggestion replaces the older one. Call it at the end of a turn when there is a clear next step for the user. It is a suggestion only: nothing happens until they choose it.`,
     nextSchema,
     async (input, { root, workspacePath }) => {
+      const [{ resolveScreenTarget }, { appendScreenEvent }] = await Promise.all([
+        import('../core/board/screen-paths.js'),
+        import('../core/board/screen-events.js'),
+      ]);
       let target: { path?: string; repo?: string; line?: number } = {};
       if (input.path !== undefined) {
         const resolved = await resolveScreenTarget(workspacePath, { path: input.path, repo: input.repo });
@@ -363,7 +371,10 @@ export const screenTools: NexusFlowTool[] = [
     'get_screen_context',
     `Ask what the user is looking at: the open file or document, any text they selected, and what they have marked reviewed. It answers only if the user switched sharing on in the app, and says so when they have not. If it is off, do not ask the user to switch it on: ask your question in the chat instead.`,
     contextSchema,
-    async (_input, { root }) => readScreenContext(root),
+    async (_input, { root }) => {
+      const { readScreenContext } = await import('../core/board/screen-context.js');
+      return readScreenContext(root);
+    },
     true,
   ),
 
@@ -372,21 +383,32 @@ export const screenTools: NexusFlowTool[] = [
     `Say which plan step you are working on now, when you start it. The board and the header then show that step as Now, with your name and when; without it they show only the plan's order as "Next up". Give the step (its key, or the start of its words); clear: true says none. It shows where you are. In a file-based workspace PLAN.md is not changed. Ticking or removing the step clears Now.`,
     currentStepSchema,
     async (input, { root, workspacePath }) => {
+      const { storeOf } = await import('../core/database/workspace-db-app.js');
       const database = storeOf(root) === 'database';
       const by = (input.harness ?? 'ai').trim().toLowerCase() || 'ai';
       if (input.clear) {
-        if (database) await changePlanDbForApp(root, { type: 'now-clear' }, { by });
-        else await clearPlanNow(workspacePath);
+        if (database) {
+          const { changePlanDbForApp } = await import('../core/plan/plan-db-app.js');
+          await changePlanDbForApp(root, { type: 'now-clear' }, { by });
+        } else {
+          const { clearPlanNow } = await import('../core/plan/plan-file-store.js');
+          await clearPlanNow(workspacePath);
+        }
         return { cleared: true, message: 'No step is marked as being worked on.' };
       }
       if (!input.step) throw new Error('Give the step you are working on, or clear: true.');
-      const read = database ? (await planDbParts(root, 0)).read : undefined;
-      const item = findPlanItem(read?.plan ?? (await readPlanFile(workspacePath)).plan, input.step, 'step');
+      const read = database ? (await (await import('../core/plan/plan-db-app.js')).planDbParts(root, 0)).read : undefined;
+      const plan = read?.plan ?? (await (await import('../core/plan/plan-file-store.js')).readPlanFile(workspacePath)).plan;
+      const item = findPlanItem(plan, input.step, 'step');
       let text: string;
       if (read && 'text' in item) {
+        const { changePlanDbForApp } = await import('../core/plan/plan-db-app.js');
         await changePlanDbForApp(root, { type: 'now', key: item.key }, { by, read });
         text = item.text;
-      } else text = (await setPlanNow(workspacePath, item.key, by)).text;
+      } else {
+        const { setPlanNow } = await import('../core/plan/plan-file-store.js');
+        text = (await setPlanNow(workspacePath, item.key, by)).text;
+      }
       return { step: text, message: `The board shows "${text}" as Now.` };
     },
   ),

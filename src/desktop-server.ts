@@ -10,10 +10,13 @@
  * ancient nested commander (v2, no `.hook`) and crash at startup.
  */
 
+import { enableCompileCache } from 'node:module';
 import { startServer } from './server.js';
 import { getDesktopReadyTokens, BRAND_CONFIG, resolveFirstEnv } from './utils/constants.js';
 import { startLastingRuntime } from './core/app/lasting-runtime.js';
 import { currentCliRuntime } from './core/app/workspace-tools.js';
+
+enableCompileCache();
 
 const port = Number(resolveFirstEnv(BRAND_CONFIG.env.port) ?? process.argv[2] ?? 0) || 0;
 

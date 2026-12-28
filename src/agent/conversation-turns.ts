@@ -308,15 +308,20 @@ export class ConversationTurns {
             { authorLabel: 'ContextSpace' },
           );
         }
-        this.chat.changed(cwd, room);
-        this.parts.settings.takeNextMode(cwd, room, participant);
+        // Counted before anyone hears that this agent is free: a takeover may follow, and an update must not start first.
+        if (failed) room.planningResumes = (room.planningResumes ?? 0) + 1;
+        try {
+          this.chat.changed(cwd, room);
+          this.parts.settings.takeNextMode(cwd, room, participant);
 
-        if (sequenceId) {
-          this.finishStep(cwd, room, sequenceId, participant.id, turnId);
+          if (sequenceId) {
+            this.finishStep(cwd, room, sequenceId, participant.id, turnId);
+          }
+          this.parts.agentMessages.deliver(cwd, room);
+          this.parts.queue.advance(cwd, room);
+        } finally {
+          if (failed) void this.parts.limits.afterFailedTurn(cwd, room, participant, turnId);
         }
-        this.parts.agentMessages.deliver(cwd, room);
-        this.parts.queue.advance(cwd, room);
-        if (failed) void this.parts.limits.afterFailedTurn(cwd, room, participant, turnId);
       } else if (sequenceId && participant.status !== 'stopping') {
         this.finishStep(cwd, room, sequenceId, participant.id, turnId);
       }

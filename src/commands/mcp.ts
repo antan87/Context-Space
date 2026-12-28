@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import chalk from 'chalk';
 import { startMcpServer, type McpServerOptions } from '../mcp/server.js';
 import { BRAND_NAME, BRAND_CONFIG, CLI_NAME } from '../utils/constants.js';
-import { registerAgentMcp, unboundMcpServer, type AgentMcpResult } from '../core/app/agent-mcp.js';
+import type { AgentMcpResult } from '../core/app/agent-mcp.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
 export interface McpRunOptions {
@@ -65,6 +65,7 @@ async function configureEditors(): Promise<{ updated: number; unchanged: number 
 
   // Setup is an explicit grant for the normal workspace-management surface.
   // Ad-hoc `mcp run` remains read-only unless its caller names a role.
+  const { unboundMcpServer } = await import('../core/app/agent-mcp.js');
   const mcpConfig = unboundMcpServer();
 
   let updatedCount = 0;
@@ -167,6 +168,7 @@ export async function mcpSetupCommand(options: McpSetupOptions = {}) {
     // The same grant the editor configs get, and the same one a hand-made registration would give.
     console.log(chalk.gray('  Registered with the "interactive" role: the agent can create, commit and archive workspaces.'));
     console.log(chalk.gray('  Use --no-agents to configure editors only.'));
+    const { registerAgentMcp } = await import('../core/app/agent-mcp.js');
     agents = await registerAgentMcp({ dryRun: options.dryRun });
     for (const agent of agents) console.log(describeAgentResult(agent));
   }
@@ -193,6 +195,7 @@ export async function mcpSetupCommand(options: McpSetupOptions = {}) {
   } else {
     console.log(chalk.yellow('\nCould not find any AI agent or standard configuration file to update.'));
     console.log('You can manually add this configuration to your mcp.json:');
+    const { unboundMcpServer } = await import('../core/app/agent-mcp.js');
     console.log(JSON.stringify({ mcpServers: { [BRAND_CONFIG.mcp.serverName]: unboundMcpServer() } }, null, 2));
   }
 }

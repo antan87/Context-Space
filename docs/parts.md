@@ -13,16 +13,15 @@ something from a later part, move the piece you need to an earlier one, or let t
 | utils | `src/utils` | Small helpers that know nothing about a workspace: processes, paths, Git, files | shared |
 | harnesses | `src/harnesses` | What the app knows about each AI assistant, such as Claude Code and Codex | shared utils |
 | backup | `src/backup` | The file format of a workspace backup | shared utils |
-| storage | `src/storage` | Opens SQLite, with a fallback in memory | shared utils |
 | analyzers | `src/analyzers` | Reads what a project is made of | shared utils |
 | resources | `src/resources` | The skills and agents that come with the app, and putting them in a workspace | shared utils harnesses |
 | services | `src/services` | Reads one file for the screens: what may be shown, and the symbols in it | shared utils resources |
-| core | `src/core/workspace` `src/core/workspace-db` `src/core/workspace-db-switch.ts` `src/core/database` `src/core/plan` `src/core/questions` `src/core/board` `src/core/commits` `src/core/documents` `src/core/knowledge` `src/core/sessions` `src/core/app` `src/core/health` `src/core/forges` `src/core/ports` `src/core/adapters` `src/core/plugins` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup storage analyzers resources services |
+| core | `src/core/workspace` `src/core/workspace-db` `src/core/workspace-db-switch.ts` `src/core/database` `src/core/plan` `src/core/questions` `src/core/board` `src/core/commits` `src/core/documents` `src/core/knowledge` `src/core/sessions` `src/core/app` `src/core/health` `src/core/forges` `src/core/ports` `src/core/adapters` `src/core/plugins` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup analyzers resources services |
 | generators | `src/generators` | Writes the instruction files each assistant reads | shared utils harnesses analyzers resources core |
 | orchestration | `src/orchestration` | Finds, starts and stops a project's own services | shared utils core |
 | workspaces | `src/workspaces` | Makes, refreshes, updates, archives and removes workspaces | shared utils harnesses analyzers resources core generators orchestration |
 | diagnostics | `src/diagnostics` | The data guide and the problem report | shared utils core |
-| workrooms | `src/workrooms` | Rooms that people on different computers share | shared utils storage resources core |
+| workrooms | `src/workrooms` | Rooms that people on different computers share | shared utils resources core |
 | agent | `src/agent` | The chat: starts assistants, and carries messages, questions and permissions | shared utils harnesses resources core |
 | terminal | `src/terminal` | Terminals in the app | shared utils harnesses core workspaces agent |
 | mcp | `src/mcp` | The tools an assistant can use while it works in a workspace | shared utils harnesses resources core generators workspaces agent workrooms |

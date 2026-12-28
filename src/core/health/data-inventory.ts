@@ -68,7 +68,7 @@ export const DATA_INVENTORY: readonly DataClass[] = [
   },
   {
     id: 'chat', title: 'ContextSpace chat and approvals', owner: 'ContextSpace',
-    storage: 'Brand home nexusflow.db; JSON and .bak fallback without SQLite. Workspace chat ledger: .contextspace/chat.jsonl (legacy supported).',
+    storage: 'Brand home conversations/ (JSON room snapshots); workspace chat ledger: .contextspace/chat.jsonl (legacy supported).',
     network: 'Sending a prompt starts or resumes the selected assistant, which uses its provider configuration. Local history display is separate from execution.',
     retention: 'No automatic expiry. Clearing a chat deletes its stored thread/turns, not approval records or external-tool history. Workspace deletion does not clear the global chat store.',
     controls: 'Clear-chat controls affect the ContextSpace conversation. The workspace ledger and global database are different stores; no unified purge control is provided.',

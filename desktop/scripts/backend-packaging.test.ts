@@ -28,6 +28,7 @@ async function createPackedAppFixture(root: string): Promise<{ appOutDir: string
   // Required files checked by verify-backend.mjs
   await putFile(backendDir, 'package.json', '{"name":"@mrpatronz/nexusflow"}');
   await putFile(backendDir, 'dist/desktop-server.js', '// server');
+  await putFile(backendDir, 'dist/desktop-server.bundle.js', '// server bundle');
   await putFile(backendDir, 'dist/terminal/smoke.js', '// smoke');
   await putFile(backendDir, 'node_modules/node-pty/package.json', '{"name":"node-pty"}');
   await putFile(backendDir, 'node_modules/hono/package.json', '{"name":"hono"}');

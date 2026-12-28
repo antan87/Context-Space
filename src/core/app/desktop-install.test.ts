@@ -9,6 +9,7 @@ import {
   desktopProjectDir,
   installDesktop,
   isAllowedDesktopReleaseUrl,
+  launchPreparedWindowsInstaller,
   quoteDesktopExecArg,
 } from './desktop-install.js';
 
@@ -269,6 +270,41 @@ describe('desktop release installer', () => {
       expect(result.assetName).toBe('ContextSpaceSetup.exe');
       expect(spawnImpl).toHaveBeenCalledWith(result.installedPath, [], expect.objectContaining({ detached: true, stdio: 'ignore' }));
       expect((spawnImpl.mock.results[0]?.value as { unref: ReturnType<typeof vi.fn> }).unref).toHaveBeenCalled();
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('defers launching a verified Windows installer when requested and launches it later', async () => {
+    const binary = 'verified-deferred-installer';
+    const winAssetUrl = 'https://github.com/antan87/Context-Space/releases/download/v2.11.0/ContextSpaceSetup.exe';
+    const winSidecarUrl = `${winAssetUrl}.sha256`;
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(releaseResponse('ContextSpaceSetup.exe', winAssetUrl, winSidecarUrl))
+      .mockResolvedValueOnce(new Response(`${digest(binary)}  ContextSpaceSetup.exe\n`))
+      .mockResolvedValueOnce(new Response(binary));
+    const spawnImpl = vi.fn(() => {
+      const child = new EventEmitter() as EventEmitter & { unref: () => void };
+      child.unref = vi.fn();
+      queueMicrotask(() => child.emit('spawn'));
+      return child as any;
+    });
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'contextspace-win-defer-'));
+    try {
+      const result = await installDesktop({
+        platform: 'win32',
+        arch: 'x64',
+        fetchImpl,
+        tmpDir,
+        spawnImpl,
+        shouldDeferWindowsLaunch: () => true,
+      });
+      expect(result.deferred).toBe(true);
+      expect(spawnImpl).not.toHaveBeenCalled();
+      expect(await readFile(result.installedPath, 'utf8')).toBe(binary);
+
+      await launchPreparedWindowsInstaller(result.installedPath, spawnImpl);
+      expect(spawnImpl).toHaveBeenCalledWith(result.installedPath, [], expect.objectContaining({ detached: true, stdio: 'ignore' }));
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

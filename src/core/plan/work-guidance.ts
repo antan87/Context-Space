@@ -22,44 +22,29 @@ import {
 export const WORK_GUIDANCE_FILE = 'contextspace-work.json';
 /** Retired: refresh removes it. `ctxspace flow --assignment` prints the brief. */
 export const WORK_ASSIGNMENT_FILE = 'contextspace-assignment.md';
-export const workTypes = ['bug', 'feature', 'performance', 'refactor', 'rewrite'] as const;
-export const workSizes = ['small', 'standard', 'epic'] as const;
-export const workStages = ['investigate', 'design', 'implement', 'verify', 'review', 'release'] as const;
-export const documentRoles = ['requirements', 'design', 'evidence', 'reference'] as const;
-export const documentStatuses = ['draft', 'approved', 'superseded'] as const;
-const scopeSchema = z.object({ milestoneId: z.string().min(1).optional(), project: z.boolean().optional() })
-  .refine((scope) => !scope.project || !scope.milestoneId, 'Choose project or milestone scope, not both.');
-export const documentMetadataSchema = z.object({
-  title: z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
-  role: z.enum(documentRoles), status: z.enum(documentStatuses).default('draft'),
-  scope: scopeSchema.default({}), summary: z.string().trim().max(4000).default(''),
-});
-const metadataSchema = documentMetadataSchema;
-const documentSchema = metadataSchema.extend({
-  id: z.string().uuid(), filename: z.string().regex(/^contextspace-document-[a-f0-9-]+\.md$/).optional(),
-  url: z.string().url().refine((url) => ['http:', 'https:'].includes(new URL(url).protocol)).optional(),
-  createdAt: z.string(), updatedAt: z.string(),
-}).refine((doc) => Boolean(doc.filename) !== Boolean(doc.url), 'A source must have exactly one stored document or link.') satisfies z.ZodType<WorkDocument>;
-const assignmentSchema = z.object({
-  stage: z.enum(workStages).default('investigate'),
-  objective: z.string().trim().max(4000).default(''),
-  expectedOutput: z.string().trim().max(2000).default(''),
-  stopCondition: z.string().trim().max(2000).default(''),
-  milestoneId: z.string().min(1).optional(),
-});
-const guidanceSchema = z.object({
-  version: z.literal(1), revision: z.number().int().nonnegative(),
-  workType: z.enum(workTypes), size: z.enum(workSizes),
-  assignment: assignmentSchema,
-  documents: z.array(documentSchema).max(100),
-}) satisfies z.ZodType<WorkGuidance>;
+import {
+  workTypes,
+  workSizes,
+  workStages,
+  documentRoles,
+  documentStatuses,
+  documentMetadataSchema,
+  guidanceSchema,
+  guidanceUpdateSchema,
+  documentInputSchema,
+} from './work-guidance-schemas.js';
+export {
+  workTypes,
+  workSizes,
+  workStages,
+  documentRoles,
+  documentStatuses,
+  documentMetadataSchema,
+  guidanceUpdateSchema,
+  documentInputSchema,
+};
 export type { WorkDocument, WorkGuidance };
-export const guidanceUpdateSchema = guidanceSchema.pick({ revision: true, workType: true, size: true, assignment: true });
-export const documentInputSchema = metadataSchema.extend({
-  // Text is saved intact. Links are references, never automatically fetched.
-  content: z.string().max(500_000).optional(), filename: z.string().max(200).optional(),
-  url: z.string().url().optional(),
-}).refine((input) => (input.content !== undefined) !== (input.url !== undefined), 'Provide a text document or a link.');
+const metadataSchema = documentMetadataSchema;
 const runMutation = createMutationQueue();
 
 async function requireFeature(workspacePath: string) {

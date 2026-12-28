@@ -407,4 +407,57 @@ describe('handing over when a limit stops an agent', () => {
     await stopAtLimit('work');
     expect(agents.codex!.sent).toEqual([]);
   });
+
+  it('counts the backup as busy until it took over, so no update starts in between', async () => {
+    chooseBackup(codex);
+    const free: string[] = [];
+    let stopped = false;
+    const unsubscribe = conversations.subscribeActivity(() => {
+      if (stopped && !agents.codex!.sent.length && !conversations.busyAgents('codex').length) free.push('codex');
+    });
+    conversations.send(cwd, id, 'work', { targetParticipantIds: [claude] });
+    await pass(1);
+    agents.claude!.adapter.emit('limits', reached());
+    agents.claude!.adapter.emit('turn_failed');
+    stopped = true;
+    await end('claude');
+    expect(agents.codex!.sent).toHaveLength(1);
+    expect(free).toEqual([]);
+    await end('codex');
+    expect(conversations.busyAgents()).toEqual([]);
+    unsubscribe();
+  });
+
+  it('does not keep updates waiting when nobody takes over', async () => {
+    chooseBackup(codex);
+    const busy: number[] = [];
+    const unsubscribe = conversations.subscribeActivity(() => { busy.push(conversations.busyAgents().length); });
+    conversations.send(cwd, id, 'work', { targetParticipantIds: [claude] });
+    await pass(1);
+    agents.claude!.adapter.emit('turn_failed');
+    await end('claude');
+    expect(agents.codex!.sent).toEqual([]);
+    expect(conversations.busyAgents()).toEqual([]);
+    // Whoever waits for this is told.
+    expect(busy.at(-1)).toBe(0);
+    unsubscribe();
+  });
+
+  it('keeps an opening message back that was held because its model could not be set', async () => {
+    conversations.send(cwd, id, 'work', { targetParticipantIds: [claude] });
+    await pass(1);
+    conversations.enqueue(cwd, id, 'q1', 'then this', { targetParticipantIds: [claude] });
+    agents.claude!.adapter.emit('limits', reached());
+    agents.claude!.adapter.emit('turn_failed');
+    await end('claude');
+    const helper = conversations.joinParticipant(cwd, id, {
+      agent: 'antigravity', contextScope: 'short', canEdit: true, model: 'not-offered', firstMessage: 'Only with that model',
+    });
+    await vi.waitFor(() => expect(status(helper)).toBe('ready'));
+    expect(view().queue?.map(({ text }) => text)).toEqual(['then this', 'Only with that model']);
+    await conversations.handOverAfterLimit(cwd, id, claude, helper);
+    await end('antigravity');
+    expect(agents.antigravity!.sent).toHaveLength(1);
+    expect(view().queuePaused).toBe(true);
+  });
 });

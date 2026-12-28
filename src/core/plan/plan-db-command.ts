@@ -10,13 +10,8 @@ import { readAppDb, storeOf } from '../database/workspace-db-app.js';
 import { pendingDraftInfo } from '../database/workspace-db-drafts.js';
 import { runDbWrite } from '../database/workspace-db-write.js';
 import { OP_FIELDS, askFirstNote, planView, type Op, type PlanViewOptions } from '../workspace-db/index.js';
-
-export const planBatchSchema = z.object({
-  ops: z.array(z.unknown()).describe(`All or none. Ops: ${Object.keys(OP_FIELDS).join(', ')}. Use ids from read_plan or ctxspace plan.`),
-  ifRevision: z.number().int().nonnegative().optional().describe('Refuse if the workspace revision has changed since you read it.'),
-  dbId: z.string().min(1).optional().describe('The dbId from your read. Required with ifRevision or any row rev.'),
-  requestId: z.string().optional().describe('Use the same id and batch when retrying a request whose result you did not receive.'),
-}).strict();
+import { planBatchSchema } from './plan-batch-schema.js';
+export { planBatchSchema };
 
 export function requirePlanDatabase(root: string): void {
   if (storeOf(root) === 'files') {

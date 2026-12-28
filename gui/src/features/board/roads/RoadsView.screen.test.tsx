@@ -27,6 +27,7 @@ function showBoard(first: Roads, refuse?: Refusal, recent?: () => object, more: 
   const answer = ({ path, body }: ScreenRequest) => {
     sent.push({ path: path.split('/').pop()!, body });
     if (refuse) return refuse;
+    if (path.endsWith('/unknown')) return { roads: now = { ...first, revision: 3 } };
     const { ids = [], id, kinds } = body as { ids?: string[]; id?: string; kinds?: Roads['askFirst']['on'] };
     now = { ...now, surprises: now.surprises.filter((s) => s.id !== id && !ids.includes(s.id)), held: now.held.filter((h) => h.id !== id), askFirst: { ...now.askFirst, on: kinds ?? now.askFirst.on } };
     return { roads: now };
@@ -36,6 +37,7 @@ function showBoard(first: Roads, refuse?: Refusal, recent?: () => object, more: 
     '/api/workspace/demo/roads': () => ({ roads: now }),
     '/api/workspace/demo/roads/known': answer,
     '/api/workspace/demo/roads/back': answer,
+    '/api/workspace/demo/roads/unknown': answer,
     '/api/workspace/demo/roads/answer': answer,
     '/api/workspace/demo/roads/ask-first': answer,
     '/api/workspace/demo/plan/drafts': { drafts: [], identical: 0 },
@@ -61,6 +63,59 @@ describe('the roads on the Board', () => {
     await expect.element(headline).toHaveFocus();
     expect(panel.query()).toBeNull();
     expect(sent).toEqual([{ path: 'known', body: { dbId: 'db', ids: ['1'] } }, { path: 'back', body: { dbId: 'db', id: '2' } }]);
+  });
+
+  it('takes "Fine by me" back, and the keyboard is on the same surprise again', async () => {
+    showBoard(roads([goal('a')], [dropped('1', 'a', 80)]));
+    const undo = page.getByRole('button', { name: 'Undo', exact: true });
+    await expect.element(panel).toMatchTextContent('Lost step 1');
+    expect(undo.query()).toBeNull();
+    await panel.getByRole('button', { name: 'Fine by me' }).click();
+    await expect.element(headline).toMatchTextContent('no surprises');
+    undo.element().focus();
+    await userEvent.keyboard('{Enter}');
+    await expect.element(headline).toMatchTextContent('1 surprise');
+    await expect.element(panel).toMatchTextContent('Lost step 1');
+    await expect.element(panel.getByRole('button', { name: 'Fine by me' })).toHaveFocus();
+    expect(undo.query()).toBeNull();
+    expect(sent.map((one) => one.path)).toEqual(['known', 'unknown']);
+  });
+
+  it('opens a finished step from its mark, and the same press closes it', async () => {
+    showBoard(roads([goal('a', { finished: [done('a1', 90), done('a2', 20)] })]));
+    const mark = page.getByRole('button', { name: 'Finished: Step a1' });
+    await mark.click();
+    await expect.element(panel).toMatchTextContent('Step a1');
+    expect(panel.element().textContent).not.toContain('Step a2');
+    await expect.element(mark).toHaveAttribute('aria-pressed', 'true');
+    await mark.click();
+    expect(panel.query()).toBeNull();
+    await mark.click();
+    await panel.getByRole('button', { name: 'See all 2' }).click();
+    await expect.element(panel).toMatchTextContent('Step a2');
+    const all = page.getByRole('button', { name: '2 finished', exact: true });
+    await expect.element(all).toHaveAttribute('aria-pressed', 'true');
+    await all.click();
+    expect(panel.query()).toBeNull();
+  });
+
+  it('goes between surprises with the arrows from the road itself, and Escape closes', async () => {
+    showBoard(roads([goal('a'), goal('b')], [dropped('1', 'a', 80), dropped('2', 'b', 40)]));
+    await expect.element(panel).toMatchTextContent('Lost step 1');
+    page.css('[data-surprise="1"]').element().focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await expect.element(panel).toMatchTextContent('Lost step 2');
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect.element(panel).toMatchTextContent('Lost step 1');
+    await userEvent.keyboard('{Escape}');
+    expect(panel.query()).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it('opens a step from the card that names it', async () => {
+    showBoard(roads([goal('a'), goal('b')], [dropped('1', 'b', 80, { kind: 'moved', items: [{ id: 'a9', title: 'Wandering step', to: 'a' }], back: 'move' })]));
+    await panel.getByRole('button', { name: 'Wandering step' }).click();
+    await expect.element(page.css('#board-area')).toBeVisible();
   });
 
   it('says why an answer was refused and keeps the surprise', async () => {

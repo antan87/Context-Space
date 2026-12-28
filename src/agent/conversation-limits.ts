@@ -42,16 +42,15 @@ export class LimitResumes {
 
   /**
    * A turn failed, maybe at a limit: the chat's backup agent takes over. Without one, and with "Always continue" on, it
-   * is planned as if the person had pressed "Continue at reset".
+   * is planned as if the person had pressed "Continue at reset". The caller counted it in `planningResumes`.
    */
   async afterFailedTurn(cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string): Promise<void> {
-    if (!this.alwaysContinue && !room.backupParticipantId) return;
-    room.planningResumes = (room.planningResumes ?? 0) + 1;
     try {
+      if (!this.alwaysContinue && !room.backupParticipantId) return;
       if (await this.handovers.takeOver(cwd, room, participant, turnId)) return;
       if (this.alwaysContinue) await this.planIfAlways(cwd, room, participant, turnId, this.alwaysContinue);
     } finally {
-      room.planningResumes -= 1;
+      room.planningResumes = Math.max(0, (room.planningResumes ?? 0) - 1);
       this.chat.changed(cwd, room);
     }
   }
