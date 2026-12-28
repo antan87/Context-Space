@@ -145,6 +145,9 @@ export class Conversations {
     this.agentMessages.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
   }
 
+  /** Hears when the person's message is given to an agent. */
+  onPersonWrote?: (cwd: string) => void;
+
   constructor(
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
     private readonly cancelTimeout = CANCEL_TIMEOUT,
@@ -173,6 +176,7 @@ export class Conversations {
       save: (cwd, room) => this.writeRoomRecord(cwd, room),
       trySave: (cwd, room) => this.tryWriteRoomRecord(cwd, room),
       changed: (cwd, room) => this.publish(cwd, room),
+      personWrote: (cwd) => this.onPersonWrote?.(cwd),
       goOn: (cwd, room) => this.goOn(cwd, room),
       send: (cwd, room, text, options) => this.send(cwd, room.id, text, options),
       startTurn: (...turn) => this.turns.start(...turn),

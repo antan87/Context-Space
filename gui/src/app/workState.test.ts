@@ -21,6 +21,17 @@ describe('what goes on in a workspace', () => {
     }
   });
 
+  it('shows a goal that is reached until the person writes again, and never over a question or running work', () => {
+    const goal = { summary: 'The export works.', by: 'claude', at: new Date(minutes(4)).toISOString() };
+    const said = (at: number, more: Partial<ConversationSummary> = {}) => workState(chat({ saidAt: at, ...more }), [], undefined, NOW, goal);
+    expect(said(minutes(6))).toEqual({ group: 'done', icon: 'Goal reached', reached: 'The export works.', since: minutes(4), lastWorkAt: minutes(4) });
+    expect(said(minutes(3))?.icon).toBe('Stopped');
+    expect(said(minutes(6), { waitingFor: 'question' })?.icon).toBe('Question');
+    expect(said(minutes(6), { status: 'working' })?.icon).toBe('Running');
+    expect(workState(null, [], undefined, NOW, goal)?.icon).toBe('Goal reached');
+    expect(workState(null, [], undefined, NOW, { ...goal, at: '' })).toBeUndefined();
+  });
+
   it('has stopped since the last thing said in a chat or a terminal', () => {
     expect(workState(chat({ status: 'ended' }), [], undefined, NOW)).toEqual({ group: 'stopped', icon: 'Stopped', since: minutes(5), lastWorkAt: minutes(5) });
     expect(workState(chat(), [terminal(minutes(2))], undefined, NOW)?.since).toBe(minutes(2));

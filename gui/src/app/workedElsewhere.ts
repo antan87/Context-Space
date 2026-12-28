@@ -1,6 +1,6 @@
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import { conversationPath, useConversationView } from '../features/chat/useConversationView.js';
-import { summarizeConversation } from '../../../src/agent/conversation-summary.js';
+import { lastSaidAt } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
 
@@ -26,5 +26,5 @@ export function workedElsewhere<T extends Known>(workspaces: readonly T[], open:
 export function useWorkedElsewhere(workspaces: readonly Feature[], activeIds: string[], open: Feature | undefined, attentive: boolean): Feature | undefined {
   const summaries = useWorkSummaries(activeIds, attentive).data;
   const { snapshot } = useConversationView(open && !open.archivedAt ? conversationPath(open.branchName) : null);
-  return open && workedElsewhere(workspaces, open, summaries, snapshot ? summarizeConversation(snapshot).saidAt : 0);
+  return open && workedElsewhere(workspaces, open, summaries, snapshot ? lastSaidAt(snapshot) : 0);
 }

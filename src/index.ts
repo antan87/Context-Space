@@ -25,6 +25,7 @@ import { checkInteractiveTty } from './utils/interactive-tty.js';
 import { lazy } from './utils/lazy.js';
 import { getCurrentVersion } from './utils/version.js';
 import type { AskOptions } from './commands/ask.js';
+import type { GoalReachedOptions } from './commands/goal-reached.js';
 import type { CreateCommandOptions } from './commands/create.js';
 import type { FlowCommandOptions } from './commands/flow.js';
 import type { KnowledgeSearchOptions } from './commands/knowledge.js';
@@ -49,6 +50,7 @@ const statusCommand = lazy(() => import('./commands/status.js'), 'statusCommand'
 const verifyCommand = lazy(() => import('./commands/verify.js'), 'verifyCommand');
 const flowCommand = lazy(() => import('./commands/flow.js'), 'flowCommand');
 const askCommand = lazy(() => import('./commands/ask.js'), 'askCommand');
+const goalReachedCommand = lazy(() => import('./commands/goal-reached.js'), 'goalReachedCommand');
 const newsCommand = lazy(() => import('./commands/news.js'), 'newsCommand');
 const uiCommand = lazy(() => import('./commands/ui.js'), 'uiCommand');
 const tuiCommand = lazy(() => import('./commands/tui.js'), 'tuiCommand');
@@ -351,6 +353,18 @@ program
   .addHelpText('after', '\nExamples:\n  ctxspace ask "Which branch should I target?" --option main --option release\n\nThen write the full question in the chat and end your turn; the user replies there.\n')
   .action(runAction(async (question: string, options: AskOptions) => {
     await askCommand(question, options);
+  }));
+
+program
+  .command('goal-reached')
+  .description('Say that the goal of this workspace is reached, so the user can check it and archive it (AI tools run this)')
+  .argument('<summary>', 'What was reached, in plain words (at most 300 characters)')
+  .option('--caveats <text>', 'What was not tried, or is left for later (at most 300 characters)')
+  .option('--harness <name>', 'The AI tool reporting (defaults to CTXSPACE_HARNESS, then claude inside Claude Code, then agent)')
+  .option('-w, --workspace <path>', 'Workspace path or name (defaults to the workspace you are in)')
+  .addHelpText('after', '\nExample:\n  ctxspace goal-reached "The export works and its pull request is merged." --caveats "Not tried on Windows."\n\nIt archives nothing: the user does that. A new message from the user takes the report back.\n')
+  .action(runAction(async (summary: string, options: GoalReachedOptions) => {
+    await goalReachedCommand(summary, options);
   }));
 
 // What changed since this reader last looked: AI tools run it when they start and after their context is compacted.

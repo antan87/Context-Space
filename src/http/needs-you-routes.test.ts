@@ -1,3 +1,6 @@
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,5 +52,23 @@ describe('GET /api/needs-you concurrency and isolation', () => {
     expect(workspaceNeedsMock).toHaveBeenCalledTimes(29);
     const returnedIds = body.workspaces.map((entry) => entry.workspaceId);
     expect(returnedIds).toEqual(ids.filter((id) => id !== 'ws-02' && id !== 'ws-05'));
+  });
+});
+
+describe('DELETE /api/workspace/:id/goal-reached', () => {
+  it('takes the report of an AI back, and answers 404 for a workspace that is not there', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'goal-route-'));
+    try {
+      const file = path.join(root, '.contextspace', 'goal-reached.json');
+      await mkdir(path.dirname(file));
+      await writeFile(file, '{}');
+      const app = new Hono();
+      registerNeedsYouRoute(app, async (id) => (id === 'demo' ? root : null));
+      expect((await app.request('/api/workspace/demo/goal-reached', { method: 'DELETE' })).status).toBe(200);
+      await expect(access(file)).rejects.toThrow();
+      expect((await app.request('/api/workspace/gone/goal-reached', { method: 'DELETE' })).status).toBe(404);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

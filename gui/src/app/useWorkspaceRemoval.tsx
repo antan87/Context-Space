@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArchiveWorkspaceDialog } from '../components/ArchiveWorkspaceDialog.js';
@@ -12,6 +12,7 @@ import { apiFetch } from '../lib/api/client.js';
 import { API_BASE } from '../lib/apiBase.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { Feature } from '../types.js';
+import { onArchiveRequest } from './archiveRequest.js';
 import type { ShowToast } from './useToasts.js';
 
 /** Archiving, restoring and deleting a workspace, with the dialogs that ask first. */
@@ -26,6 +27,8 @@ export function useWorkspaceRemoval({ workspaces, activeWsId, refresh, showToast
   const [workspaceToDelete, setWorkspaceToDelete] = useState<string | null>(null);
   const [workspaceToArchive, setWorkspaceToArchive] = useState<string | null>(null);
   const [deleteWsLoading, setDeleteWsLoading] = useState<string | null>(null);
+
+  useEffect(() => onArchiveRequest(setWorkspaceToArchive), []);
 
   const handleArchived = async (wsName: string) => {
     // A record has no session: its terminals stop and its tab closes, without moving the person to another chat.

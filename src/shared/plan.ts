@@ -78,6 +78,17 @@ export interface WorkspaceNeeds {
   /** The checkpoint being worked on, and the one after it. */
   current?: { id: string; title: string };
   next?: { id: string; title: string; waitsFor: string[] };
+  /** An AI said that the goal of the workspace is reached, and the user has not gone on since. */
+  goal?: GoalReached;
+}
+
+/** What an AI says when the goal of its workspace is reached. */
+export interface GoalReached {
+  summary: string;
+  /** What was not tried, or is left for later. */
+  caveats?: string;
+  by: string;
+  at: string;
 }
 
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';

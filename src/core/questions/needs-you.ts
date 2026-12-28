@@ -6,6 +6,7 @@
  */
 
 import { latestInputRequest } from './attention.js';
+import { readGoalReached } from './goal-reached.js';
 import { questionTitle } from '../plan/plan-questions.js';
 import { openDecisions, type PlanFile } from '../plan/plan-file.js';
 import { readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, type PlanFileChange, type PlanNow } from '../plan/plan-file-store.js';
@@ -66,11 +67,12 @@ export async function workspaceNeeds(workspaceId: string, workspacePath: string,
   // Only the app reads this. A workspace moved to its database is read there, with its items keyed by id as the Board has them.
   const moved = readSwitch(workspacePath)?.state === 'on';
   const fromDb = moved ? await import('../plan/plan-db-app.js').then(({ planDbParts }) => planDbParts(workspacePath)).catch(() => null) : null;
-  const [read, checks, changes, request] = await Promise.all([
+  const [read, checks, changes, request, goal] = await Promise.all([
     moved ? (fromDb ? { text: fromDb.read.text, plan: fromDb.read.plan, source: 'file' as const } : null) : readPlanFile(workspacePath).catch(() => null),
     moved ? (fromDb?.checks ?? {}) : readPlanChecks(workspacePath).catch(() => ({})),
     moved ? (fromDb?.changes ?? []) : readPlanChanges(workspacePath, 300).catch(() => []),
     latestInputRequest(workspacePath, now).catch(() => null),
+    readGoalReached(workspacePath),
   ]);
   const needs: WorkspaceNeeds = {
     workspaceId,
@@ -79,6 +81,7 @@ export async function workspaceNeeds(workspaceId: string, workspacePath: string,
   const step = read && read.source !== 'none'
     ? stepNow(read.plan, fromDb ? fromDb.now : await readPlanNow(workspacePath, read.plan).catch(() => null), now) : undefined;
   if (step) needs.now = step;
+  if (goal) needs.goal = goal;
   if (fromDb) {
     const { dbId } = fromDb.read;
     needs.proposals = fromDb.held.map((held) => ({ ...held, dbId }));

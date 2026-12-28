@@ -41,6 +41,12 @@ export interface ConversationListItem extends ConversationSummary {
   shown?: boolean;
 }
 
+/** When the person last wrote in a chat (ms), or 0. */
+export function lastSaidAt({ room, entries }: Pick<ConversationSnapshot, 'room' | 'entries'>): number {
+  return (room?.entryMeta ?? []).reduce((latest, meta, index) =>
+    entries[index]?.kind === 'user' ? Math.max(latest, meta?.createdAt ?? 0) : latest, 0);
+}
+
 export function summarizeConversation(snapshot: ConversationSnapshot): ConversationSummary {
   const agent = snapshot.agentName ?? snapshot.agent;
   const first = snapshot.entries.find((entry) => entry.kind === 'user');
@@ -57,8 +63,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
         return Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0);
       }, 0)
     : 0;
-  const saidAt = (snapshot.room?.entryMeta ?? []).reduce((latest, meta, index) =>
-    snapshot.entries[index]?.kind === 'user' ? Math.max(latest, meta?.createdAt ?? 0) : latest, 0);
+  const saidAt = lastSaidAt(snapshot);
   return {
     id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,

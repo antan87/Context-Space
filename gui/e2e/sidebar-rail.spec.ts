@@ -329,6 +329,58 @@ test('a workspace that is only opened shows an eye and the way back to where the
   await expect(page.getByRole('img', { name: 'Only looking' })).toHaveCount(0);
 });
 
+test('a goal that is reached shows a check, and only the person archives or takes it back', async ({ page }) => {
+  const said = Date.now() - 3_600_000;
+  const done = { agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null,
+    entries: [{ kind: 'user', text: 'Go' }, { kind: 'agent', text: 'Done.' }], room: { entryMeta: [{ createdAt: said }, { createdAt: said + 60_000 }] } };
+  await chatIn(page, 'alpha', { id: 'alpha-chat', ...done });
+  await chatIn(page, 'beta', { id: 'beta-chat', ...done });
+  const goal = { summary: 'The export works and is merged.', caveats: 'Not tried on Windows.', by: 'claude', at: new Date(said + 60_000).toISOString() };
+  const nothing = { questions: [], proposals: [], closedByAi: [], failedChecks: [] };
+  let takenBack = false;
+  await page.route('**/api/needs-you?*', route => route.fulfill({ json: { workspaces: [
+    { workspaceId: 'alpha', ...nothing, ...(takenBack ? {} : { goal }) }, { workspaceId: 'beta', ...nothing, goal },
+  ].filter(({ workspaceId }) => decodeURIComponent(route.request().url()).includes(workspaceId)) } }));
+  await page.route('**/api/workspace/alpha/goal-reached', route => {
+    expect(route.request().method()).toBe('DELETE');
+    takenBack = true;
+    return route.fulfill({ json: { ok: true } });
+  });
+  const archived: unknown[] = [];
+  await page.route('**/api/workspace/*/archive', route => {
+    archived.push(route.request().postDataJSON().dryRun);
+    return route.fulfill({ json: { workspaceId: 'beta', alreadyArchived: false, archived: false, ready: true, repos: [], blockers: [], kept: [], notes: [], errors: [], branches: [] } });
+  });
+  await page.goto('/#/workspaces/alpha/chat');
+  const list = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  const row = list.getByRole('link', { name: beta.name });
+  await expect(row).toContainText('Goal reached');
+  await expect(row).toHaveAttribute('title', /\nThe export works and is merged\.\n/);
+
+  // The row offers Archive when it is pointed at. It asks first, and nothing is archived before the answer.
+  const archive = list.getByRole('button', { name: `Archive ${beta.name}` });
+  await expect(archive).toHaveCSS('opacity', '0');
+  await row.hover();
+  await expect(archive).toHaveCSS('opacity', '1');
+  await archive.click();
+  const dialog = page.getByRole('dialog', { name: 'Archive workspace' });
+  await expect(dialog).toContainText('beta');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(archived.every(dryRun => dryRun === true)).toBe(true);
+
+  const card = page.getByRole('region', { name: 'Goal reached' });
+  await expect(card).toContainText('The export works and is merged.');
+  await expect(card).toContainText('Not tried on Windows.');
+  await card.getByRole('button', { name: 'Archive' }).click();
+  await expect(dialog).toContainText('alpha');
+  await page.keyboard.press('Escape');
+  await card.getByRole('button', { name: 'Not done yet' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
+  await expect(list.getByRole('link', { name: alpha.name })).toContainText('Stopped');
+});
+
 test("a question in an agent's last answer waits for you in the menu and at the top, here and elsewhere", async ({ page }, testInfo) => {
   await chatIn(page, 'beta', { id: 'beta-chat', agent: 'claude', agentName: 'Claude', status: 'ready',
     entries: [{ kind: 'user', text: 'Release' }, { kind: 'agent', text: 'All checks pass. Should I merge pull request #688?' }],

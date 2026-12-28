@@ -19,6 +19,7 @@ const SHAPES: Record<Exclude<State, 'Unsent' | 'Running'>, [colour: string, shap
   'Asks to push, merge or release': ['text-[var(--state-needs)]', <Disc><path d="M12 17.2V7" /><path d="m7.6 11.2 4.4-4.4 4.4 4.4" /></Disc>],
   'Command request': ['text-[var(--state-needs)]', <Disc><path d="m7.5 8.5 3.5 3.5-3.5 3.5" /><path d="M13 15.5h3.5" /></Disc>],
   'Sign-in': ['text-[var(--state-needs)]', <Disc><circle cx="9" cy="14.6" r="2.6" /><path d="m11 12.7 5.3-5.3" /><path d="m14 9.7 2.2 2.2" /></Disc>],
+  'Goal reached': ['text-[var(--state-done)]', <Disc><path d="m7.4 12.4 3.2 3.2 6-6.6" /></Disc>],
   Stopped: ['text-muted-foreground', <><circle cx="12" cy="12" r="9.5" strokeWidth="1.75" opacity="0.65" /><rect x="9" y="9" width="6" height="6" rx="1.25" fill="currentColor" stroke="none" /></>],
 };
 
@@ -35,7 +36,7 @@ export function MenuState({ state, words = state, still, className }: { state: S
     : state === 'Unsent' ? <PencilLine size={14} className="m-px" aria-hidden="true" data-state-icon={state} />
       : <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
         aria-hidden="true" data-state-icon={state}>{shape}</svg>;
-  const waits = state !== 'Unsent' && state !== 'Running' && state !== 'Stopped';
+  const waits = state !== 'Unsent' && state !== 'Running' && state !== 'Stopped' && state !== 'Goal reached';
   return <span title={words} className={cn('relative inline-flex size-4 shrink-0', colour, last.changed && waits && 'menu-state-call', className)}>
     <span key={state} className={cn('inline-flex', last.changed && 'menu-state-change')}>{icon}</span>
     <span className="sr-only">{words}</span>
