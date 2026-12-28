@@ -59,7 +59,7 @@ export const OP_FIELDS: Record<string, readonly string[]> = {
   now: ['id'],
 };
 /** What the optional fields that explain a change are for, for the op reference. AGENTS.md, which every session pays for, only names them. */
-export const MARKS_HELP = 'The user’s Board shows where the work left the plan they know, so say it in the op: `why` when you remove, reword, edit or move an item, and `agreed` (their words) when they told you to; `askedFor` (their words) on a step they asked for; and on a tick `chose` (a choice you made for them) and `notTried` (what you could not try for real).';
+export const MARKS_HELP = 'The user’s Board shows where the work left the plan they know, so say it in the op: `why` when you remove, reword, edit or move an item, and `agreed` (their words) when they told you to; `askedFor` (their words) on a step they asked for; and on a tick `notTried` (what you could not try for real) and `chose` (a choice you made for them that they would notice when they use it; never a report of what you did, and leave it out when there is none).';
 const FIELD_HINTS: Record<string, string> = {
   title: 'text', name: 'text', question: 'text', parent: 'under', parentId: 'under', checkpoint: 'under', position: 'after',
   answers: 'suggested', suggestedAnswers: 'suggested', step_id: 'step', cardId: 'id', block: 'id', itemId: 'id', blockId: 'id',

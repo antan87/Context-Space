@@ -9,10 +9,12 @@
  * - `dropped`: open steps were removed;
  * - `rewritten`: a step now says something else;
  * - `moved`: steps went to another goal;
- * - `chose`: a finished step came with a choice made for the person;
  * - `added`: steps joined a goal that was already being worked on, without a word on who asked.
+ *
+ * What an agent chose while doing a step is no surprise: agents say something of the kind about nearly every step. It is told with the
+ * finished step (`RoadStep.chose`) and asks for nothing.
  */
-export type SurpriseKind = 'dropped' | 'rewritten' | 'moved' | 'chose' | 'added';
+export type SurpriseKind = 'dropped' | 'rewritten' | 'moved' | 'added';
 
 /** What a person can do about one, besides saying it is fine. `null` when only the agent can. */
 export type SurpriseWayBack = 'restore' | 'reword' | 'move' | null;
@@ -35,7 +37,7 @@ export interface RoadSurprise {
   why?: string;
   /** What the person said when the agent asked them first. It is not asked about again; it is told when the roads are played. */
   agreed?: string;
-  /** For `rewritten`: the words before and after. For `chose`: the choice. For `dropped`: what came instead, when something did. */
+  /** For `rewritten`: the words before and after. For `dropped`: what came instead, when something did. */
   before?: string;
   after?: string;
   instead?: SurpriseItem[];
@@ -52,6 +54,8 @@ export interface RoadStep {
   askedFor?: string;
   /** An agent added it and the person said yes to that on the Board. */
   agreed?: true;
+  /** What the agent chose for the person while doing it, in its words. */
+  chose?: string;
   /** What nobody has tried for real, in the agent's words. */
   notTried?: string;
 }
@@ -115,5 +119,5 @@ export interface RoadsView {
   askFirst: { on: AskFirstKind[]; week: Record<AskFirstKind, number> };
 }
 
-/** The kinds of change the app can hold. A choice made in the work itself is only known once the agent says so. */
-export type AskFirstKind = Exclude<SurpriseKind, 'chose'>;
+/** The kinds of change the app can hold. */
+export type AskFirstKind = SurpriseKind;

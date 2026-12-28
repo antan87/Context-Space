@@ -200,15 +200,19 @@ describe('the roads on the Board', () => {
     await expect.element(page.getByRole('button', { name: /^Agents ask you first/ })).toHaveFocus();
   });
 
-  it('says a choice is in the main branch once that is known, and nothing before', async () => {
-    const view = roads([goal('a', { finished: [done('a1', 90), done('a2', 60)] })], [dropped('1', 'a', 60, { kind: 'chose', items: [{ id: 'a2', title: 'Step a2' }], after: 'Semicolons', back: null })]);
+  it('tells what an agent chose with the finished step, asks nothing about it, and says it is merged once that is known', async () => {
+    const view = roads([goal('a', { finished: [done('a1', 90), done('a2', 60, { chose: 'Semicolons' })] })]);
     let recent: object = { at: ago(0), from: ago(168), commits: [] };
     showBoard(view, undefined, () => recent);
-    await expect.element(panel).toMatchTextContent('Semicolons');
-    await expect.element(panel).not.toMatchTextContent('main branch');
+    await expect.element(headline).toMatchTextContent('2 steps finished, no surprises');
+    expect(page.getByRole('button', { name: 'Fine by me' }).query()).toBeNull();
+    await page.getByRole('button', { name: 'Finished: Step a2' }).click();
+    const steps = page.getByRole('region', { name: 'Finished steps' });
+    await expect.element(steps).toMatchTextContent('Chosen for you: Semicolons');
+    await expect.element(steps).not.toMatchTextContent('Merged');
     recent = { ...recent, commits: [{ repo: 'app', commits: [], more: 0 }], merged: ['a2'] };
     await client.invalidateQueries({ queryKey: ['recent-commits', 'demo'] });
-    await expect.element(panel).toMatchTextContent('It is in the main branch');
+    await expect.element(steps).toMatchTextContent('Merged');
     await expect.element(page.getByRole('list', { name: 'What the marks mean' })).toMatchTextContent('Merged');
   });
 
@@ -356,7 +360,7 @@ const crowd = roads(
     finished: Array.from({ length: 40 }, (_, i) => done(`g${g}s${i}`, 165 - i * 4, { origin: i % 3 ? 'plan' : 'asked' })), loose: 9,
     next: [{ id: `g${g}n`, title: 'Show how much of the limit each agent has left and when it resets', agents: ['claude', 'codex'] }, { id: `g${g}d`, title: 'Which one should it be, in the end?', yours: true }],
   })),
-  Array.from({ length: 120 }, (_, i) => dropped(String(i), `g${i % 6}`, 1 + ((i * 37) % 166), i % 4 ? { kind: 'added', size: 'small' } : { kind: i % 8 ? 'chose' : 'dropped', after: 'Only the last two conversations stay open, the rest close by themselves' })),
+  Array.from({ length: 120 }, (_, i) => dropped(String(i), `g${i % 6}`, 1 + ((i * 37) % 166), i % 4 ? { kind: 'added', size: 'small' } : { kind: i % 8 ? 'rewritten' : 'dropped', after: 'Only the last two conversations stay open, the rest close by themselves' })),
 );
 
 describe('a question on the road', () => {
