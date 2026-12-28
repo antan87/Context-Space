@@ -26,7 +26,7 @@ const GUI = path.join(REPO_ROOT, 'dist', 'gui');
 const TIMEOUT_MS = 60_000;
 
 /** The most modules each start may load, leaving out Node's own. */
-const LIMITS = { version: 24, plan: 620, toolServer: 800, desktopServer: 860 };
+const LIMITS = { version: 24, plan: 620, toolServer: 340, desktopServer: 860 };
 
 /** The most the window may load at its start, in KB before compression. A part a person may never open loads when it is shown. */
 const WINDOW_LIMITS_KB = { js: 1450, css: 290 };

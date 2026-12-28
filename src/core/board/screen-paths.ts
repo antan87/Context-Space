@@ -11,8 +11,8 @@ import * as path from 'node:path';
 import { getWorkspaceRepoPaths } from '../../utils/multi-git.js';
 import { findWorkspaceRoot } from '../workspace/workspace.js';
 
-/** Longest path accepted, in characters. */
-export const SCREEN_PATH_MAX_LENGTH = 1000;
+import { SCREEN_PATH_MAX_LENGTH } from './screen-limits.js';
+export { SCREEN_PATH_MAX_LENGTH };
 
 export type ScreenPathErrorCode = 'invalid' | 'outside' | 'missing' | 'unknown_repo';
 

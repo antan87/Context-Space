@@ -30,8 +30,8 @@ import { runDbWrite } from '../database/workspace-db-write.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
 import { cardFromRow, getCard, getRevision, listCards, listChanges, listLinks, listPositions, readRequestReplay, readDbId, readRevision, type BatchResult, type Card, type Issue, type Op, type WorkspaceDb } from '../workspace-db/index.js';
 
-/** A card id of the database: `k` and five base-32 characters. */
-export const DB_CARD_ID = /^k[0-9a-hjkmnp-tv-z]{5}$/;
+import { DB_CARD_ID, boardRequestId } from './board-schemas.js';
+export { DB_CARD_ID, boardRequestId };
 
 export type BoardDbCard = BoardCard & { rev: number };
 
@@ -149,8 +149,6 @@ export function readBoardBatch(view: WorkspaceDb, result: Extract<BatchResult, {
   const rows: Array<{ table: string; after: Record<string, unknown> | null }> = JSON.parse(entry?.rows ?? '[]');
   return { board: readBoardDb(view), savedCards: rows.flatMap((row) => row.table === 'cards' && row.after ? [cardView(cardFromRow(row.after))] : []) };
 }
-
-export const boardRequestId = z.string().regex(/^[\w.:@-]{1,100}$/).describe('A unique id for this Board request. Retry with the same id and inputs.');
 
 function assertBoardGeneration(expected: string | undefined, actual: string): void {
   if (expected !== undefined && expected !== actual) {

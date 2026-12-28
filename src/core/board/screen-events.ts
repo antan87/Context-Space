@@ -69,11 +69,12 @@ export const SCREEN_FEED_POLL_MS = 1000;
 /** How often the live feed looks for new or changed documents: a walk of the workspace's folders, so less often than the ledgers. */
 export const SCREEN_FILES_POLL_MS = 3000;
 
-export const SCREEN_TITLE_LIMIT = 120;
-export const SCREEN_REASON_LIMIT = 300;
-export const SCREEN_TEXT_LIMIT = 500;
-export const SCREEN_NOTE_LIMIT = 300;
-export const SCREEN_COMMENT_LIMIT = 500;
+import {
+  SCREEN_COMMENT_LIMIT, SCREEN_NOTE_LIMIT, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
+} from './screen-limits.js';
+export {
+  SCREEN_COMMENT_LIMIT, SCREEN_NOTE_LIMIT, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
+};
 
 const PULL_REQUEST_TABS: readonly string[] = ['code', 'comments', 'checks'];
 const MILESTONE_EVENT_STATES: readonly string[] = ['in_progress', 'blocked', 'done', 'reopened'];
