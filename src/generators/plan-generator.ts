@@ -6,7 +6,6 @@
 import type {
   ProjectAnalysis,
   RepoInfo,
-  DependencyNode,
   DependencyGraph,
 } from '../types.js';
 import { findInterRepoDependencies } from '../analyzers/detect-deps.js';

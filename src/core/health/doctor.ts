@@ -24,8 +24,6 @@ import { CLI_NAME, LEGACY_LOCK_FILE, PRIMARY_LOCK_FILE } from '../../utils/const
 import { describeBrandHome } from '../../utils/brand-config.js';
 import { HARNESSES, isHarnessId } from '../../harnesses/registry.js';
 
-import type { ProjectAnalysis } from '../../types.js';
-
 export type DoctorCheckStatus = 'pass' | 'warn' | 'fail' | 'info';
 
 /** A single diagnostic result. */

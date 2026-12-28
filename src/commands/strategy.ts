@@ -12,7 +12,6 @@ import {
   getWorkflowTemplates,
   saveWorkflowTemplate,
   deleteWorkflowTemplate,
-  type WorkflowTemplate,
 } from '../utils/workflows.js';
 import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 

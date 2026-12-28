@@ -273,7 +273,7 @@ export class LocalStorageAdapter implements StoragePort {
     return this.baseFilePath(workspacePath, repoName, filename).replace(/\\/g, '/');
   }
 
-  async deleteWorkspace(workspacePath: string, featureId: string): Promise<void> {
+  async deleteWorkspace(_workspacePath: string, _featureId: string): Promise<void> {
     // NOP - workspace files are inside workspacePath, which is deleted directly on
     // workspace removal. Base knowledge lives in the user-level store and survives.
   }

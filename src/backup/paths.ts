@@ -1,7 +1,7 @@
 import { BACKUP_MAX_LOGICAL_PATH_CHARACTERS, BackupError } from './contracts.js';
 
 const WINDOWS_DEVICE_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-// eslint-disable-next-line no-control-regex
+ 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
 const FORMAT_CHARACTERS = /\p{Cf}/u;
 const WINDOWS_RESERVED_CHARACTERS = /[<>:"|?*\\]/;

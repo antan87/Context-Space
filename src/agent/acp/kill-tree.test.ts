@@ -98,7 +98,7 @@ describe('killTree', () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
 
     let isAlive = true;
-    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: any) => {
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid: number, signal?: any) => {
       if (signal === 0 && !isAlive) {
         const err = new Error('ESRCH') as any;
         err.code = 'ESRCH';
@@ -165,7 +165,7 @@ describe('killTree', () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'linux' });
 
-    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: any) => {
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid: number, signal?: any) => {
       if (signal === 0) {
         const err = new Error('EPERM') as any;
         err.code = 'EPERM';
@@ -198,7 +198,7 @@ describe('killTree', () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'linux' });
 
-    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: any) => {
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, _signal?: any) => {
       if (pid < 0) {
         const err = new Error('ESRCH') as any;
         err.code = 'ESRCH';
@@ -262,7 +262,7 @@ describe('killTree', () => {
   it('escalates to SIGKILL for orphaned detached process-group members after direct child exits', () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'linux' });
-    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: any) => {
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number, _signal?: any) => {
       if (pid === 4444 && signal === 0) {
         const err = new Error('ESRCH') as any;
         err.code = 'ESRCH';

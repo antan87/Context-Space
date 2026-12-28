@@ -2,7 +2,6 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
 import type { WorkDocument, WorkGuidance } from '../../shared/documents.js';
 import { acquireLock, createMutationQueue } from '../../utils/locks.js';
 import { loadConfig } from '../workspace/config.js';

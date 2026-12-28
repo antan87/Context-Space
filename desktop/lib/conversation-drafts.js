@@ -36,8 +36,14 @@ function replace(file, drafts) {
 /**
  * A write contains only changed entries. Moves batch their set and delete so that
  * both survive or both fail. False means failure, null means a missing file.
+ *
+ * @param {string} directory
+ * @param {unknown} workspace
+ * @param {Record<string, any> | null} [changes]
+ * @param {(message: string) => void} [report]
+ * @param {Record<string, unknown>} [recoveries]
  */
-export function conversationDraftsReply(directory, workspace, changes, report = () => {}, recoveries = {}) {
+export function conversationDraftsReply(directory, workspace, changes, report = (_message) => {}, recoveries = {}) {
   if (typeof workspace !== 'string' || workspace.length > 8192) return null;
   const file = path.join(directory, createHash('sha256').update(workspace).digest('hex') + '.json');
   const journal = file + '.pending';

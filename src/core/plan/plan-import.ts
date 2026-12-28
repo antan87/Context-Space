@@ -145,7 +145,7 @@ export interface NotesApplied {
  * Adds the notes to the plan. Pure: the caller saves the plan. A row whose item is already in the
  * plan (the same kind and name) is not added again, so new notes written later only add what is new.
  */
-export function applyPlanningNotes(plan: PlanDocument, parsed: ParsedNotes, at: string, archivedAs?: string): NotesApplied {
+export function applyPlanningNotes(plan: PlanDocument, parsed: ParsedNotes, at: string, _archivedAs?: string): NotesApplied {
   const added: string[] = [];
   const updated: string[] = [];
   const source = `From ${PLANNING_NOTES_FILE}`;

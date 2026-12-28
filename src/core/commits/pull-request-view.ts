@@ -14,7 +14,7 @@ import { resolveRepoBranchContext } from '../board/whats-new.js';
 import { loadFeatureConfig, loadWorkspaceManifest } from '../workspace/workspace.js';
 import { referenceRepoMessage, referenceRepoNames } from '../workspace/edit-policy.js';
 import { earlierBranches, pushedBranches, type PushedBranches } from './earlier-branches.js';
-import { forgetBranchPullRequests, listBranchPullRequestsState, sortPullRequestsForDisplay, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
+import { forgetBranchPullRequests, listBranchPullRequestsState, sortPullRequestsForDisplay, BRANCH_PR_LIST_LIMIT } from './merge-detection.js';
 import {
   chooseMergeMethod,
   PullRequestViewError,

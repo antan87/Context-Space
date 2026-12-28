@@ -169,7 +169,7 @@ describe('core/workspace/verify', () => {
       });
       vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify({ scripts: { test: 'vitest run' } }) as any);
       vi.mocked(multiGit.getRepoStatus).mockResolvedValue({ hasChanges: false, files: [] } as any);
-      vi.mocked(execa).mockImplementation(async (cmd: any, args: any) => {
+      vi.mocked(execa).mockImplementation(async (cmd: any) => {
         if (cmd === 'git') return { stdout: 'commit-sha-456' } as any;
         return { exitCode: 0, stdout: '48 tests passed', stderr: '' } as any;
       });

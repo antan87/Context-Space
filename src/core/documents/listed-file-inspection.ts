@@ -34,7 +34,9 @@ export async function inspectListedRepositoryFiles(
 // Self-contained so source tests and compiled deployments execute the same
 // child implementation without a second script, loader or build-time asset.
 function inspectInChild(): void {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- serialized into --input-type=commonjs child script
   const fs: typeof import('node:fs') = require('node:fs');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- serialized into --input-type=commonjs child script
   const path: typeof import('node:path') = require('node:path');
   const input = JSON.parse(fs.readFileSync(0, 'utf8')) as {
     repoPath: string; files: string[]; mode: 'metadata' | 'counts'; limit: number;

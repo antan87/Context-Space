@@ -530,7 +530,7 @@ export const REOPEN_REASON_MAX_LENGTH = 500;
  */
 function reasonText(emptyMessage: string) {
   return z.string()
-    // eslint-disable-next-line no-control-regex
+     
     .transform((value) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim())
     .pipe(z.string().min(1, emptyMessage).max(REOPEN_REASON_MAX_LENGTH, `Keep the reason to ${REOPEN_REASON_MAX_LENGTH} characters or fewer.`));
 }

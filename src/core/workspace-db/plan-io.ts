@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { beginImmediate, commitTransaction, getMeta, readDbId, readRevision, setMeta, withSnapshot, type WorkspaceDb } from './connection.js';
+import { beginImmediate, commitTransaction, readDbId, readRevision, setMeta, withSnapshot, type WorkspaceDb } from './connection.js';
 import { WorkspaceDbError } from './errors.js';
 import { newId, ID_PATTERN, type IdKind } from './ids.js';
 import { bodyOf, headerLine, parsePlanText, renderBody } from './plan-text.js';
