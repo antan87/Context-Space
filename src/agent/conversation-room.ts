@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { askingModeId, editingModeId, parseMentionTargets } from './conversation-room-relay.js';
-import { accessRank } from './conversation-types.js';
+import { accessRank, isLeftRunning } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationEntry, ConversationFile, ConversationLimitResume, ConversationLimits,
   ConversationMcpProblem, ConversationModel, ConversationQueued, ConversationRoomSnapshot, ConversationSnapshot,
@@ -681,11 +681,12 @@ export function finishSubagents(participant: ParticipantSession): void {
   }
 }
 
-export function finishEntries(room: ConversationRoom, participantId?: string, includeChildSessions = false): void {
-  stopPermissions(room, participantId, includeChildSessions);
+/** A turn is over, or with `gone` the agent itself, and with it its helpers and the commands it left running. */
+export function finishEntries(room: ConversationRoom, participantId?: string, gone = false): void {
+  stopPermissions(room, participantId, gone);
   for (let i = 0; i < room.entries.length; i += 1) {
     if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
     const entry = room.entries[i]!;
-    if (entry.kind === 'activity') stopStep(entry);
+    if (entry.kind === 'activity' && (gone || !isLeftRunning(entry))) stopStep(entry);
   }
 }

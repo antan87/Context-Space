@@ -1,5 +1,6 @@
 import { ChevronRight } from 'lucide-react';
-import { formatElapsed, helpersStillAtWork, summarizeWork, workCount, type TurnWork } from './chatWork.js';
+import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
+import { formatElapsed, stillAtWork, summarizeWork, workCount, type TurnWork } from './chatWork.js';
 import { RunningSign } from './RunningSign.js';
 
 /** Opens a turn's steps beside the chat, or closes them again. The whole line it sits in can be pressed. */
@@ -15,13 +16,13 @@ export function StepsButton({ turn, open, onToggle }: { turn: TurnWork; open: bo
 
 /** A finished turn's work in one quiet line. What it ran, and what failed on the way, is in the steps beside the chat. */
 export function StepsLine({ turn, name, open, onToggle }: { turn: TurnWork; name?: string; open: boolean; onToggle: () => void }) {
-  const busy = helpersStillAtWork(turn);
+  const busy = stillAtWork(turn);
   const did = busy ?? (turn.seconds !== undefined ? `Worked for ${formatElapsed(turn.seconds)}` : summarizeWork(turn.steps) || 'Worked');
   return (
     <div className="relative flex items-center gap-3 text-xs text-muted-foreground" data-steps-line="">
-      {turn.helpers.some(({ status }) => status === 'running') && <RunningSign className="-mr-1" />}
-      {/* Helpers can go on after the answer, so what this says can still change. */}
-      <span role={turn.helpers.length > 0 ? 'status' : undefined} className="min-w-0 flex-1 truncate">{name && `${name} · `}{did}</span>
+      {(turn.helpers.some(({ status }) => status === 'running') || turn.steps.some(isLeftRunning)) && <RunningSign className="-mr-1" />}
+      {/* Helpers and commands can go on after the answer, so what this says can still change. */}
+      <span role={turn.helpers.length > 0 || turn.steps.some(({ background }) => background) ? 'status' : undefined} className="min-w-0 flex-1 truncate">{name && `${name} · `}{did}</span>
       <StepsButton turn={turn} open={open} onToggle={onToggle} />
     </div>
   );

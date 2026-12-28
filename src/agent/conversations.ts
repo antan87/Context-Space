@@ -7,7 +7,7 @@ import type { ConversationListItem, ConversationSummary } from './conversation-s
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
-import { accessRank, agentAccess, isUnusedConversation, waitingPrompts } from './conversation-types.js';
+import { accessRank, agentAccess, isLeftRunning, isUnusedConversation, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationLimits, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
   RoomAgentsListing, RoomTurnMode,
@@ -63,7 +63,9 @@ function isIdle(room: ConversationRoom): boolean {
     && !room.queue.length && !room.limitResume && !room.planningResumes && !room.pendingSequence && !room.pendingA2aQueue.length
     // A sign-in goes on in the browser after it was opened.
     && !waitingPrompts(room.snapshot).length && !room.entries.some((entry) => entry.kind === 'sign-in' && entry.status === 'opened')
-    && !room.pendingHops.some(({ status }) => status === 'waiting');
+    && !room.pendingHops.some(({ status }) => status === 'waiting')
+    // Closing the agent would end the commands it left running, such as a server.
+    && !room.entries.some(isLeftRunning);
 }
 
 export interface BusyAgentInfo {
@@ -847,6 +849,7 @@ export class Conversations {
       });
       listenToAgent({
         cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
+        save: () => this.tryWriteRoomRecord(cwd, room),
         writeOutput: (entryId, text, replaces) => this.outputs.write(cwd, entryId, text, replaces),
         learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });

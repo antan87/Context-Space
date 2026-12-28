@@ -1018,6 +1018,28 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'All 80 tests pass.');
         return { stopReason: 'end_turn' };
       }
+      if (prompt === 'Leave commands running' || prompt === 'End the commands') {
+        const meta = (toolCallId, _meta, fields = {}) => update(client, { sessionUpdate: 'tool_call_update', toolCallId, _meta, ...fields });
+        const wrote = (id, data) => ({ terminal_id: id, data });
+        if (prompt === 'Leave commands running') {
+          // As recorded from Claude: completed once it is in the background, and no exit.
+          await update(client, { sessionUpdate: 'tool_call', toolCallId: 'serve', kind: 'execute', title: 'npm run dev', status: 'pending', rawInput: { command: 'npm run dev', description: 'Start the web app' }, _meta: { terminal_info: { terminal_id: 'serve' } } });
+          await meta('serve', { claudeCode: { toolName: 'Bash', toolResponse: { stdout: '', backgroundTaskId: 'b1' } } });
+          await meta('serve', { terminal_output_delta: wrote('serve', 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output.') });
+          await meta('serve', { claudeCode: { toolName: 'Bash' } }, { status: 'completed' });
+          // As recorded from Codex: it stays in progress when the turn ends.
+          await update(client, { sessionUpdate: 'tool_call', toolCallId: 'watch', kind: 'execute', title: 'npm run watch', status: 'in_progress', rawInput: { command: 'npm run watch' }, _meta: { terminal_info: { terminal_id: 'watch' } } });
+          await meta('watch', { terminal_output_delta: wrote('watch', 'watching\n') });
+          await reply(client, 'Both are started.');
+        } else {
+          await meta('serve', { terminal_output: wrote('serve', 'port 5173 is taken\n\n[exited with code 1]\n') });
+          await meta('serve', { terminal_exit: { terminal_id: 'serve', exit_code: null, signal: null } });
+          await meta('watch', { terminal_output_delta: wrote('watch', 'done\n') });
+          await meta('watch', { terminal_exit: { terminal_id: 'watch', exit_code: 0, signal: null } }, { status: 'completed' });
+          await reply(client, 'Both ended.');
+        }
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Look around') {
         const steps = [
           { toolCallId: 'look-read', kind: 'read', title: 'Read the draft code', locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/store.ts' }] },

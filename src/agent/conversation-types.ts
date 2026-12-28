@@ -256,11 +256,17 @@ export interface ConversationActivity {
   /** When it began and ended, in milliseconds since 1970. Absent for steps replayed from a saved session or kept by an older version. */
   startedAt?: number;
   endedAt?: number;
+  /** A command the agent left running, or did: it went on with something else, and the command ends by itself. */
+  background?: true;
   /** Counts what the step wrote, so it changes when there is more to read. Absent without output; the text is asked for by itself. */
   output?: number;
   /** Pictures the tool made, such as a screenshot or a generated image. */
   files?: ConversationFile[];
 }
+
+/** The command runs on, also when the agent that started it is done. */
+export const isLeftRunning = (entry: ConversationEntry): entry is ConversationActivity =>
+  entry.kind === 'activity' && entry.background === true && entry.status === 'in_progress';
 
 /** What a step wrote, as text to read. */
 export interface StepOutput {

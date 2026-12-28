@@ -339,7 +339,7 @@ export class AcpCliAdapter extends EventEmitter {
         } finally {
           if (!replaced()) {
             this.updates.replaying = false;
-            this.updates.activities.clear();
+            this.updates.forgetTurn();
           }
         }
         if (replaced()) return;
@@ -502,7 +502,7 @@ export class AcpCliAdapter extends EventEmitter {
       if (replaced() || this.stopped || turn.cancelled) return;
 
       this.updates.turnProducedMessage = false;
-      this.updates.activities.clear();
+      this.updates.forgetTurn();
       const result = await connection.prompt({
         sessionId: this.sessionId,
         prompt: [
@@ -516,6 +516,8 @@ export class AcpCliAdapter extends EventEmitter {
       if (result.usage) {
         this.emit('usage', extractAcpUsage(result.usage));
       }
+      // A stop ends the commands of its turn, and the agent then says nothing more about them.
+      if (result.stopReason !== 'cancelled') this.updates.keepRunningCommands();
 
       // 'turn_failed' tells the conversation that this turn did not finish its work, so nothing queued follows it.
       if (result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled') {
@@ -541,7 +543,7 @@ export class AcpCliAdapter extends EventEmitter {
       if (turnTransport) {
         this.requests.cancelTurn(turnTransport);
       }
-      if (!replaced()) this.updates.activities.clear();
+      if (!replaced()) this.updates.forgetTurn();
       if (this.currentTurn === turn) {
         this.currentTurn = null;
         if (!this.stopped) this.emit('idle');

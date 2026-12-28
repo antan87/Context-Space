@@ -2,8 +2,11 @@
 import type * as acp from '@agentclientprotocol/sdk/unstable';
 import { getAdapterHooks } from './catalogue.js';
 import type { NormalizedRemainingQuota } from '../../types.js';
-import { isOnlyMeta, pictureFromContentBlock, picturesFromTool, SHOWS_OUTPUT, stepOutput, upsertActivity } from './content.js';
-import type { AcpActivity, AcpStepOutput } from './content.js';
+import {
+  isBackgroundNotice, isOnlyMeta, pictureFromContentBlock, picturesFromTool, SHOWS_OUTPUT, stepOutput, terminalState, upsertActivity,
+  wentToBackground, writtenExitCode,
+} from './content.js';
+import type { AcpActivity, AcpBackgroundEnd, AcpStepOutput } from './content.js';
 import { Subagents } from './subagents.js';
 
 /** MCP servers the agent reported as not working, with the words of its message. */
@@ -37,6 +40,10 @@ export class SessionUpdates {
   turnProducedMessage = false;
   readonly activities = new Map<string, AcpActivity>();
   readonly subagents: Subagents;
+  /** The commands that run on while the agent does something else, with the exit code when one was written. */
+  private readonly background = new Map<string, { code?: number }>();
+  /** The commands of this turn whose terminal is open. */
+  private readonly terminals = new Set<string>();
 
   constructor(private readonly host: UpdateHost) {
     this.subagents = new Subagents({
@@ -52,8 +59,33 @@ export class SessionUpdates {
   /** Forgets the steps and helpers of a session that is over. */
   clear(): void {
     this.replaying = false;
-    this.activities.clear();
+    this.background.clear();
+    this.forgetTurn();
     this.subagents.clear();
+  }
+
+  /** Forgets the steps of a turn, except the commands that run on: what they write and how they end is still to come. */
+  forgetTurn(): void {
+    for (const id of [...this.activities.keys()]) if (!this.background.has(id)) this.activities.delete(id);
+    this.terminals.clear();
+  }
+
+  /** The agent is done with its turn. Codex says nothing about a command it left running: its terminal is only still open. */
+  keepRunningCommands(): void {
+    for (const activity of this.activities.values()) {
+      if (activity.kind !== 'execute' || activity.status !== 'in_progress' || !this.terminals.has(activity.id) || this.background.has(activity.id)) continue;
+      this.background.set(activity.id, {});
+      this.host.emit('activity', this.asShown(activity));
+    }
+  }
+
+  private asShown(activity: AcpActivity, pictures: string[] = []): AcpActivity {
+    return {
+      ...activity,
+      paths: [...activity.paths],
+      ...(this.background.has(activity.id) ? { status: 'in_progress', background: true } : {}),
+      ...(pictures.length ? { pictures } : {}),
+    };
   }
 
   handle(params: acp.SessionNotification): void {
@@ -138,16 +170,31 @@ export class SessionUpdates {
       && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
     ) {
       const output = stepOutput(update);
+      const { opened, exit } = terminalState(update);
+      if (opened) this.terminals.add(update.toolCallId);
+      if (exit) this.terminals.delete(update.toolCallId);
+      if (!this.replaying && wentToBackground(update)) this.background.set(update.toolCallId, {});
+      const running = this.background.get(update.toolCallId);
+      if (running && output) running.code = writtenExitCode(output.text) ?? running.code;
       const tellOutput = () => {
-        if (!output || !SHOWS_OUTPUT.has(this.activities.get(output.id)?.kind ?? '')) return;
+        if (!output || (running && isBackgroundNotice(output.text)) || !SHOWS_OUTPUT.has(this.activities.get(output.id)?.kind ?? '')) return;
         if (this.replaying) this.host.emit('history', { role: 'output', output } satisfies AcpHistoryEntry);
         else this.host.emit('step_output', output);
       };
+      if (running && exit) {
+        tellOutput();
+        this.background.delete(update.toolCallId);
+        const code = exit.code ?? running.code;
+        this.host.emit('background_ended', {
+          id: update.toolCallId, status: code === undefined ? 'stopped' : code === 0 ? 'completed' : 'failed',
+        } satisfies AcpBackgroundEnd);
+        return;
+      }
       if (onlyMeta) return tellOutput();
       const activity = upsertActivity(this.activities, update);
       if (!activity) return;
       const pictures = picturesFromTool(activity.kind, (update as { content?: unknown }).content);
-      const snapshot: AcpActivity = { ...activity, paths: [...activity.paths], ...(pictures.length ? { pictures } : {}) };
+      const snapshot = this.asShown(activity, pictures);
       if (this.replaying) {
         this.host.emit('history', { role: 'activity', activity: snapshot } satisfies AcpHistoryEntry);
       } else {
