@@ -29,4 +29,27 @@ describe('usageButton', () => {
     expect(usageButton([account('Claude', ['Weekly Opus limit', 100, 'reached'])], now))
       .toEqual({ tone: 'reached', text: 'Claude weekly Opus reached' });
   });
+
+  it('warns on partial Antigravity group exhaustion and marks reached when all groups are exhausted', () => {
+    const partial: AccountUsage = {
+      agent: 'antigravity',
+      name: 'Antigravity',
+      reported: true,
+      limits: {
+        status: 'ok',
+        resetsAt: null,
+        windows: [
+          { label: 'Five-hour Gemini limit', usedPercent: 1, resetsAt: now + 3_600_000, status: 'ok' },
+          { label: 'Weekly Claude and GPT limit', usedPercent: 100, resetsAt: now + 30 * 3_600_000, status: 'reached' },
+        ],
+      },
+    };
+    expect(usageButton([partial], now)).toEqual({ tone: 'near', text: 'Antigravity weekly Claude and GPT 100%' });
+
+    const allExhausted: AccountUsage = {
+      ...partial,
+      limits: { ...partial.limits!, status: 'reached' },
+    };
+    expect(usageButton([allExhausted], now)).toEqual({ tone: 'reached', text: 'Antigravity weekly Claude and GPT reached' });
+  });
 });

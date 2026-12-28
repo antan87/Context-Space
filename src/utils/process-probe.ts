@@ -10,9 +10,11 @@ const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 
 export interface ProcessProbeOptions {
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
   timeoutMs?: number;
   shell?: boolean;
   maxOutputBytes?: number;
+  signal?: AbortSignal;
 }
 
 export interface ProcessProbeResult {
@@ -34,10 +36,22 @@ export function runProcessProbe(
   const spawnCommand = options.shell && !/^".*"$/.test(command) ? `"${command}"` : command;
 
   return new Promise((resolve) => {
+    if (options.signal?.aborted) {
+      resolve({
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        error: 'Command aborted',
+      });
+      return;
+    }
+
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(spawnCommand, args, {
         env: options.env,
+        ...(options.cwd ? { cwd: options.cwd } : {}),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         shell: options.shell ?? false,
@@ -86,10 +100,35 @@ export function runProcessProbe(
       stderr: Buffer.concat(stderrChunks).toString('utf8'),
     });
 
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      const { stdout, stderr } = formatOutput();
+      void terminateProcessTree(child, { detached }).then(() => {
+        resolve({
+          exitCode: null,
+          stdout,
+          stderr,
+          timedOut: false,
+          error: 'Command aborted',
+        });
+      });
+    };
+
+    const cleanupAbort = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       timedOut = true;
+      cleanupAbort();
       child.stdout?.destroy();
       child.stderr?.destroy();
       const { stdout, stderr } = formatOutput();
@@ -109,6 +148,7 @@ export function runProcessProbe(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      cleanupAbort();
       const { stdout, stderr } = formatOutput();
       resolve({
         exitCode: null,
@@ -123,6 +163,7 @@ export function runProcessProbe(
       if (settled || timedOut) return;
       settled = true;
       clearTimeout(timer);
+      cleanupAbort();
       const { stdout, stderr } = formatOutput();
       const overflowError = outputOverflow
         ? `Process output exceeded ${maxOutputBytes} bytes`

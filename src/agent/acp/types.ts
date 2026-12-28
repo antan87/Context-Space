@@ -34,6 +34,16 @@ export interface LookupContext extends Pick<ResolveInstalledAgentOptions,
   bridgeArgs?: string[];
 }
 
+export type AccountQuotaSource =
+  | { mode?: 'acp'; needsSession?: boolean; read(quota: QuotaStatusResponse): ConversationLimits | undefined }
+  | {
+    mode: 'cli';
+    read(
+      launch: Launch,
+      options: { cwd?: string; timeoutMs: number; signal?: AbortSignal },
+    ): Promise<{ ok: true; limits: ConversationLimits | undefined } | { ok: false; problem: string }>;
+  };
+
 export interface ChatHarness {
   name: string;
   loginCommand: string;
@@ -43,9 +53,9 @@ export interface ChatHarness {
 
   /**
    * How the account's limits are read without a chat. `needsSession`: the agent has nothing to answer from until a
-   * session exists, so an empty one is opened; no message is sent.
+   * session exists, so an empty one is opened; no message is sent. `mode: 'cli'` runs a CLI command directly.
    */
-  accountQuota?: { needsSession?: boolean; read(quota: QuotaStatusResponse): ConversationLimits | undefined };
+  accountQuota?: AccountQuotaSource;
 
   editMode?: { from: string; to: string };
   skillPrefix: '/' | '$';

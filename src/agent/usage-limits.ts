@@ -72,7 +72,7 @@ export function limitAttention(limits: ConversationLimits | null | undefined, no
 }
 
 /** An agent that never says when its limit resets is worth trying again after this long. */
-const TRY_AGAIN_MS = 5 * 3_600_000;
+export const TRY_AGAIN_MS = 5 * 3_600_000;
 
 /** Whether a reached limit keeps an agent from being given more work now. */
 export function blocksWork(limits: ConversationLimits | null | undefined, now = Date.now()): boolean {

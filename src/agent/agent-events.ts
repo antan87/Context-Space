@@ -26,6 +26,7 @@ import {
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
 import { stepTimes } from './step-clock.js';
+import { TRY_AGAIN_MS } from './usage-limits.js';
 
 const TELL_OUTPUT_EVERY_MS = 500;
 const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
@@ -286,7 +287,21 @@ function listenForState(agent: AgentInRoom): void {
   });
   adapter.on('limits', (limits: ConversationLimits) => {
     if (!participant.canReceive) return;
-    participant.limits = { ...limits, reportedAt: Date.now() };
+    const now = Date.now();
+    if (limits.status === 'reached') {
+      participant.quotaReplyReachedAt = undefined;
+      participant.limits = { ...limits, reportedAt: now };
+    } else if (participant.quotaReplyReachedAt !== undefined && now - participant.quotaReplyReachedAt < TRY_AGAIN_MS) {
+      participant.limits = {
+        ...limits,
+        status: 'reached',
+        resetsAt: null,
+        reportedAt: participant.quotaReplyReachedAt,
+      };
+    } else {
+      participant.quotaReplyReachedAt = undefined;
+      participant.limits = { ...limits, reportedAt: now };
+    }
     changed();
   });
   adapter.on('modes', (choices: ConversationModel | null) => {

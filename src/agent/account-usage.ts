@@ -1,8 +1,12 @@
+import { mkdirSync } from 'node:fs';
 import type { AcpTransportFactory } from './acp/connection.js';
 import { inspectAgent } from './acp/inspect.js';
 import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import type { ChatHarness } from './acp/types.js';
 import type { AccountUsage, ConversationLimits } from './conversation-types.js';
+
+/** How long one agent has to answer the whole check. */
+const READ_TIMEOUT_MS = 20_000;
 
 export interface LimitReport {
   agent: string;
@@ -88,6 +92,17 @@ export class AccountUsageReader {
       }
       if (!quota) return { installed: true };
       const cwd = this.deps.cwd();
+      if (quota.mode === 'cli') {
+        mkdirSync(cwd, { recursive: true });
+        const result = await quota.read(found.launch, { cwd, timeoutMs: this.deps.timeoutMs ?? READ_TIMEOUT_MS });
+        if (!result.ok) return { installed: true, problem: result.problem };
+        return {
+          installed: true,
+          limits: result.limits
+            ? { ...result.limits, reportedAt: (this.deps.now ?? Date.now)() }
+            : { status: 'ok', resetsAt: null, windows: [] },
+        };
+      }
       const limits = await inspectAgent(agent, found.launch, cwd, async (connection, initialized) => {
         if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return undefined;
         if (quota.needsSession) await connection.newSession({ cwd, mcpServers: [] });
