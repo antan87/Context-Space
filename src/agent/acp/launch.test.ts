@@ -73,7 +73,7 @@ it('preserves the bridge resolution diagnosis without exposing local paths', asy
   })).resolves.toMatchObject({
     ok: false, failure: {
       issue: 'probe-failed',
-      message: 'The ACP bridge is missing from the NexusFlow installation (MODULE_NOT_FOUND). Reinstall NexusFlow, then try again.',
+      message: 'The ACP bridge is missing from the ContextSpace installation (MODULE_NOT_FOUND). Reinstall ContextSpace, then try again.',
     },
   });
 });

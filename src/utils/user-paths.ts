@@ -45,6 +45,7 @@ export function getUserCandidatePaths(
       candidates.push(
         p.join(env.LOCALAPPDATA, 'Programs'),
         p.join(env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin'),
+        p.join(env.LOCALAPPDATA, 'agy', 'bin'),
         p.join(env.LOCALAPPDATA, 'Microsoft', 'WindowsApps'),
       );
     }
