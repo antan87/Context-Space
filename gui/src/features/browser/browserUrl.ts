@@ -165,11 +165,13 @@ export function extractServiceUrls(
   services: readonly ServiceConfig[] = [],
   runningState: readonly RunningService[] = [],
 ): BrowserServiceLink[] {
-  const runningNames = new Set(runningState.map((entry) => entry.name));
+  const safeServices = Array.isArray(services) ? services : [];
+  const safeRunning = Array.isArray(runningState) ? runningState : [];
+  const runningNames = new Set(safeRunning.map((entry) => entry.name));
   const seen = new Set<string>();
   const out: BrowserServiceLink[] = [];
 
-  for (const svc of [...runningState.map((r) => r.config), ...services]) {
+  for (const svc of [...safeRunning.map((r) => r.config), ...safeServices]) {
     const port = svc.port;
     if (typeof port !== 'number' || !isValidPort(port)) continue;
     const key = `${svc.name}:${port}`;

@@ -270,7 +270,7 @@ export function ReaderPage({
           </div>
         </div>
       ) : (
-        <div data-wireframe-stage="" data-viewport={viewport} className="flex min-h-0 flex-1 flex-col">
+        <div data-wireframe-stage="" data-viewport={viewport} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {iframe}
         </div>
       )}
