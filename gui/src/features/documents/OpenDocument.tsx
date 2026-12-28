@@ -16,7 +16,7 @@ import type { ReaderPreview } from './useReaderPreview.js';
 export function OpenDocument({
   workspaceId, workspacePath, openPath, readerRepo, title, byline, now, reading, access, raw, onToggleRaw, initialEditing, draft,
   draftStorageError, externalModifiedAt, navigation, showNavRail, toggleNavRail, overlayRef, navigationRef,
-  onBack, onOpenFile, onAskInCLI, onAskMessage, onOpenInBrowser, headerActions, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
+  onBack, onOpenFile, onAskInCLI, onAskMessage, onOpenInBrowser, pinned, onTogglePin, headerActions, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
 }: {
   workspaceId: string;
   workspacePath?: string;
@@ -43,6 +43,8 @@ export function OpenDocument({
   onAskInCLI?: () => void;
   onAskMessage?: (message: string) => void;
   onOpenInBrowser?: (url: string, title?: string) => void;
+  pinned?: boolean;
+  onTogglePin?: () => void;
   headerActions?: ReactNode;
   onClose: () => void;
   onSave: DocumentViewerProps['onSave'];
@@ -114,6 +116,8 @@ export function OpenDocument({
             onViewUrlReady={handleViewUrlReady}
             onAskInCLI={onAskMessage}
             onOpenInBrowser={onOpenInBrowser}
+            pinned={pinned}
+            onTogglePin={onTogglePin}
           />
         ) : undefined}
         customBodyFramed={isHtml && !raw}

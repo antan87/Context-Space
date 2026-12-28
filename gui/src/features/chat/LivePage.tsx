@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { lockedFrame } from '../../lib/lockedFrame.js';
 import { requestDocumentViewLink } from '../board/boardActions.js';
+import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
 import type { MadeFile } from './chatFiles.js';
 
 export { lockedFrame };
@@ -32,6 +33,14 @@ export function LivePage({ workspaceId, file, onOpen, onRefused, onOpenInBrowser
   const card = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [interactive, setInteractive] = useState(false);
+  const pins = useWorkspacePins(workspaceId);
+  const relPath = repo && path.startsWith(`${repo}/`) ? path.slice(repo.length + 1) : path;
+  const effectivePinned = onTogglePin
+    ? pinned
+    : pins.some((pin) => pin.kind === 'artifact' && pin.path === relPath && (pin.repo || undefined) === (repo || undefined));
+  const handleTogglePin = onTogglePin ?? (() => {
+    toggleArtifactPin(workspaceId, { path: relPath, repo, label: name, fileKind: 'html' });
+  });
   // A page runs only while it is on or near the screen: a long chat can hold many.
   useEffect(() => {
     const node = card.current;
@@ -127,16 +136,14 @@ export function LivePage({ workspaceId, file, onOpen, onRefused, onOpenInBrowser
             onClick={() => onOpenInBrowser(rawViewUrl, name)}
           />
         )}
-        {onTogglePin && (
-          <IconButton
-            type="button"
-            size="xs"
-            label={pinned ? `Unpin ${name}` : `Pin ${name}`}
-            aria-pressed={pinned}
-            icon={<Pin className={pinned ? 'size-3.5 text-primary' : 'size-3.5'} aria-hidden="true" />}
-            onClick={onTogglePin}
-          />
-        )}
+        <IconButton
+          type="button"
+          size="xs"
+          label={effectivePinned ? `Unpin ${name}` : `Pin ${name}`}
+          aria-pressed={effectivePinned}
+          icon={<Pin className={effectivePinned ? 'size-3.5 text-primary' : 'size-3.5'} aria-hidden="true" />}
+          onClick={handleTogglePin}
+        />
         <IconButton
           type="button"
           size="xs"

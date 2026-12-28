@@ -3,6 +3,7 @@ import { ExternalLink, X } from 'lucide-react';
 import { Button } from '../../design/index.js';
 import type { AskLine } from '../board/askText.js';
 import { browserRequests, useBrowserRequest } from '../workspace-shell/openRequests.js';
+import { shortSessionLabel, toggleSessionPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
 import { BrowserStartPage } from './BrowserStartPage.js';
 import { BrowserToolbar } from './BrowserToolbar.js';
 import {
@@ -179,7 +180,16 @@ export function BrowserView({
   const widthPx = viewport === 'fill' ? null : BROWSER_VIEWPORT_WIDTHS[viewport];
   const isView = currentUrl ? isSameOriginViewUrl(currentUrl) : false;
   const showExternalNote = !isDesktop && Boolean(currentUrl) && !isView && !isLocalDevUrl(currentUrl) && !dismissedFrameNote;
-  const pinned = currentUrl && isUrlPinned ? isUrlPinned(currentUrl) : false;
+  const pins = useWorkspacePins(workspaceId);
+  const pinned = currentUrl
+    ? (isUrlPinned ? isUrlPinned(currentUrl) : pins.some((pin) => pin.kind === 'session' && pin.url === currentUrl))
+    : false;
+  const handleTogglePin = currentUrl
+    ? () => {
+        if (onTogglePinUrl) onTogglePinUrl(currentUrl, currentTitle || undefined);
+        else toggleSessionPin(workspaceId, currentUrl, currentTitle || shortSessionLabel(currentUrl));
+      }
+    : undefined;
 
   const frameSandbox = isView
     ? 'allow-scripts allow-forms allow-modals allow-popups'
@@ -205,7 +215,7 @@ export function BrowserView({
         onToggleDevTools={desktopBrowser ? () => void desktopBrowser.toggleDevTools(workspaceId) : undefined}
         onSendToChat={askInCLI && currentUrl ? () => askInCLI({ line: formatBrowserChatCitation(currentUrl, currentTitle), preserveFocus: false }) : undefined}
         pinned={pinned}
-        onTogglePin={onTogglePinUrl && currentUrl ? () => onTogglePinUrl(currentUrl, currentTitle || undefined) : undefined}
+        onTogglePin={handleTogglePin}
         panelActions={panelActions}
       />
 

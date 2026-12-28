@@ -44,6 +44,7 @@ import { ReaderPage } from './ReaderPage.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { workspaceMenuPath } from '../workspace-shell/destinations.js';
 import { findOpenerTarget, openInAppBrowser, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
+import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
 import { useDockRect } from '../chat/dockPlacement.js';
 
 /** How many frames the reader keeps trying to take the keyboard: something that is closing (a dialog) may hold it back for a moment. */
@@ -120,6 +121,7 @@ export function BoardReader({
 }) {
   const codeOpen = useCodeWindowOpen(workspaceId);
   const navigate = useNavigate();
+  const pins = useWorkspacePins(workspaceId);
   const title = useRef<HTMLHeadingElement>(null);
   /** What the reader is drawn in, directly in the section's row: the dimmed board behind the window, or nothing when docked. */
   const panel = useRef<HTMLDivElement>(null);
@@ -837,6 +839,13 @@ export function BoardReader({
                 openInAppBrowser(workspaceId, { url, title: label });
                 navigate(workspaceMenuPath(workspaceId, 'browser'));
               } : undefined}
+              pinned={pins.some((pin) => pin.kind === 'artifact' && pin.path === path && (pin.repo || undefined) === (repo?.name || undefined))}
+              onTogglePin={!readOnly ? () => toggleArtifactPin(workspaceId, {
+                path,
+                repo: repo?.name,
+                label: path.split('/').pop() || path,
+                fileKind: 'html',
+              }) : undefined}
             />
           ) : (
             <DiagramFixContext value={fixDiagram}>
