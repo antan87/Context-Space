@@ -3,6 +3,7 @@ import { detectAntigravityCliStatus, resolveDirectExecutable, withCleanPathEnv }
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { failed, runProbe } from '../launch.js';
 import type { ChatHarness } from '../types.js';
+import { runAntigravityUsage } from './antigravity-usage.js';
 
 const { binary } = HARNESSES.antigravity;
 const loginCommand = binary;
@@ -49,6 +50,10 @@ export const antigravity: ChatHarness = {
       recoveryCommand: loginCommand,
     };
     if (error.code === -32002) return { issue: 'session-missing', message: 'This Antigravity session could not be found.' };
+  },
+  accountQuota: {
+    mode: 'cli',
+    read: (launch, options) => runAntigravityUsage(launch, { ...options, loginCommand }),
   },
   quotaReply: (reply) => reply === 'Individual quota reached'
     ? 'Antigravity reached its individual quota. Try again when the limit resets.' : undefined,

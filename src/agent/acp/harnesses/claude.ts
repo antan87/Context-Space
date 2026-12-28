@@ -37,7 +37,7 @@ export const claude: ChatHarness = {
   explainError: (error) => classifyInstalledAgentError('claude', error),
   readLimits: (meta) => readClaudeLimits(meta['_claude/rateLimit']),
   // A chat keeps to what its turns report (`readLimits`), which also carries Claude's own warnings.
-  accountQuota: { needsSession: true, read: (quota) => readClaudeQuota(quota) },
+  accountQuota: { needsSession: true, read: (quota: QuotaStatusResponse) => readClaudeQuota(quota) },
   readMcpStatus: (meta) => readClaudeMcpStatus(meta.claudeCode),
 };
 

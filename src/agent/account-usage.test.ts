@@ -94,6 +94,50 @@ describe('AccountUsageReader', () => {
       .toEqual([['Five-hour limit', 10], ['Weekly limit', 30]]);
     expect(mergeLimits([])).toBeNull();
   });
+
+  it('reads CLI account quota without creating an ACP transport, preserves previous limits on error, and surfaces problems', async () => {
+    let outcome: { ok: true; limits: ConversationLimits | undefined } | { ok: false; problem: string } = {
+      ok: true,
+      limits: { status: 'ok', resetsAt: null, windows: [window('Five-hour Gemini limit', 12)] },
+    };
+    const read = vi.fn(async () => outcome);
+    const transport = vi.fn();
+    const harness = {
+      name: 'Antigravity',
+      find: async () => ({ ok: true as const, launch: { command: 'agy', args: ['acp'], shell: false, env: {} } }),
+      accountQuota: { mode: 'cli' as const, read },
+    } as unknown as ChatHarness;
+    const reader = new AccountUsageReader({
+      cwd: () => join(root, 'cli-usage'),
+      harnesses: { antigravity: harness },
+      transport: transport as unknown as NonNullable<AccountUsageDeps['transport']>,
+      timeoutMs: 1_500,
+      now: () => 2_000,
+    });
+
+    const [first] = await reader.refresh();
+    expect(transport).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledWith(
+      { command: 'agy', args: ['acp'], shell: false, env: {} },
+      { cwd: join(root, 'cli-usage'), timeoutMs: 1_500 },
+    );
+    expect(first).toEqual({
+      agent: 'antigravity',
+      name: 'Antigravity',
+      reported: true,
+      limits: { status: 'ok', resetsAt: null, windows: [window('Five-hour Gemini limit', 12)], reportedAt: 2_000 },
+    });
+
+    outcome = { ok: false, problem: 'Antigravity is not signed in. Sign in with `agy`, then try again.' };
+    const [second] = await reader.refresh();
+    expect(second?.problem).toBe('Antigravity is not signed in. Sign in with `agy`, then try again.');
+    expect(second?.limits?.windows).toEqual([window('Five-hour Gemini limit', 12)]);
+
+    outcome = { ok: true, limits: undefined };
+    const [third] = await reader.refresh();
+    expect(third?.problem).toBeUndefined();
+    expect(third?.limits).toEqual({ status: 'ok', resetsAt: null, windows: [] });
+  });
 });
 
 describe('AccountUsageReader with a real process', () => {

@@ -849,6 +849,91 @@ describe('JSON error boundaries and malformed lines resilience', () => {
       expect(r2.usage?.outputTokens).toBe(50);
       expect(r2.usage?.costUsdEstimate).toBe(0.015);
     });
+
+    it('extracts top-level Antigravity token fields from PLANNER_RESPONSE and CHECKPOINT records', () => {
+      const planner = extractRecordUsage({
+        type: 'PLANNER_RESPONSE',
+        input_tokens: 19605,
+        output_tokens: 939,
+        cache_read_tokens: 1200,
+        thinking_tokens: 450,
+      });
+      expect(planner.usage).toEqual({
+        inputTokens: 19605,
+        outputTokens: 939,
+        cachedInputTokens: 1200,
+        cacheReadInputTokens: 1200,
+        reasoningOutputTokens: 450,
+        totalTokens: 20544,
+      });
+
+      const checkpoint = extractRecordUsage({
+        type: 'CHECKPOINT',
+        input_tokens: 451502,
+        output_tokens: 6822,
+        cache_read_tokens: 0,
+      });
+      expect(checkpoint.usage).toEqual({
+        inputTokens: 451502,
+        outputTokens: 6822,
+        cachedInputTokens: 0,
+        cacheReadInputTokens: 0,
+        totalTokens: 458324,
+      });
+
+      expect(extractRecordUsage({
+        type: 'PLANNER_RESPONSE',
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+      }).usage).toBeUndefined();
+    });
+
+    it('keeps nested usage precedence over top-level token fields', () => {
+      const nested = extractRecordUsage({
+        input_tokens: 999,
+        usage: { input_tokens: 10, output_tokens: 20 },
+      });
+      expect(nested.usage).toEqual({ inputTokens: 10, outputTokens: 20, totalTokens: 30 });
+    });
+
+    it('accumulates top-level token fields across Antigravity transcripts in findSessions', async () => {
+      const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-usage-'));
+      const workspaceDir = path.join(tempDir, 'workspace');
+      const convId = '0199a213-81c0-7800-8aa1-bbab2a035c01';
+      const brainLogDir = path.join(tempDir, 'brain', convId, '.system_generated', 'logs');
+      await fs.mkdir(workspaceDir, { recursive: true });
+      await fs.mkdir(brainLogDir, { recursive: true });
+      await fs.writeFile(
+        path.join(tempDir, 'history.jsonl'),
+        JSON.stringify({ conversationId: convId, workspace: workspaceDir, display: 'Check usage', timestamp: '2026-12-26T10:00:00.000Z' }) + '\n',
+      );
+      await fs.writeFile(
+        path.join(brainLogDir, 'transcript.jsonl'),
+        [
+          JSON.stringify({ type: 'USER_INPUT', content: '<USER_REQUEST>Check usage</USER_REQUEST>', timestamp: '2026-12-26T10:00:00.000Z' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Checking', input_tokens: 1000, output_tokens: 200, cache_read_tokens: 300, timestamp: '2026-12-26T10:00:05.000Z' }),
+          JSON.stringify({ type: 'CHECKPOINT', input_tokens: 5000, output_tokens: 400, cache_read_tokens: 0, timestamp: '2026-12-26T10:00:10.000Z' }),
+        ].join('\n'),
+      );
+      try {
+        vi.stubEnv('ANTIGRAVITY_CLI_HOME', tempDir);
+        clearSessionFinderCache();
+        const sessions = await findSessions(workspaceDir, [], 'antigravity');
+        expect(sessions).toHaveLength(1);
+        expect(sessions[0]?.usage).toEqual({
+          inputTokens: 6000,
+          outputTokens: 600,
+          cachedInputTokens: 300,
+          cacheReadInputTokens: 300,
+          totalTokens: 6600,
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        clearSessionFinderCache();
+        await fs.rm(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('getSessionTranscript robustness on corrupted transcripts', () => {

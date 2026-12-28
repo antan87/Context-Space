@@ -332,7 +332,7 @@ export interface ConversationSnapshot {
   memorySize?: number | null;
   /** The account's usage limits as the agent last reported them; null until it reports any. Not the context memory. */
   limits?: ConversationLimits | null;
-  /** Whether this agent reports its usage limits at all (Claude and Codex do; Antigravity does not). */
+  /** Whether this agent reports its usage limits at all (Claude, Codex, and Antigravity do). */
   limitsReported?: boolean;
   /** Whether this agent reports subagent child sessions over ACP. */
   subagentsReported?: boolean;
