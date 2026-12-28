@@ -9,6 +9,7 @@
  * The log keeps what happened; whether it is a surprise depends on when the person last knew the plan, so that is decided in the view.
  */
 
+import type { StepActorInfo } from '../../shared/goal.js';
 import type { AskFirstKind, RoadGoal, RoadHeld, RoadNext, RoadStep, RoadSurprise, RoadsView, SurpriseItem } from '../../shared/roads.js';
 import { ASK_FIRST, SAID_ON_BOARD, SITTING_MS, needsAsking, saysTheSame, stepMarks, type ChangedRow, type HeldChange } from '../workspace-db/index.js';
 
@@ -405,6 +406,18 @@ function agentsAt(log: RoadLog, byId: Map<string, RoadBlock>, now: number): Map<
     out.set(item, [...(out.get(item) ?? []), agent]);
   }
   return out;
+}
+
+/** For every step of the plan: who finished it, or which agents say they are on it. A step without either is left out. */
+export function stepActors(log: RoadLog, blocks: readonly RoadBlock[], now: number): Record<string, StepActorInfo> {
+  const onIt = agentsAt(log, new Map(blocks.map((b) => [b.id, b])), now);
+  return Object.fromEntries(blocks.flatMap((step): Array<[string, StepActorInfo]> => {
+    if (step.kind !== 'step') return [];
+    const { finishedBy, finishedAt } = log.lives.get(step.id) ?? {};
+    if (step.done) return finishedBy && finishedAt ? [[step.id, { doneBy: finishedBy, doneAt: finishedAt }]] : [];
+    const agents = onIt.get(step.id);
+    return agents ? [[step.id, { agents }]] : [];
+  }));
 }
 
 /** What comes next: what an agent is on, then what waits for the person, then plan order. */

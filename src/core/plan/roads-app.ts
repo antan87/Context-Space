@@ -7,10 +7,11 @@
  */
 
 import { answerHeld, beginImmediate, commitTransaction, getRevision, readAskFirst, readDbId, readHeld, writeAskFirst, WorkspaceDbError, type AskFirst, type BatchResult, type ChangedRow, type HeldChange, type Op, type WorkspaceDb } from '../workspace-db/index.js';
-import { readAppDb } from '../database/workspace-db-app.js';
+import { readAppDb, storeOf } from '../database/workspace-db-app.js';
 import { runDbWrite } from '../database/workspace-db-write.js';
 import { PlanDbChangeError } from './plan-db-app.js';
-import { ROADS_READER, emptyLog, foldChanges, roadsView, type LoggedChange, type RoadBlock, type RoadLog, type RoadsRecord } from './roads.js';
+import { ROADS_READER, emptyLog, foldChanges, roadsView, stepActors, type LoggedChange, type RoadBlock, type RoadLog, type RoadsRecord } from './roads.js';
+import type { PlanStepActorsResponse } from '../../shared/goal.js';
 import type { RoadSurprise, RoadsView } from '../../shared/roads.js';
 
 const DAY = 86_400_000;
@@ -54,11 +55,23 @@ function read(view: WorkspaceDb, root: string): Read {
   return { dbId, revision, log, record: readRecord(view), askFirst: readAskFirst(view.sqlite), held: readHeld(view.sqlite), changes, blocks: blocks.map((b) => ({ ...b, name: b.name ?? '', done: b.done === 1 })) };
 }
 
-async function viewOf(root: string, now: number): Promise<{ view: RoadsView; read: Read }> {
+async function readRoads(root: string): Promise<Read> {
   const got = await readAppDb(root, (view) => read(view, root));
   // Folded after the read has ended: a read that has to start over must not leave half a change in the log.
   foldChanges(got.log, got.changes);
+  return got;
+}
+
+async function viewOf(root: string, now: number): Promise<{ view: RoadsView; read: Read }> {
+  const got = await readRoads(root);
   return { view: roadsView({ ...got, now }), read: got };
+}
+
+/** Who did each step, in every goal. A plan that is still a file keeps no such history. */
+export async function stepActorsForApp(root: string, now = Date.now()): Promise<PlanStepActorsResponse> {
+  if (storeOf(root) !== 'database') return { steps: {} };
+  const { log, blocks } = await readRoads(root);
+  return { steps: stepActors(log, blocks, now) };
 }
 
 export const roadsForApp = async (root: string, now = Date.now()): Promise<RoadsView> => (await viewOf(root, now)).view;

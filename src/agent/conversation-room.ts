@@ -250,6 +250,8 @@ export function appendEntry(
     ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
     ...(meta.targetParticipantIds ? { targetParticipantIds: meta.targetParticipantIds } : {}),
     ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
+    ...(meta.exchangeId ? { exchangeId: meta.exchangeId } : {}),
+    ...(meta.handover ? { handover: meta.handover } : {}),
   };
   room.entries.push(entry);
   room.entryMeta.push(fullMeta);

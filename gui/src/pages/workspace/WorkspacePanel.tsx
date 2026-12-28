@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { Spinner } from '../../design/index.js';
 import { StepsView } from '../../features/chat/StepsView.js';
 import { floatingChatStore } from '../../features/chat/floatingChatStore.js';
+import { GoalPage } from '../../features/goal/GoalPage.js';
 import { PullRequestsView } from '../../features/pulls/PullRequestsView.js';
 import { SavedSessions } from '../../features/sessions/SavedSessions.js';
 import { WorkspaceSkillsTab } from '../../features/skills/WorkspaceSkillsTab.js';
@@ -98,6 +99,7 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
             {section === 'overview' && (archived ? <ArchivedWorkspaceView workspace={workspace} /> : overview)}
             {section === 'sessions' && <SavedSessions ws={workspace} showToast={showToast} onOpenChat={() => floatingChatStore.openCli(id)} />}
             {section === 'skills' && <WorkspaceSkillsTab ws={workspace} showToast={showToast} />}
+            {section === 'goal' && <GoalPage key={id} workspaceId={id} />}
             {section === 'steps' && <StepsView key={id} workspaceId={id} turnKey={new URLSearchParams(search).get('turn')} helperId={new URLSearchParams(search).get('helper')} />}
             {section === 'pulls' && (
               <PullRequestsView

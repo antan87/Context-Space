@@ -14,6 +14,7 @@ interface Destination {
 export const DESTINATIONS = {
   chat: { sectionLabel: 'Chat', job: 'Read and continue the selected conversation with its own draft', home: 'Menu → Conversation', live: true },
   overview: { sectionLabel: 'Workspace overview', job: 'Summarize the work, link to Plan, show inputs and per-repo Review and Prepare for editing', home: 'Menu → Overview', live: true },
+  goal: { sectionLabel: 'Goal', job: 'See who is working on each step, answer questions and review recent activity', home: 'Menu → Goal', live: true },
   plan: { sectionLabel: 'Plan', job: 'See progress, find a step and open its conversation or evidence', home: 'Menu → Plan', live: false },
   board: { sectionLabel: 'Board', job: 'Explore the plan on a canvas and return to the same step', home: 'Plan → Open the Board', live: false },
   documents: { sectionLabel: ARTIFACTS_LABEL, job: 'Find artifacts by step, see provenance and versions, upload, edit drafts and recover conflicts', home: 'Menu → Artifacts', live: true },
@@ -109,6 +110,6 @@ export function shownSection(pathname: string, archived: boolean): WorkspaceSect
 }
 
 /** The menu opens today's working surfaces while their final layouts are built. */
-export function workspaceMenuPath(branch: string, entry: 'chat' | 'plan' | 'documents' | 'overview' | 'skills' | 'sessions' | 'pulls'): string {
+export function workspaceMenuPath(branch: string, entry: 'chat' | 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'sessions' | 'pulls'): string {
   return `/workspaces/${encodeURIComponent(branch)}/${entry === 'plan' ? 'board' : entry}`;
 }

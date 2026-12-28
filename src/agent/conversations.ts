@@ -32,6 +32,8 @@ import { answerPermission, answerQuestion, answerSignIn } from './conversation-a
 import type { ChatHost } from './chat-host.js';
 import { listenToAgent, noticeAbout } from './agent-events.js';
 import { AgentMessages, cancelMessagesOf, listRoomAgents } from './agent-messages.js';
+import { agentMessagesOf, joinAgentMessages, type RoomAgentMessages } from './agent-message-feed.js';
+import type { WorkspaceAgentMessagesResponse } from '../shared/goal.js';
 import { ConversationQueue, MAX_QUEUED } from './conversation-queue.js';
 import { LimitResumes } from './conversation-limits.js';
 import { LimitHandovers } from './conversation-handover.js';
@@ -74,13 +76,16 @@ export interface BusyAgentInfo {
   status: ConversationSnapshot['status'];
 }
 
+/** What was read from saved chats, by the files each came from. */
+type SavedParts<T> = Map<string, { files: string; part: T | null }>;
+
 export class Conversations {
   private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
   private readonly outputs: StepOutputs;
   private readonly tokens: RoomTokens;
   private readonly queue: ConversationQueue;
-  private readonly agentMessages: AgentMessages;
+  private readonly agentTalk: AgentMessages;
   private readonly limits: LimitResumes;
   private readonly handovers: LimitHandovers;
   private readonly settings: AgentSettings;
@@ -91,7 +96,9 @@ export class Conversations {
   /** Actionable prompts per workspace and live room, updated incrementally in publish(). */
   private readonly waitingByWorkspace = new Map<string, Map<string, ReturnType<typeof waitingPrompts>>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
-  private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
+  private readonly savedSummaries: SavedParts<ConversationSummary> = new Map();
+  /** The same for what the agents of a saved chat told each other. */
+  private readonly savedAgentMessages: SavedParts<RoomAgentMessages> = new Map();
   /** The agents that are being stopped, with their workspace and session. */
   private readonly closing = new Map<Promise<void>, { cwd: string; session?: string }>();
   private readonly ending = new Set<string>();
@@ -134,15 +141,15 @@ export class Conversations {
     input: { to: string; message: string; messageId: string },
   ): AgentMessageDispatchResult {
     const { cwd, room, participant } = this.tokens.authenticate(token);
-    return this.agentMessages.dispatch(cwd, room, participant, input);
+    return this.agentTalk.dispatch(cwd, room, participant, input);
   }
 
   answerAgentHop(cwd: string, roomId: string, hopId: string, decision: 'allow' | 'deny'): void {
-    this.agentMessages.answer(cwd, this.requireRoom(cwd, roomId), hopId, decision);
+    this.agentTalk.answer(cwd, this.requireRoom(cwd, roomId), hopId, decision);
   }
 
   continueAgentTalk(cwd: string, roomId: string, extraHops?: number): void {
-    this.agentMessages.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
+    this.agentTalk.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
   }
 
   constructor(
@@ -179,12 +186,12 @@ export class Conversations {
       stopTurn: (...turn) => this.stopTurn(...turn),
     };
     this.queue = new ConversationQueue(chat);
-    this.agentMessages = new AgentMessages(chat);
+    this.agentTalk = new AgentMessages(chat);
     this.handovers = new LimitHandovers(chat);
     this.limits = new LimitResumes(chat, this.queue, this.handovers, alwaysContinue);
     this.settings = new AgentSettings(chat, recordsDir);
     this.turns = new ConversationTurns(chat, {
-      settings: this.settings, agentMessages: this.agentMessages, queue: this.queue, limits: this.limits,
+      settings: this.settings, agentMessages: this.agentTalk, queue: this.queue, limits: this.limits,
     }, openQuestions);
   }
 
@@ -313,7 +320,7 @@ export class Conversations {
   summary(cwd: string): ConversationSummary | null {
     const live = this.rooms.get(cwd);
     const summary = live ? summarizeConversation(live.snapshot)
-      : this.savedSummary(cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
+      : this.savedPart(this.savedSummaries, summarizeConversation, cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
     const otherRunning = this.rooms.of(cwd).some((room) => room !== live && isRoomBusy(room));
     return summary && otherRunning ? { ...summary, otherRunning } : summary;
   }
@@ -322,7 +329,7 @@ export class Conversations {
   list(cwd: string): ConversationListItem[] {
     const items = new Map<string, ConversationListItem>();
     for (const file of this.records.savedRoomFiles(cwd)) {
-      const saved = this.savedSummary(file, [file], () => this.records.snapshotIn(file));
+      const saved = this.savedPart(this.savedSummaries, summarizeConversation, file, [file], () => this.records.snapshotIn(file));
       if (saved && !items.has(saved.id)) items.set(saved.id, saved);
     }
     const shown = this.summary(cwd);
@@ -333,21 +340,34 @@ export class Conversations {
       .sort((a, b) => (b.startedAt ?? Infinity) - (a.startedAt ?? Infinity) || 0);
   }
 
+  /** What the agents told each other in every conversation of the workspace, open or saved. */
+  agentMessages(cwd: string): WorkspaceAgentMessagesResponse {
+    const rooms = new Map(this.rooms.of(cwd).map((room) => [room.id, agentMessagesOf(room.snapshot)]));
+    for (const file of this.records.savedRoomFiles(cwd)) {
+      const saved = this.savedPart(this.savedAgentMessages, agentMessagesOf, file, [file], () => this.records.snapshotIn(file));
+      if (saved && !rooms.has(saved.roomId)) rooms.set(saved.roomId, saved);
+    }
+    return joinAgentMessages([...rooms.values()], this.summary(cwd)?.id);
+  }
+
   /**
    * A chat that is not live is read from its files once, and again only when they change: a list asks for every
    * workspace in it, every few seconds.
    */
-  private savedSummary(key: string, from: Array<string | undefined>, read: () => ConversationSnapshot | null): ConversationSummary | null {
+  private savedPart<T>(
+    kept: SavedParts<T>, partOf: (snapshot: ConversationSnapshot) => T,
+    key: string, from: Array<string | undefined>, read: () => ConversationSnapshot | null,
+  ): T | null {
     const files = from.map((file) => {
       const stat = file && statSync(file, { throwIfNoEntry: false });
       return stat ? `${stat.size}:${stat.mtimeMs}` : '-';
     }).join('|');
-    const known = this.savedSummaries.get(key);
-    if (known?.files === files) return known.summary;
+    const known = kept.get(key);
+    if (known?.files === files) return known.part;
     const saved = read();
-    const summary = saved && summarizeConversation(saved);
-    this.savedSummaries.set(key, { files, summary });
-    return summary;
+    const part = saved && partOf(saved);
+    kept.set(key, { files, part });
+    return part;
   }
 
   /** Shows another conversation of the workspace. The one shown until now stays open, and its agents go on. */
@@ -766,7 +786,7 @@ export class Conversations {
     roomId: string,
     settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode; backupParticipantId?: string | null },
   ): void {
-    this.agentMessages.changeSettings(cwd, this.requireRoom(cwd, roomId), settings);
+    this.agentTalk.changeSettings(cwd, this.requireRoom(cwd, roomId), settings);
   }
 
   setTurnOrder(cwd: string, roomId: string, participantIds: string[]): void {
@@ -1002,7 +1022,7 @@ export class Conversations {
   /** An agent is free again. What waits goes on in this order: the turn order, then messages between agents, then the queue. */
   private goOn(cwd: string, room: ConversationRoom): void {
     this.turns.advance(cwd, room);
-    this.agentMessages.deliver(cwd, room);
+    this.agentTalk.deliver(cwd, room);
     this.queue.advance(cwd, room);
   }
 
