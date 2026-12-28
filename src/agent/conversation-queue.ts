@@ -195,6 +195,7 @@ export class ConversationQueue {
 
   resume(cwd: string, room: ConversationRoom): void {
     clearLimitResume(room);
+    room.queuePausedByTurn = undefined;
     room.queuePaused = false;
     this.chat.save(cwd, room);
     this.chat.changed(cwd, room);

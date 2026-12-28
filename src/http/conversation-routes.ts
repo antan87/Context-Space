@@ -409,9 +409,14 @@ export function registerConversationRoutes(
         if (body.turnMode !== undefined && !validTurnMode(body.turnMode)) {
           return c.json({ error: 'Invalid turn mode.' }, 400);
         }
+        if (body.backupParticipantId !== undefined && body.backupParticipantId !== null
+          && (typeof body.backupParticipantId !== 'string' || !body.backupParticipantId.trim())) {
+          return c.json({ error: 'Invalid backup agent.' }, 400);
+        }
         conversations.setRoomSettings(cwd, body.id, {
           ...(body.agentTalkMode !== undefined ? { agentTalkMode: body.agentTalkMode } : {}),
           ...(body.turnMode !== undefined ? { turnMode: body.turnMode } : {}),
+          ...(body.backupParticipantId !== undefined ? { backupParticipantId: body.backupParticipantId } : {}),
         });
         return c.json({});
       }
@@ -466,6 +471,10 @@ export function registerConversationRoutes(
       if (body.action === 'limit-resume' && typeof body.participantId === 'string' && (body.then === 'continue' || body.then === 'notify')) {
         conversations.planLimitResume(cwd, body.id, body.participantId, body.then);
         return c.json({});
+      }
+      if (body.action === 'limit-handover' && typeof body.participantId === 'string' && typeof body.toParticipantId === 'string') {
+        await conversations.handOverAfterLimit(cwd, body.id, body.participantId, body.toParticipantId);
+        return c.json({}, 202);
       }
       if (body.action === 'limit-resume-cancel') {
         conversations.cancelLimitResume(cwd, body.id);

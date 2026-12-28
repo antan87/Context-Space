@@ -3,7 +3,7 @@ import type { ConversationLimitWindow, RoomParticipantSnapshot } from '../../../
 import { hasReset, limitAttention } from '../../../../src/agent/usage-limits.js';
 import { AgentSign } from './AgentSign.js';
 import { IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
-import { AlwaysContinue } from './LimitResume.js';
+import { AlwaysContinue, LimitBackup } from './LimitResume.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
 import {
@@ -21,6 +21,7 @@ import {
   usageLine,
   usageNow,
   windowTone,
+  type HandoverOptions,
   type UsageAccount,
 } from './chatLimits.js';
 
@@ -101,6 +102,8 @@ export function MemoryLimitsPopover({
   reservedParticipantIds,
   disabled,
   planned = false,
+  handover,
+  onBackup,
   onAlwaysContinue,
   onCompact,
   onRemove,
@@ -111,6 +114,8 @@ export function MemoryLimitsPopover({
   disabled: boolean;
   /** What happens at the reset is decided, so the line does not warn about the limit any more. */
   planned?: boolean;
+  handover: HandoverOptions;
+  onBackup: (id: string | null) => void;
   /** "Always continue" was just turned on: a limit reached now counts too. */
   onAlwaysContinue: () => void;
   onCompact: (participantId: string, invocation: string) => void;
@@ -152,28 +157,32 @@ export function MemoryLimitsPopover({
             />
           }
         >
-          {memoryLabel(participants, focusedParticipantId)}{' · '}
-          {attention && !(planned && attention.reached) ? (
-            <span
-              data-limit-notice={attention.reached ? 'reached' : 'near'}
-              className={`font-medium ${attention.reached ? 'text-destructive' : 'text-state-needs'}`}
-            >
-              {accounts.length > 1 ? `${attention.name}: ` : ''}{usageLine(attention, now)}
-            </span>
-          ) : 'Usage'}
+          {memoryLabel(participants, focusedParticipantId)}{' · Usage'}
+          {attention && !(planned && attention.reached) && (
+            <>{' · '}
+              <span
+                data-limit-notice={attention.reached ? 'reached' : 'near'}
+                className={`font-medium ${attention.reached ? 'text-destructive' : 'text-state-needs'}`}
+              >
+                {accounts.length > 1 ? `${attention.name}: ` : ''}{usageLine(attention, now)}
+              </span>
+            </>
+          )}
+          {handover.backup && <span> · Backup: {handover.backup.alias}</span>}
           {details.length > 0 && <span className="sr-only"> ({details.join('; ')})</span>}
         </PopoverTrigger>
-        <PopoverPopup side="top" align="start" aria-label="Usage and memory" className="w-80 max-w-[calc(100vw-32px)] p-3">
+        <PopoverPopup side="top" align="start" aria-label="Usage and memory" className="w-80 max-w-[calc(100vw-32px)]">
           <div className="space-y-3">
           {headline && (
-            <div data-usage-headline="" className="border-b border-border pb-3">
+            <div data-usage-headline="">
               <p className="text-xs text-muted-foreground">{headline.title}</p>
               <p className={`text-xl font-semibold tabular-nums ${headline.reached ? 'text-destructive' : ''}`}>{headline.when}</p>
               <p className="text-xs text-muted-foreground">{headline.detail}</p>
             </div>
           )}
-          {accounts.map((account) => <AccountUsage key={account.agent} account={account} now={now} />)}
+          <LimitBackup handover={handover} onBackup={onBackup} disabled={disabled} />
           {accounts.some((account) => account.reported) && <AlwaysContinue onTurnedOn={onAlwaysContinue} />}
+          {accounts.map((account) => <AccountUsage key={account.agent} account={account} now={now} />)}
           <p className={`text-xs font-semibold ${accounts.length ? 'border-t border-border pt-3' : ''}`}>Memory in this chat</p>
           {participants.length === 0 ? (
             <p className="text-xs text-muted-foreground">No active agents in this room.</p>
