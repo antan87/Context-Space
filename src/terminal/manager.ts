@@ -12,10 +12,38 @@ export interface TerminalClient { send(data: string): void; close(): void }
 interface Session extends TerminalInfo {
   owner: string; launchId: string; pty: PtyProcess; chunks: string[]; length: number; truncated: boolean; typed: boolean;
   client?: TerminalClient; unacked: number; paused: boolean; timer?: NodeJS.Timeout; stall?: NodeJS.Timeout;
-  lastOutputMs?: number; stopsAtMs?: number;
+  lastOutputMs?: number; lastWorkMs?: number; engaged: boolean; pendingLine: string; stopsAtMs?: number;
+  /** Until then (ms) output is a redraw, the echo of typed keys or a goodbye, not work. */
+  quietUntilMs?: number;
   /** The folder of the workspace, which `cwd` can be below. */
   root?: string;
 }
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>!=]*[ -/]*[@-~]|\x1bO.|\x1b[^[\]O]/g;
+const IGNORED_CLI_COMMANDS = new Set(['exit', '/exit', 'quit', '/quit']);
+
+/** Tracks buffered terminal input for a CLI launched without a prompt, ignoring ANSI sequences and exit commands. */
+export function applyTerminalInput(pendingLine: string, data: string): { pendingLine: string; submitted: boolean } {
+  const clean = data.replace(ANSI_ESCAPE, '');
+  let line = pendingLine;
+  let submitted = false;
+  for (const ch of clean) {
+    if (ch === '\r' || ch === '\n') {
+      const trimmed = line.trim().toLowerCase();
+      line = '';
+      if (trimmed.length > 0 && !IGNORED_CLI_COMMANDS.has(trimmed)) submitted = true;
+    } else if (ch === '\x03' || ch === '\x04' || ch === '\x15') {
+      line = '';
+    } else if (ch === '\x7f' || ch === '\b') {
+      line = line.slice(0, -1);
+    } else if (ch >= ' ' && ch !== '\x7f' && line.length < 64) {
+      line += ch;
+    }
+  }
+  return { pendingLine: line, submitted };
+}
+/** A CLI draws itself again this soon after a new size or a key. Without this, only looking at it would count as work. */
+const REDRAW_MS = 1_000;
 const MAX_REPLAY = 512 * 1024;
 const HIGH_WATER = 128 * 1024;
 /** A saved conversation created within this window after a terminal started belongs to it. */
@@ -73,7 +101,7 @@ export class TerminalManager {
   private closing = false;
   private resuming = new Set<string>();
   private ownerActiveChecker?: OwnerActiveChecker;
-  /** Hears when a CLI (not a shell) last worked in a workspace: as it starts, and as it ends. */
+  /** Hears when a CLI (not a shell) last worked in a workspace: after a prompt is submitted or output follows it, and as it ends. */
   onCliWork?: (root: string, at: number) => void;
   constructor(private factory: PtyFactory = spawnNativePty, private terminate = terminatePty, private graceMs = 5 * 60_000, isOwnerActive?: OwnerActiveChecker) {
     this.ownerActiveChecker = isOwnerActive;
@@ -82,7 +110,9 @@ export class TerminalManager {
     this.ownerActiveChecker = checker;
   }
   private worked(s: Session) {
-    if (s.root && s.target !== 'shell') this.onCliWork?.(s.root, s.lastOutputMs ?? Date.parse(s.startedAt));
+    if (s.root && s.target !== 'shell' && s.engaged && s.lastWorkMs !== undefined) {
+      this.onCliWork?.(s.root, s.lastWorkMs);
+    }
   }
   private info(s: Session): TerminalInfo {
     const { id, workspace, target, label, cwd, sessionId, startedAt, state, exitCode, exitedAt } = s;
@@ -97,6 +127,8 @@ export class TerminalManager {
       ...this.info(s),
       attached: Boolean(s.client),
       lastOutputAt: s.lastOutputMs === undefined ? undefined : new Date(s.lastOutputMs).toISOString(),
+      lastWorkAt: s.lastWorkMs === undefined ? undefined : new Date(s.lastWorkMs).toISOString(),
+      ...(s.target !== 'shell' && !s.engaged ? { idleStart: true } : {}),
       stopsAt: s.client || s.stopsAtMs === undefined ? undefined : new Date(s.stopsAtMs).toISOString(),
     }));
   }
@@ -137,7 +169,7 @@ export class TerminalManager {
     terminal.sessionId = input.sessionId;
     return this.info(terminal);
   }
-  async create(input: { owner: string; workspace: string; root?: string; cwd: string; target: string; sessionId?: string; launchId: string; launch: LaunchSpec }): Promise<TerminalInfo> {
+  async create(input: { owner: string; workspace: string; root?: string; cwd: string; target: string; sessionId?: string; hasPrompt?: boolean; launchId: string; launch: LaunchSpec }): Promise<TerminalInfo> {
     if (this.closing) throw new Error('Terminal service is shutting down.');
     const key = `${input.owner}:${input.workspace}:${input.launchId}`;
     const existing = [...this.sessions.values()].find(s => s.owner === input.owner && s.workspace === input.workspace && s.launchId === input.launchId);
@@ -157,9 +189,11 @@ export class TerminalManager {
     const promise = (async () => {
       const pty = await this.factory(input.launch, input.cwd, 80, 24);
       if (this.closing) { this.terminate(pty); throw new Error('Terminal service is shutting down.'); }
-      const s: Session = { id: randomUUID(), workspace: input.workspace, root: input.root, owner: input.owner, cwd: input.cwd, target: input.target, sessionId: input.sessionId, startedAt, launchId: input.launchId, label: input.launch.label, pty, state: 'running', chunks: [], length: 0, truncated: false, typed: false, unacked: 0, paused: false };
+      const engaged = input.target !== 'shell' && Boolean(input.hasPrompt);
+      const lastWorkMs = engaged ? Date.parse(startedAt) : undefined;
+      const s: Session = { id: randomUUID(), workspace: input.workspace, root: input.root, owner: input.owner, cwd: input.cwd, target: input.target, sessionId: input.sessionId, startedAt, launchId: input.launchId, label: input.launch.label, pty, state: 'running', chunks: [], length: 0, truncated: false, typed: false, engaged, lastWorkMs, pendingLine: '', unacked: 0, paused: false };
       this.sessions.set(s.id, s);
-      this.worked(s);
+      if (s.engaged) this.worked(s);
       pty.onData(data => this.output(s, data));
       pty.onExit(({ exitCode }) => { s.state = 'exited'; s.exitCode = exitCode; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode, exitedAt: s.exitedAt }); this.worked(s); this.expire(s); });
       this.expire(s);
@@ -176,7 +210,7 @@ export class TerminalManager {
         this.expire(s);
         return;
       }
-      if (s.state === 'running') this.terminate(s.pty);
+      if (s.state === 'running') { s.quietUntilMs = Infinity; this.terminate(s.pty); }
       clearTimeout(s.stall);
       s.client?.close();
       this.sessions.delete(s.id);
@@ -187,7 +221,9 @@ export class TerminalManager {
     try { s.client?.send(JSON.stringify(message)); } catch { if (s.client) this.detach(s.owner, s.workspace, s.id, s.client); }
   }
   private output(s: Session, data: string) {
-    s.lastOutputMs = Date.now();
+    const now = Date.now();
+    s.lastOutputMs = now;
+    if (s.engaged && now >= (s.quietUntilMs ?? 0)) s.lastWorkMs = now;
     // Split large native events to bound WebSocket frame size and replay chunks.
     for (let at = 0; at < data.length; at += 16_384) {
       const chunk = data.slice(at, at + 16_384);
@@ -237,18 +273,32 @@ export class TerminalManager {
       s.unacked -= m.count as number; this.flow(s); return;
     }
     if (s.state !== 'running') throw new Error('This terminal has exited.');
-    if (m.type === 'input' && typeof m.data === 'string' && m.data.length <= 16_384) { s.pty.write(m.data); s.typed = true; return; }
-    if (m.type === 'resize' && Number.isInteger(m.cols) && Number.isInteger(m.rows) && Number(m.cols) >= 2 && Number(m.cols) <= 500 && Number(m.rows) >= 1 && Number(m.rows) <= 300) { s.pty.resize(Number(m.cols), Number(m.rows)); return; }
+    if (m.type === 'input' && typeof m.data === 'string' && m.data.length <= 16_384) {
+      s.pty.write(m.data);
+      s.typed = true;
+      if (s.target !== 'shell') {
+        const next = applyTerminalInput(s.pendingLine, m.data);
+        s.pendingLine = next.pendingLine;
+        s.quietUntilMs = next.submitted ? undefined : Date.now() + REDRAW_MS;
+        if (next.submitted) {
+          s.engaged = true;
+          s.lastWorkMs = Date.now();
+          this.worked(s);
+        }
+      }
+      return;
+    }
+    if (m.type === 'resize' && Number.isInteger(m.cols) && Number.isInteger(m.rows) && Number(m.cols) >= 2 && Number(m.cols) <= 500 && Number(m.rows) >= 1 && Number(m.rows) <= 300) { s.quietUntilMs = Date.now() + REDRAW_MS; s.pty.resize(Number(m.cols), Number(m.rows)); return; }
     throw new Error('Invalid or oversized terminal message.');
   }
   stop(owner: string, workspace: string, id: string) {
     const s = this.owned(owner, workspace, id);
-    if (s.state === 'running') { this.terminate(s.pty); s.state = 'exited'; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode: null, exitedAt: s.exitedAt }); this.worked(s); }
+    if (s.state === 'running') { s.quietUntilMs = Infinity; this.terminate(s.pty); s.state = 'exited'; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode: null, exitedAt: s.exitedAt }); this.worked(s); }
     this.expire(s);
   }
   dispose() {
     this.closing = true;
-    for (const s of this.sessions.values()) { clearTimeout(s.timer); clearTimeout(s.stall); if (s.state === 'running') { this.worked(s); this.terminate(s.pty); } s.client?.close(); }
+    for (const s of this.sessions.values()) { clearTimeout(s.timer); clearTimeout(s.stall); if (s.state === 'running') { this.worked(s); s.quietUntilMs = Infinity; this.terminate(s.pty); } s.client?.close(); }
     this.sessions.clear();
   }
 }

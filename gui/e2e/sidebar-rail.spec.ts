@@ -257,43 +257,53 @@ test('All work is addressable and shows one row per workspace with conversation,
   await expect(page).toHaveURL(/#\/workspaces\/alpha\/board\?area=/);
 });
 
-test('the menu shows which other workspaces wait, work or have stopped, and can show only those', async ({ page }) => {
+test('the menu groups workspaces by real AI work, folds older work away, and never promotes visits', async ({ page }) => {
   const now = Date.now();
-  const names = ['Waits', 'Works', 'Stopped long ago', 'Never started'];
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const todayAt = Math.max(todayStart.getTime() + 1000, now - 5 * 60_000);
+  const weekAt = todayStart.getTime() - 2 * 86_400_000;
+  const olderAt = todayStart.getTime() - 10 * 86_400_000;
+  const names = ['Waits', 'Works', 'Week ago', 'Older', 'Never started', 'Asked long ago'];
   await page.route('**/api/workspaces', route => route.fulfill({ json: [alpha, ...names.map((name, index) => workspace(`w${index}`, name))] }));
   const chat = { id: 'c', title: 'c', agent: 'Claude' };
   await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: {
-    w0: { ...chat, status: 'working', waitingFor: 'question', lastAt: now - 5 * 60_000 },
+    w0: { ...chat, status: 'working', waitingFor: 'question', lastAt: todayAt },
     w1: { ...chat, status: 'working', lastAt: now },
-    w2: { ...chat, status: 'ended', lastAt: now - 3 * 3_600_000 },
+    w2: { ...chat, status: 'ended', lastAt: weekAt },
+    w3: { ...chat, status: 'ended', lastAt: olderAt },
+    w5: { ...chat, status: 'ready', waitingFor: 'reply', asks: 'Which one?', lastAt: olderAt },
   } }));
   await page.goto('/#/workspaces/alpha/overview');
-  const others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
-  await expect(others.getByRole('link', { name: 'Waits' })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
-  await expect(others.getByRole('link', { name: 'Works' })).toHaveText(/Running$/);
-  await expect(others.getByRole('link', { name: 'Stopped long ago' })).toHaveText(/3 hStopped, 3 hours ago$/);
-  await expect(others.getByRole('link', { name: 'Never started' })).toHaveText('Never started');
+  const list = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  await expect(list).toContainText('Worked on today');
+  // Folded away it still shows what waits there: Asked long ago, and the open workspace, whose plan question has no date.
+  await expect(list.getByRole('button', { name: 'Other workspaces, 4, 2 waiting for you' })).toBeVisible();
+  await expect(list).toContainText('Previous 6 days');
+  const fold = list.getByRole('button', { name: /Other workspaces/ });
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(list.getByRole('link', { name: 'Waits' })).toContainText(/Waiting for you/);
+  await expect(list.getByRole('link', { name: 'Works' })).toHaveText(/Running$/);
+  await expect(list.getByRole('link', { name: 'Week ago' })).toHaveText(/Stopped/);
+  await expect(list.getByRole('link', { name: 'Older' })).toHaveCount(0);
+  await expect(list.getByRole('link', { name: 'Never started' })).toHaveCount(0);
 
-  const only = page.getByRole('group', { name: 'Show only' });
-  await expect(only.getByRole('button')).toHaveText(['Active', /1$/, /1$/, /1$/]);
-  await only.getByRole('button', { name: 'Stopped: 1' }).click();
-  await expect(others.getByRole('link')).toHaveCount(1);
-  await only.getByRole('button', { name: 'Stopped: 1' }).click();
-  await expect(others.getByRole('link')).toHaveCount(4);
-
-  // Active is what waits and what works, and it is still chosen after a reload.
-  await only.getByRole('button', { name: 'Active' }).click();
-  await expect(others.getByRole('link')).toHaveCount(2);
-  await page.reload();
-  await expect(only.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(others.getByRole('link')).toHaveCount(2);
-
-  // With nothing active the choice stays, and says how to see the rest.
-  await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: {} }));
-  await page.reload();
-  await expect(others).toContainText('Nothing waits for you or works now');
-  await others.getByRole('button', { name: 'Show all 4' }).click();
-  await expect(others.getByRole('link')).toHaveCount(4);
+  // Unfolding shows older and never-started workspaces quietly, and visiting one never promotes it to today.
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('link', { name: 'Older' })).toHaveText('Older');
+  await expect(list.getByRole('link', { name: alpha.name })).toHaveAttribute('aria-current', 'page');
+  await list.getByRole('link', { name: 'Never started' }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/w4(\/|$)/);
+  const visitedList = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  const visitedTodayText = await visitedList.evaluate(node => {
+    const html = node.textContent ?? '';
+    const start = html.indexOf('Worked on today');
+    const end = html.indexOf('Previous 6 days');
+    return html.slice(start, end);
+  });
+  expect(visitedTodayText).not.toContain('Never started');
+  await expect(visitedList.getByRole('link', { name: 'Never started' })).toHaveAttribute('aria-current', 'page');
 });
 
 test("a question in an agent's last answer waits for you in the menu and at the top, here and elsewhere", async ({ page }, testInfo) => {
@@ -306,7 +316,7 @@ test("a question in an agent's last answer waits for you in the menu and at the 
   const menu = await openWorkspaceMenu(page);
   await expect(menu.getByRole('list', { name: 'Conversations' }).getByRole('button', { name: /Draw the export/ })).toContainText('Question');
   await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
-  await expect(page.getByRole('button', { name: 'Waiting for you: 1' })).toBeVisible();
+  await expect(page.getByRole('banner').getByRole('button', { name: /Waiting for you.*2 workspaces/ })).toBeVisible();
 
   await page.getByRole('banner').getByRole('button', { name: /^Waiting for you/ }).click();
   const waiting = page.getByRole('dialog', { name: 'Waiting for you' });
@@ -360,7 +370,9 @@ test('the footer shows the repo identities when they fit and folds to a disclosu
 
 test('Alt J returns to the previous work and its last address', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/overview');
-  await (await openWorkspaceMenu(page)).getByRole('link', { name: beta.name, exact: true }).click();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('button', { name: /Other workspaces/ }).click();
+  await menu.getByRole('link', { name: beta.name, exact: true }).click();
   await expect(page).toHaveURL(/\/beta$/);
   const skills = (await openWorkspaceMenu(page)).getByRole('link', { name: 'Skills', exact: true })
     .and(page.locator('[href="#/workspaces/beta/skills"]'));
@@ -444,6 +456,7 @@ test('Back from another workspace does not move focus to All work', async ({ pag
   await openAllWork(page);
   await page.goBack();
   await expect(opener).toBeFocused();
+  await menu.getByRole('button', { name: /Other workspaces/ }).click();
   await menu.getByRole('link', { name: beta.name, exact: true }).click();
   await expect(page).toHaveURL(/\/workspaces\/beta(\/|$)/);
   // The workspace page may take focus a moment later, so record every focus move after Back, not only the last.
@@ -565,10 +578,11 @@ test('Waiting for you counts workspaces, keeps the draft and scroll position, an
   await page.goto('/#/workspaces/alpha/chat');
   const draft = page.getByRole('textbox', { name: 'Message', exact: true });
   await draft.fill('Keep this draft');
-  const list = page.getByRole('region', { name: 'Other workspaces' });
-  await expect(list.getByRole('link')).toHaveCount(25);
-  await list.evaluate(node => { node.scrollTop = 470; });
   const menu = workspaceMenu(page);
+  const list = menu.getByRole('region', { name: 'Workspaces' });
+  await list.getByRole('button', { name: /Other workspaces/ }).click();
+  await expect(list.getByRole('link')).toHaveCount(26);
+  await list.evaluate(node => { node.scrollTop = 470; });
   await expect(menu.getByRole('button', { name: 'Review', exact: true })).toBeInViewport();
   await expect(menu.getByRole('link', { name: 'Pull requests' })).toBeInViewport();
   const waiting = page.getByRole('button', { name: /Waiting for you.*2 workspaces/ });

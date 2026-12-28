@@ -29,6 +29,8 @@ export interface ConversationSummary {
 export interface WorkSummary extends Partial<ConversationSummary> {
   /** When a CLI last worked in a terminal of the workspace (ms). It is known also when the terminal is gone. */
   cliAt?: number;
+  /** When any AI conversation in this workspace last had a message or AI work (ms), when newer than `lastAt`. */
+  workedAt?: number;
 }
 
 /** One of the conversations of a workspace, for its menu. */
@@ -44,7 +46,15 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
   const asks = waiting ? undefined : askedInWords(snapshot);
   const startedAt = first && snapshot.room?.entryMeta[snapshot.entries.indexOf(first)]?.createdAt;
   // Agents can write at the same time, so the newest words need not be in the last entry.
-  const lastAt = (snapshot.room?.entryMeta ?? []).reduce((latest, meta) => Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0), 0);
+  // Notices alone (e.g. reconnect or connection notices) are not AI work.
+  const hasWork = snapshot.entries.some((entry) => entry.kind !== 'notice');
+  const lastAt = hasWork
+    ? (snapshot.room?.entryMeta ?? []).reduce((latest, meta, index) => {
+        const entry = snapshot.entries[index];
+        if (entry?.kind === 'notice') return latest;
+        return Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0);
+      }, 0)
+    : 0;
   return {
     id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,

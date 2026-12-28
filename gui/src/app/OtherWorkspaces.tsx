@@ -1,5 +1,7 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
+import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
@@ -14,50 +16,62 @@ import { MENU_ROW } from './menuRow.js';
 import { MenuState } from './MenuState.js';
 import { useUnsentDrafts } from './useConversationMenuState.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
-import { recentWorkspaces } from './workspaceList.js';
-import { passes, savedWorkFilter, saveWorkFilter, type WorkFilter } from './workFilter.js';
-import { ago, workState, type WorkGroup, type WorkState } from './workState.js';
+import { groupWorkspaces } from './workGroups.js';
+import { ago, workState, type WorkState } from './workState.js';
 
 const META = 'text-xs text-muted-foreground';
 // A long list is not drawn at once.
 const FIRST_ROWS = 30;
-const NONE: Record<WorkFilter, string> = {
-  all: '', active: 'Nothing waits for you or works now', needs: 'Nothing waits for you now', working: 'No AI works now', stopped: 'No AI has stopped',
-};
 const UNKNOWN = 'Could not check what the workspaces do';
 const NO_TERMINALS: RunningTerminal[] = [];
-const CHIP = 'flex min-h-7 items-center gap-1 rounded-full border border-border px-1.5 text-xs font-medium tabular-nums transition-[background-color,border-color,transform] duration-120 hover:border-border-hover hover:bg-accent active:scale-95 aria-pressed:border-primary aria-pressed:bg-primary/10 motion-reduce:transition-none';
-/** The counters over the list. Each shows only its own when it is pressed. */
-const GROUPS: { group: WorkGroup; icon: WorkState['icon']; label: string }[] = [
-  { group: 'needs', icon: 'Question', label: 'Waiting for you' },
-  { group: 'working', icon: 'Running', label: 'Working' },
-  { group: 'stopped', icon: 'Stopped', label: 'Stopped' },
-];
+const GROUP_HEADER = 'sticky top-0 z-10 flex min-h-8 w-full items-center gap-1.5 px-2 pt-1 text-left text-xs font-semibold text-muted-foreground menu-group-header';
+
+function mergeWorkSummary(polled: WorkSummary | undefined, live: WorkSummary | null | undefined): WorkSummary | null | undefined {
+  if (live === undefined) return polled;
+  if (!live) {
+    if (!polled) return null;
+    const latest = Math.max(polled.workedAt ?? 0, polled.lastAt ?? 0);
+    return {
+      ...(polled.cliAt ? { cliAt: polled.cliAt } : {}),
+      ...(latest > 0 ? { workedAt: latest } : {}),
+    };
+  }
+  const workedAt = Math.max(polled?.workedAt ?? 0, polled?.lastAt ?? 0, live.workedAt ?? 0, live.lastAt ?? 0);
+  return {
+    ...live,
+    ...(polled?.cliAt ? { cliAt: polled.cliAt } : {}),
+    ...(workedAt > (live.lastAt ?? 0) ? { workedAt } : {}),
+    ...(polled?.otherRunning && !live.otherRunning ? { otherRunning: true as const } : {}),
+  };
+}
 
 /**
- * One line for each: its name, since when it waits or is still, and an icon for what goes on. It takes plain values, so a
- * row is drawn again only when something in it changed.
+ * One line per workspace: its name, when an AI last worked there, and an icon for what goes on. It takes plain values,
+ * so a row is drawn again only when something in it changed.
  */
-const OtherWorkLink = memo(function OtherWorkLink({ workspace, title, to, place, icon, since, sinceLong, tab, activity, onSelect }: {
-  workspace: Feature; title: string; to: string; place: string; icon?: WorkState['icon']; since?: string; sinceLong?: string; tab?: string; activity: string; onSelect: () => void;
+const OtherWorkLink = memo(function OtherWorkLink({ workspace, title, to, place, icon, since, sinceLong, tab, activity, current, quiet, onSelect }: {
+  workspace: Feature; title: string; to: string; place: string; icon?: WorkState['icon']; since?: string; sinceLong?: string;
+  tab?: string; activity: string; current: boolean; quiet: boolean; onSelect: () => void;
 }) {
   const unsent = useUnsentDrafts(workspaceDraftKeys(workspace).current) !== '';
-  const shown = unsent && (!icon || icon === 'Stopped') ? 'Unsent' : icon;
+  const shown = unsent && (!icon || icon === 'Stopped') ? 'Unsent' : (quiet && icon === 'Stopped' ? undefined : icon);
   // The age is that of the AI's work, not of the message that was not sent.
-  const words = shown === 'Unsent' ? 'Unsent message' : shown && [shown === 'Question' ? 'Waiting for you' : shown, sinceLong].filter(Boolean).join(', ');
-  return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-label={title} title={[title, words, place].filter(Boolean).join('\n')}
-    aria-description={[words ?? place, activity].filter(Boolean).join(', ')} className={MENU_ROW}>
+  const words = shown === 'Unsent' ? 'Unsent message' : icon && [icon === 'Question' ? 'Waiting for you' : icon, sinceLong].filter(Boolean).join(', ');
+  return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-label={title} aria-current={current ? 'page' : undefined}
+    title={[title, words, place].filter(Boolean).join('\n')}
+    aria-description={[words ?? place, activity].filter(Boolean).join(', ')}
+    className={cn(MENU_ROW, current ? 'bg-primary/10 font-semibold text-foreground menu-row-current' : quiet ? 'font-normal text-muted-foreground' : '')}>
     <span className="min-w-0 flex-1 truncate">{title}</span>
-    {since && shown !== 'Unsent' && <span className={cn(META, 'shrink-0 tabular-nums')}>{since}</span>}
+    {since && shown !== 'Unsent' && !quiet && <span className={cn(META, 'shrink-0 tabular-nums')}>{since}</span>}
     {shown && <MenuState state={shown} words={words} />}
   </Link>;
 });
 
 /**
- * The workspaces that are not open: what waits, works or has stopped, the last opened first. It is a part of its own that
- * takes plain or stable values, so the words arriving in the open chat do not draw it again.
+ * All active workspaces grouped by real AI work (never by visits): Worked on today, Previous 6 days, and folded Other
+ * workspaces. It takes plain or stable values so words arriving in the open chat do not redraw the whole list.
  */
-export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, current, activeIds, places, customTitles, pathname, waits, openTabs, attentive, now, onSelect }: {
+export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, current, activeIds, places, customTitles, pathname, waits, liveCurrentSummary, openTabs, attentive, now, onSelect }: {
   workspaces: Feature[];
   current: Feature;
   activeIds: string[];
@@ -66,20 +80,20 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
   pathname: string;
   /** What waits for the person, a line for each: since when (ms) and the workspace. */
   waits: string;
+  /** The open workspace's live conversation summary, when loaded. */
+  liveCurrentSummary?: WorkSummary | null;
   openTabs: string[];
   attentive: boolean;
   now: number;
   onSelect: () => void;
 }) {
-  const { data: summaries, isPending: checking, isError: unknown } = useWorkSummaries(activeIds, attentive);
+  const { data: summaries, isError: unknown } = useWorkSummaries(activeIds, attentive);
   const terminals = useRunningTerminals().data;
   const { now: terminalsAt } = useLiveSessions();
   const activity = useSessionActivity();
-  const entries = useMemo(() => {
-    const other = workspaces.filter(entry => !entry.archivedAt && entry !== current);
-    return [...new Set([...recentWorkspaces(other, places, other.length), ...other])];
-  }, [workspaces, current, places]);
-  const ordered = useMemo(() => {
+  const referenceNow = Math.max(now, terminalsAt);
+  const entries = useMemo(() => workspaces.filter(entry => !entry.archivedAt), [workspaces]);
+  const grouped = useMemo(() => {
     const waitsSince = new Map<string, number>();
     for (const line of waits ? waits.split('\n') : []) {
       const space = line.indexOf(' ');
@@ -89,64 +103,82 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
     for (const terminal of terminals ?? []) {
       if (terminal.target !== 'shell') terminalsOf.set(terminal.workspace, [...terminalsOf.get(terminal.workspace) ?? [], terminal]);
     }
-    return entries.map(entry => ({ entry, state: workState(summaries?.[entry.branchName],
-      terminalsOf.get(entry.branchName) ?? terminalsOf.get(entry.id) ?? NO_TERMINALS, waitsSince.get(entry.branchName), terminalsAt) }));
-  }, [entries, summaries, terminals, terminalsAt, waits]);
-  const [filter, setFilter] = useState(savedWorkFilter);
+    const items = entries.map(entry => {
+      const polled = summaries?.[entry.branchName];
+      const summary = entry === current ? mergeWorkSummary(polled, liveCurrentSummary) : polled;
+      const state = workState(
+        summary,
+        terminalsOf.get(entry.branchName) ?? terminalsOf.get(entry.id) ?? NO_TERMINALS,
+        waitsSince.get(entry.branchName),
+        referenceNow,
+      );
+      return {
+        entry,
+        title: workspaceTitle(entry, customTitles?.[entry.branchName]?.title),
+        state,
+      };
+    });
+    return groupWorkspaces(items, referenceNow);
+  }, [entries, current, summaries, liveCurrentSummary, terminals, referenceNow, waits, customTitles]);
+
+  const [unfolded, setUnfolded] = useState(false);
   const [limit, setLimit] = useState(FIRST_ROWS);
-  const chosen = ordered.filter(({ state }) => passes(filter, state));
-  const counts = { needs: 0, working: 0, stopped: 0 };
-  for (const { state } of ordered) if (state) counts[state.group] += 1;
-  // What waits for the person or runs is always in the list, however long ago it was opened. The limit is for the others.
-  let others = 0;
-  const listed = chosen.filter(({ state }) => state?.group === 'needs' || state?.group === 'working' || (others += 1) <= limit);
+  const { today, week, other } = grouped;
+  const total = today.length + week.length + other.length;
+  const waitsInOther = other.filter(item => item.state?.group === 'needs').length;
 
-  // Another choice settles in once. The rows stay the same elements, so nothing is drawn twice for it.
-  const rows = useRef<HTMLDivElement>(null);
-  const settled = useRef(filter);
-  useLayoutEffect(() => {
-    if (settled.current === filter) return;
-    settled.current = filter;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    rows.current?.animate([{ opacity: 0.3, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
-  }, [filter]);
+  const renderRow = (item: { entry: Feature; title: string; state: WorkState | undefined }, quiet: boolean) => {
+    const { entry, title, state } = item;
+    const age = state?.since ? ago(state.since, referenceNow) : undefined;
+    // The list is ordered by work, so the number is that of the work. Since when it waits is in the tooltip.
+    const worked = state?.lastWorkAt && state.group !== 'working' ? ago(state.lastWorkAt, referenceNow) : undefined;
+    return <OtherWorkLink key={entry.id} workspace={entry} title={title} icon={state?.icon}
+      since={worked?.short} sinceLong={age?.long} to={workspaceSwitchPath(entry, pathname, places)}
+      place={workspacePlaceStatus(places.get(entry.branchName), 0, false, now)}
+      tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)}
+      activity={activityNotes(activity[entry.branchName]).join(', ')}
+      current={entry === current} quiet={quiet} onSelect={onSelect} />;
+  };
 
-  function show(next: WorkFilter) {
-    setFilter(next);
-    saveWorkFilter(next);
-    setLimit(FIRST_ROWS);
-  }
-  const toggle = (one: WorkFilter) => show(filter === one ? 'all' : one);
-
-  return <>
-    {ordered.length > 0 && <div role="group" aria-label="Show only" className="flex shrink-0 flex-wrap gap-1 px-3 pb-1.5">
-      <button type="button" aria-pressed={filter === 'active'} title="Only what waits for you or works" className={cn(CHIP, 'px-2')} onClick={() => toggle('active')}>Active</button>
-      {GROUPS.map(({ group, icon, label }) => (counts[group] > 0 || filter === group) &&
-        <button key={group} type="button" aria-pressed={filter === group} aria-label={`${label}: ${counts[group]}`} title={`${label}: ${counts[group]}`}
-          className={CHIP} onClick={() => toggle(group)}>
-          <MenuState state={icon} words={`${label}: ${counts[group]}`} still /><span key={counts[group]} className="menu-count">{counts[group]}</span>
-        </button>)}
-    </div>}
-    <div role="region" aria-label="Other workspaces" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2">
-      <div ref={rows}>
-        {!ordered.length && <p className={cn(META, 'px-2')}>No other active workspaces</p>}
-        {unknown && chosen.length > 0 && <p className={cn(META, 'px-2 pb-1')}>{UNKNOWN}</p>}
-        {ordered.length > 0 && !chosen.length && <div className={cn(META, 'space-y-1 px-2')}>
-          <p>{checking ? 'Checking the workspaces…' : unknown ? UNKNOWN : NONE[filter]}</p>
-          <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => show('all')}>Show all {ordered.length}</button>
-        </div>}
-        {listed.map(({ entry, state }) => {
-          const age = state?.since ? ago(state.since, Math.max(now, terminalsAt)) : undefined;
-          return <OtherWorkLink key={entry.id} workspace={entry} title={workspaceTitle(entry, customTitles?.[entry.branchName]?.title)} icon={state?.icon}
-            since={age?.short} sinceLong={age?.long} to={workspaceSwitchPath(entry, pathname, places)}
-            place={workspacePlaceStatus(places.get(entry.branchName), 0, false, now)}
-            tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)} onSelect={onSelect}
-            activity={activityNotes(activity[entry.branchName]).join(', ')} />;
-        })}
-        {listed.length < chosen.length && <button type="button" className={cn(MENU_ROW, 'text-primary')} onClick={() => setLimit(limit + FIRST_ROWS)}>
-          Show {Math.min(FIRST_ROWS, chosen.length - listed.length)} more
-        </button>}
-      </div>
-    </div>
+  const rows = (items: typeof other, quiet: boolean) => <>
+    {items.slice(0, limit).map(item => renderRow(item, quiet))}
+    {items.length > limit && <button type="button" className={cn(MENU_ROW, 'text-primary')} onClick={() => setLimit(limit + FIRST_ROWS)}>
+      Show {Math.min(FIRST_ROWS, items.length - limit)} more
+    </button>}
   </>;
+
+  // Until it is known when an AI last worked where, all of them are one open list: a group would say something untrue.
+  return <div role="region" aria-label="Workspaces" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-8 px-2 pb-2">
+    {unknown && <p className={cn(META, 'px-2 pt-2 pb-1')}>{UNKNOWN}</p>}
+    {!total && <p className={cn(META, 'px-2 pt-2')}>No active workspaces</p>}
+    {!summaries ? rows([...today, ...week, ...other], false) : <>
+    {today.length > 0 && <>
+      <div className={GROUP_HEADER}>
+        <span>Worked on today</span>
+        <span className="ml-auto font-normal tabular-nums">{today.length}</span>
+      </div>
+      {today.map(item => renderRow(item, false))}
+    </>}
+    {week.length > 0 && <>
+      <div className={GROUP_HEADER}>
+        <span>Previous 6 days</span>
+        <span className="ml-auto font-normal tabular-nums">{week.length}</span>
+      </div>
+      {week.map(item => renderRow(item, false))}
+    </>}
+    {!today.length && !week.length && other.length > 0 && (
+      <p className={cn(META, 'px-2 pt-2 pb-1')}>No AI work in the last 7 days</p>
+    )}
+    {other.length > 0 && <>
+      <button type="button" aria-expanded={unfolded} aria-label={`Other workspaces, ${other.length}${waitsInOther ? `, ${waitsInOther} waiting for you` : ''}`} className={cn(GROUP_HEADER, 'hover:text-foreground')}
+        onClick={() => setUnfolded(open => !open)}>
+        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-120 motion-reduce:transition-none', unfolded && 'rotate-90')} />
+        <span>Other workspaces</span>
+        <span className="ml-auto font-normal tabular-nums">{other.length}</span>
+        {!unfolded && waitsInOther > 0 && <MenuState state="Question" words={`${waitsInOther} waiting for you`} />}
+      </button>
+      {unfolded && rows(other, true)}
+    </>}
+    </>}
+  </div>;
 });

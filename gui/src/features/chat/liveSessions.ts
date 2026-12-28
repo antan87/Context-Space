@@ -33,7 +33,9 @@ const at = (timestamp: string | undefined) => {
 };
 
 const printedRecently = (terminal: RunningTerminal, now: number) => {
-  const output = at(terminal.lastOutputAt);
+  if (terminal.idleStart) return false;
+  // The server knows a redraw from work, but only for a CLI: a shell has no `lastWorkAt`.
+  const output = at(terminal.lastWorkAt ?? terminal.lastOutputAt);
   return output !== undefined && now - output <= WORKING_WINDOW_MS;
 };
 

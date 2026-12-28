@@ -63,11 +63,16 @@ describe('liveSessions', () => {
 describe('workingIn', () => {
   it('is true while a running CLI in that workspace printed a moment ago, and false otherwise', () => {
     const terminals = [terminal('alpha', { lastOutputAt: ago(2_000) }), terminal('beta', { lastOutputAt: ago(WORKING_WINDOW_MS + 1) }),
-      terminal('gamma', { lastOutputAt: ago(1_000), state: 'exited' })];
+      terminal('gamma', { lastOutputAt: ago(1_000), state: 'exited' }),
+      terminal('delta', { lastOutputAt: ago(1_000), idleStart: true })];
     expect(workingIn(terminals, 'alpha', NOW)).toBe(true);
     expect(workingIn(terminals, 'beta', NOW)).toBe(false);
     expect(workingIn(terminals, 'gamma', NOW)).toBe(false);
+    expect(workingIn(terminals, 'delta', NOW)).toBe(false);
+    // It drew itself again a moment ago, but its last work is older.
+    expect(workingIn([terminal('alpha', { lastOutputAt: ago(1_000), lastWorkAt: ago(WORKING_WINDOW_MS + 1) })], 'alpha', NOW)).toBe(false);
     expect(workingIn(undefined, 'alpha', NOW)).toBe(false);
+    expect(liveSessions([terminal('delta', { lastOutputAt: ago(1_000), idleStart: true })], new Set(), NOW).get('delta')?.state).toBe('idle');
   });
 });
 

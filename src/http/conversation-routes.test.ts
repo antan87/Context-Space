@@ -245,6 +245,29 @@ describe('workspace conversation API', () => {
     expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready', cliAt: 5 }, cli: { cliAt: 7 } });
   });
 
+  it('keeps workedAt from another conversation when the shown conversation is blank', async () => {
+    const api = new Hono();
+    registerConversationRoutes(api, async (id) => id === 'demo' ? cwd : null, conversations, access);
+    const firstId = await start('claude');
+    expect((await post({ action: 'send', id: firstId, text: 'Build the export' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+    const firstSummary = await (await api.request('/api/conversations/summaries?workspace=demo', { headers: sessionHeaders })).json() as Record<string, { lastAt?: number }>;
+    const workedAt = firstSummary.demo?.lastAt;
+    expect(workedAt).toBeTypeOf('number');
+
+    expect((await post({ action: 'start', agent: 'claude', id: firstId })).status).toBe(202);
+    await vi.waitFor(() => {
+      const current = conversations.get(cwd);
+      expect(current?.id).not.toBe(firstId);
+      expect(current?.status).toBe('ready');
+    }, { timeout: 5_000 });
+
+    const afterSummary = await (await api.request('/api/conversations/summaries?workspace=demo', { headers: sessionHeaders })).json() as Record<string, { id?: string; lastAt?: number; workedAt?: number }>;
+    expect(afterSummary.demo?.id).not.toBe(firstId);
+    expect(afterSummary.demo?.lastAt).toBeUndefined();
+    expect(afterSummary.demo?.workedAt).toBe(workedAt);
+  });
+
   it('discovers choices on demand outside the room and reuses them after restarting', async () => {
     const url = route + '/agent-options/codex';
     const find = vi.spyOn(CHAT_HARNESSES.codex, 'find').mockResolvedValue({

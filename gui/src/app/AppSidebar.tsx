@@ -224,8 +224,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     branch && view.known ? { branch, snapshot: view.snapshot } : undefined,
     // The open chat is live here, so an answer that was just given takes its question away at once.
     branch && view.known ? { ...summaries.data, [branch]: conversation } : summaries.data);
-  // As text, so that a word in the open chat does not draw the list of the other workspaces again.
-  const waitsElsewhere = waiting.filter(item => item.branch !== branch).map(item => `${item.at} ${item.branch}`).join('\n');
+  // As text, so that a word in the open chat does not draw the list of workspaces again.
+  const waitsAll = waiting.map(item => `${item.at} ${item.branch}`).join('\n');
   const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);
 
   function switchBack() {
@@ -348,8 +348,11 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     <div className="max-h-[68%] shrink-0 overflow-y-auto overscroll-contain px-3 py-2">
       <div className="flex min-h-8 items-center justify-between gap-2 px-2">
         <span className={cn(META, 'font-medium')}>Workspace</span>
-        {/* Focus starts here when the sheet opens. A tooltip would open with it and take the first Escape. */}
-        <Button ref={menuFirst} variant="ghost" size="icon-xs" aria-label="All work" title="All work" data-workspace-navigation-opener="" onClick={showAllWork}><LayoutGrid /></Button>
+        <div className="flex items-center gap-0.5">
+          <IconButton label={previous ? `Switch back to ${titleOf(previous)}` : 'Switch back'} shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
+          {/* Focus starts here when the sheet opens. A tooltip would open with it and take the first Escape. */}
+          <Button ref={menuFirst} variant="ghost" size="icon-xs" aria-label="All work" title="All work" data-workspace-navigation-opener="" onClick={showAllWork}><LayoutGrid /></Button>
+        </div>
       </div>
       <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={() => setSheet(false)} className={cn(ROW, 'mb-1 font-semibold')}>
         <ContextRing size={30} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
@@ -373,12 +376,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       {!archived && link('skills', 'Skills', <Zap size={15} />)}
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 px-4">
-        <span className={META}>Other workspaces · {other.length}</span>
-        <IconButton label={previous ? `Switch back to ${titleOf(previous)}` : 'Switch back'} shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
-      </div>
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
-        waits={waitsElsewhere} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
+        waits={waitsAll} liveCurrentSummary={branch && view.known ? conversation : undefined} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
     </div>
     <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
       {!archived && <button type="button" className={ROW} onClick={showConnections}>

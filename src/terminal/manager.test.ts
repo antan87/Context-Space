@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TerminalManager, TerminalNotFoundError, type PtyProcess, type TerminalClient } from './manager.js';
+import { TerminalManager, TerminalNotFoundError, applyTerminalInput, type PtyProcess, type TerminalClient } from './manager.js';
 
 function fixture(grace = 5000) {
   let output: (data: string) => void = () => {};
@@ -25,24 +25,109 @@ describe('backend-owned terminals', () => {
     expect(f.manager.list('bob', 'workspace')).toEqual([]);
     f.manager.dispose();
   });
-  it('says when a CLI last worked: as it starts, ends, is stopped or the app closes; never for a shell', async () => {
+  it('ignores idle CLI launches and non-prompt input, and records work once a prompt is submitted', async () => {
     vi.useFakeTimers(); vi.setSystemTime(1_000);
     const f = fixture(); const heard = vi.fn(); f.manager.onCliWork = heard;
     const cli = { ...f.input, root: '/workspace', target: 'claude' };
-    await f.manager.create({ ...cli, cwd: '/workspace/repo' });
-    expect(heard.mock.calls).toEqual([['/workspace', 1_000]]);
-    vi.setSystemTime(2_000); f.output('done'); vi.setSystemTime(9_000); f.exit(0);
-    expect(heard).toHaveBeenLastCalledWith('/workspace', 2_000);
-    const second = await f.manager.create({ ...cli, launchId: 'second' });
-    vi.setSystemTime(10_000); f.output('more'); f.manager.stop('alice', 'workspace', second.id);
-    expect(heard).toHaveBeenLastCalledWith('/workspace', 10_000);
-    await f.manager.create({ ...cli, launchId: 'third' });
-    vi.setSystemTime(11_000); f.output('more'); f.manager.dispose();
-    expect(heard).toHaveBeenLastCalledWith('/workspace', 11_000);
+    const idle = await f.manager.create({ ...cli, cwd: '/workspace/repo' });
+    vi.setSystemTime(1_500); f.output('Welcome to Claude\r\n> ');
+    expect(heard).not.toHaveBeenCalled();
+    expect(f.manager.running('alice')[0]).toMatchObject({ id: idle.id, idleStart: true, lastOutputAt: new Date(1_500).toISOString() });
+    expect(f.manager.running('alice')[0]?.lastWorkAt).toBeUndefined();
 
+    // Focus/mouse/arrow sequences, partial typing, backspace-to-empty, and exit commands are not prompts.
+    f.manager.attach('alice', 'workspace', idle.id, f.client);
+    for (const data of ['\x1b[I', '\x1b[O', '\x1b[<0;12;34M', '\x1b[A', 'hi', '\x7f\x7f\r', '\x03', '/exit\r', 'exit\r', 'quit\r', '/quit\r']) {
+      f.manager.control('alice', 'workspace', idle.id, f.client, { type: 'input', data });
+    }
+    expect(heard).not.toHaveBeenCalled();
+    expect(f.manager.running('alice')[0]?.idleStart).toBe(true);
+    vi.setSystemTime(1_800); f.exit(0);
+    expect(heard).not.toHaveBeenCalled();
+
+    // Stopping or disposing an idle CLI never records work either.
+    const stoppedIdle = await f.manager.create({ ...cli, launchId: 'idle-stop' });
+    f.manager.stop('alice', 'workspace', stoppedIdle.id);
+    await f.manager.create({ ...cli, launchId: 'idle-dispose' });
+    f.manager.dispose();
+    expect(heard).not.toHaveBeenCalled();
+
+    // Submitting a prompt via keystrokes marks work, clears idleStart, and updates on exit/stop/dispose.
+    const active = fixture(); const heardActive = vi.fn(); active.manager.onCliWork = heardActive;
+    vi.setSystemTime(2_000);
+    const first = await active.manager.create({ ...cli, cwd: '/workspace/repo', launchId: 'first' });
+    active.manager.attach('alice', 'workspace', first.id, active.client);
+    vi.setSystemTime(2_500);
+    active.manager.control('alice', 'workspace', first.id, active.client, { type: 'input', data: 'fix ' });
+    active.manager.control('alice', 'workspace', first.id, active.client, { type: 'input', data: 'it\r' });
+    expect(heardActive).toHaveBeenLastCalledWith('/workspace', 2_500);
+    expect(active.manager.running('alice')[0]?.idleStart).toBeUndefined();
+    expect(active.manager.running('alice')[0]?.lastWorkAt).toBe(new Date(2_500).toISOString());
+    vi.setSystemTime(3_000); active.output('working...'); vi.setSystemTime(9_000); active.exit(0);
+    expect(heardActive).toHaveBeenLastCalledWith('/workspace', 3_000);
+
+    // Bracketed paste + Enter counts as a submitted prompt.
+    vi.setSystemTime(9_500);
+    const pasted = await active.manager.create({ ...cli, launchId: 'pasted' });
+    active.manager.attach('alice', 'workspace', pasted.id, active.client);
+    active.manager.control('alice', 'workspace', pasted.id, active.client, { type: 'input', data: '\x1b[200~review PR\x1b[201~\r' });
+    expect(heardActive).toHaveBeenLastCalledWith('/workspace', 9_500);
+    vi.setSystemTime(10_000); active.output('more'); active.manager.stop('alice', 'workspace', pasted.id);
+    expect(heardActive).toHaveBeenLastCalledWith('/workspace', 10_000);
+
+    // Launching with hasPrompt counts as work straight away.
+    vi.setSystemTime(10_500);
+    await active.manager.create({ ...cli, launchId: 'prompted', hasPrompt: true });
+    expect(heardActive).toHaveBeenLastCalledWith('/workspace', 10_500);
+    expect(active.manager.running('alice')[0]?.idleStart).toBeUndefined();
+    vi.setSystemTime(11_000); active.output('more'); active.manager.dispose();
+    expect(heardActive).toHaveBeenLastCalledWith('/workspace', 11_000);
+
+    // Shells never record CLI work even with prompts.
     const shell = fixture(); const quiet = vi.fn(); shell.manager.onCliWork = quiet;
-    await shell.manager.create({ ...shell.input, root: '/workspace' }); shell.exit(0); shell.manager.dispose();
+    const s = await shell.manager.create({ ...shell.input, root: '/workspace', hasPrompt: true });
+    shell.manager.attach('alice', 'workspace', s.id, shell.client);
+    shell.manager.control('alice', 'workspace', s.id, shell.client, { type: 'input', data: 'ls\r' });
+    shell.exit(0); shell.manager.dispose();
     expect(quiet).not.toHaveBeenCalled();
+
+    expect(applyTerminalInput('', '\x1b]0;title\x07\x1bOAhello\x08\x15')).toEqual({ pendingLine: '', submitted: false });
+    expect(applyTerminalInput('plan', '\r')).toEqual({ pendingLine: '', submitted: true });
+  });
+  it('does not take a redraw, the echo of a draft or a goodbye for work', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(1_000);
+    const f = fixture(); const heard = vi.fn(); f.manager.onCliWork = heard;
+    const { id } = await f.manager.create({ ...f.input, root: '/workspace', target: 'claude', hasPrompt: true });
+    const worked = () => f.manager.running('alice')[0]?.lastWorkAt;
+    vi.setSystemTime(2_000); f.output('answer');
+    expect(worked()).toBe(new Date(2_000).toISOString());
+
+    // Looking at it again: the window takes the terminal, gives it another size, and the CLI draws itself again.
+    vi.setSystemTime(60_000); f.manager.attach('alice', 'workspace', id, f.client);
+    f.manager.control('alice', 'workspace', id, f.client, { type: 'resize', cols: 120, rows: 40 });
+    vi.setSystemTime(60_300); f.output('redraw');
+    vi.setSystemTime(70_000); f.manager.control('alice', 'workspace', id, f.client, { type: 'input', data: 'a draft' });
+    vi.setSystemTime(70_050); f.output('a draft');
+    expect(worked()).toBe(new Date(2_000).toISOString());
+
+    // An answer that goes on after the keys is work, and so is one that follows a sent message at once.
+    vi.setSystemTime(75_000); f.output('more of the answer');
+    expect(worked()).toBe(new Date(75_000).toISOString());
+    f.manager.control('alice', 'workspace', id, f.client, { type: 'input', data: '\r' });
+    vi.setSystemTime(75_100); f.output('on it');
+    expect(worked()).toBe(new Date(75_100).toISOString());
+
+    vi.setSystemTime(90_000); f.manager.stop('alice', 'workspace', id); f.output('Goodbye'); f.exit(0);
+    expect(heard).toHaveBeenLastCalledWith('/workspace', 75_100);
+  });
+  it('does not take the goodbye of a CLI that nobody looks at any more for work', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(1_000);
+    const f = fixture(5_000); const heard = vi.fn(); f.manager.onCliWork = heard;
+    await f.manager.create({ ...f.input, root: '/workspace', target: 'claude', hasPrompt: true });
+    vi.advanceTimersByTime(5_000);
+    expect(f.terminate).toHaveBeenCalled();
+    f.output('Goodbye'); f.exit(0);
+    expect(heard).toHaveBeenLastCalledWith('/workspace', 1_000);
   });
   it('preserves process and output through detach/reconnect, with one writer', async () => {
     const f = fixture(); const { id } = await f.manager.create(f.input);

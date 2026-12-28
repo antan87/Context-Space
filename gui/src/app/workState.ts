@@ -13,16 +13,30 @@ export interface WorkState {
   icon: ConversationState | 'Stopped';
   /** Since when it waits or is still (ms). Not said of one that works. */
   since?: number;
+  /** When this workspace last had real AI messages or AI work (ms). */
+  lastWorkAt?: number;
+}
+
+/** When a running terminal last did real work; idle starts without a submitted prompt return 0. */
+export function terminalWorkAt(terminal: RunningTerminal): number {
+  if (terminal.idleStart) return 0;
+  return Date.parse(terminal.lastWorkAt ?? terminal.lastOutputAt ?? '') || 0;
 }
 
 /** What waits for the person comes first, then what runs. "Stopped" is an AI that worked here and does not now. */
 export function workState(work: WorkSummary | null | undefined, terminals: readonly RunningTerminal[], waitsSince: number | undefined, now: number): WorkState | undefined {
   const { status, waiting } = conversationStatus(work, false);
-  if (waiting || waitsSince !== undefined) return { group: 'needs', icon: waiting ? status! : 'Question', since: waitsSince || work?.lastAt };
+  const last = Math.max(work?.workedAt ?? 0, work?.lastAt ?? 0, work?.cliAt ?? 0, ...terminals.map(terminalWorkAt));
+  if (waiting || waitsSince !== undefined) {
+    const since = waitsSince || work?.lastAt || work?.workedAt;
+    // A question without a date is no sign of work today.
+    return { group: 'needs', icon: waiting ? status! : 'Question', since, lastWorkAt: Math.max(waitsSince ?? 0, last) };
+  }
   const workspace = terminals[0]?.workspace;
-  if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) return { group: 'working', icon: 'Running' };
-  const last = Math.max(work?.lastAt ?? 0, work?.cliAt ?? 0, ...terminals.map((terminal) => Date.parse(terminal.lastOutputAt ?? '') || 0));
-  return last ? { group: 'stopped', icon: 'Stopped', since: last } : undefined;
+  if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) {
+    return { group: 'working', icon: 'Running', lastWorkAt: Math.max(now, last) };
+  }
+  return last ? { group: 'stopped', icon: 'Stopped', since: last, lastWorkAt: last } : undefined;
 }
 
 const STEPS = [[60, 'min', 'minute'], [24, 'h', 'hour'], [7, 'd', 'day'], [Infinity, 'w', 'week']] as const;

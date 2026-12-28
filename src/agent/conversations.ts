@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { summarizeConversation } from './conversation-summary.js';
-import type { ConversationListItem, ConversationSummary } from './conversation-summary.js';
+import type { ConversationListItem, ConversationSummary, WorkSummary } from './conversation-summary.js';
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
@@ -309,13 +309,38 @@ export class Conversations {
     return this.outputs.read(cwd, entryId);
   }
 
-  /** What a list says about the conversation the workspace shows. */
-  summary(cwd: string): ConversationSummary | null {
-    const live = this.rooms.get(cwd);
-    const summary = live ? summarizeConversation(live.snapshot)
+  private shownSummary(cwd: string, live = this.rooms.get(cwd)): ConversationSummary | null {
+    return live ? summarizeConversation(live.snapshot)
       : this.savedSummary(cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
+  }
+
+  /** What a list says about the conversation the workspace shows, plus the newest AI work across all its conversations. */
+  summary(cwd: string): WorkSummary | null {
+    const live = this.rooms.get(cwd);
+    const summary = this.shownSummary(cwd, live);
     const otherRunning = this.rooms.of(cwd).some((room) => room !== live && isRoomBusy(room));
-    return summary && otherRunning ? { ...summary, otherRunning } : summary;
+    let latestChatAt = summary?.lastAt ?? 0;
+    for (const room of this.rooms.of(cwd)) {
+      latestChatAt = Math.max(latestChatAt, summarizeConversation(room.snapshot).lastAt ?? 0);
+    }
+    for (const file of this.records.savedRoomFiles(cwd)) {
+      const saved = this.savedSummary(file, [file], () => this.records.snapshotIn(file));
+      latestChatAt = Math.max(latestChatAt, saved?.lastAt ?? 0);
+    }
+    if (summary) {
+      return {
+        ...summary,
+        ...(otherRunning ? { otherRunning: true as const } : {}),
+        ...(latestChatAt > (summary.lastAt ?? 0) ? { workedAt: latestChatAt } : {}),
+      };
+    }
+    if (latestChatAt > 0 || otherRunning) {
+      return {
+        ...(otherRunning ? { otherRunning: true as const } : {}),
+        ...(latestChatAt > 0 ? { workedAt: latestChatAt } : {}),
+      };
+    }
+    return null;
   }
 
   /** Every conversation of the workspace, open or saved, the one started last first. */
@@ -325,7 +350,7 @@ export class Conversations {
       const saved = this.savedSummary(file, [file], () => this.records.snapshotIn(file));
       if (saved && !items.has(saved.id)) items.set(saved.id, saved);
     }
-    const shown = this.summary(cwd);
+    const shown = this.shownSummary(cwd);
     if (shown) items.set(shown.id, { ...shown, otherRunning: undefined });
     for (const room of this.rooms.of(cwd)) items.set(room.id, summarizeConversation(room.snapshot));
     return [...items.values()]
