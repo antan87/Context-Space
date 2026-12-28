@@ -1,7 +1,8 @@
 /**
  * @module terminal/cli-work
  * When a CLI last worked in each workspace, so a list can still say that it stopped once its terminal is gone, also after
- * a restart. One small file for all workspaces: written when a CLI starts or ends, read once for a whole list.
+ * a restart. One small file for all workspaces: written when a CLI starts or ends, read once for a whole list. A second
+ * file of the same kind keeps when the person last gave a CLI a prompt.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';

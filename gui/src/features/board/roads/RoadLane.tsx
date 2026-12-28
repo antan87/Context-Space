@@ -47,7 +47,6 @@ const GLYPH: Record<RoadSurprise['kind'], string> = {
   added: 'M-4 0H4M0-4V4',
   moved: 'M-5 0H5M1.5-3.5L5 0L1.5 3.5',
   rewritten: 'M-4.5-2.5H4.5M-4.5 2.5H1',
-  chose: 'M0 5V1M0 1L-4-4M0 1L4-4',
 };
 
 /** An answered one keeps its shape in the story and gives up the colour that asks for a look. */
@@ -202,7 +201,6 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
         const label = bendLabel(bend.surprises);
         const on = selected !== null && bend.ids.includes(selected);
         const note = bendNote(bend.surprises);
-        const step = bend.surprises.length === 1 && bend.surprises[0]!.kind === 'chose' ? goal.finished.find((f) => f.id === bend.surprises[0]!.items[0]?.id) : undefined;
         return (
           <div key={bend.ids[0]} className={cn('transition-opacity duration-200 motion-reduce:transition-none', gone(bend) && 'opacity-0')}>
             <button
@@ -216,9 +214,9 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
             >
               <span className={cn('line-clamp-2 rounded-sm text-xs leading-4 font-semibold decoration-2 underline-offset-2 group-hover:underline group-focus-visible:ring-2 group-focus-visible:ring-ring', on && 'underline')}>{label}</span>
             </button>
-            {(note || step?.notTried) && (
+            {note && (
               <span className={cn('pointer-events-none absolute truncate text-xs leading-4 text-muted-foreground', place.right && 'text-right')} style={{ left: place.left, width: place.width, top: base + 16 }}>
-                {note}{step?.notTried && <span className="text-state-needs">{note ? ', ' : ''}not tried for real</span>}
+                {note}
               </span>
             )}
           </div>

@@ -17,6 +17,7 @@ import { WebSocketServer } from 'ws';
 import { AccountUsageReader } from './agent/account-usage.js';
 import { Conversations } from './agent/conversations.js';
 import { loadConfig, getConfigDir } from './core/workspace/config.js';
+import { takeBackGoalReached } from './core/questions/goal-reached.js';
 import { workspaceNeeds } from './core/questions/needs-you.js';
 import { drainDbWrites } from './core/database/workspace-db-write.js';
 import { dataRoutes } from './diagnostics/routes.js';
@@ -87,6 +88,11 @@ const conversations = new Conversations(undefined, undefined, () => path.join(ge
 
 const cliWork = new CliWork(() => path.join(getConfigDir(), 'cli-work.json'));
 terminalManager.onCliWork = (root, at) => cliWork.note(root, at);
+const cliPrompts = new CliWork(() => path.join(getConfigDir(), 'cli-prompts.json'));
+// A new message means the work goes on, whatever an AI said about its goal before.
+const workGoesOn = (root: string) => { void takeBackGoalReached(root).catch(() => undefined); };
+conversations.onPersonWrote = workGoesOn;
+terminalManager.onCliPrompt = (root, at) => { cliPrompts.note(root, at); workGoesOn(root); };
 
 /** The folder of a workspace, or `null` when there is none with this id. */
 async function workspaceById(id: string): Promise<string | null> {
@@ -105,7 +111,7 @@ registerConfigRoutes(app);
 registerRepoRoutes(app);
 registerWorkspaceListRoutes(app);
 registerWorkspaceCreationRoutes(app);
-registerWorkspaceRoutes(app, conversations, cliWork);
+registerWorkspaceRoutes(app, conversations, [cliWork, cliPrompts]);
 registerLaunchRoutes(app);
 registerTerminalRoutes(app, upgradeWebSocket, async (id) => {
   const config = await loadConfig();
@@ -135,7 +141,7 @@ registerMcpRoutes(app);
 registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
   if (error instanceof PathAccessError) return null;
   throw error;
-}), conversations, undefined, undefined, undefined, () => cliWork.all());
+}), conversations, undefined, undefined, undefined, () => cliWork.all(), () => cliPrompts.all());
 registerUsageRoutes(app, new AccountUsageReader({
   cwd: () => path.join(getConfigDir(), 'usage'),
   chatReports: () => conversations.reportedLimits(),

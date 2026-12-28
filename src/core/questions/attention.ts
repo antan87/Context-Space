@@ -19,6 +19,8 @@ export type { InputRequest } from '../../shared/screen.js';
 export const INPUT_REQUEST_DISPLAY_LIMIT = 500;
 /** Longest harness name kept with a request. */
 export const INPUT_REQUEST_HARNESS_LIMIT = 40;
+/** For a report that the goal is reached: its longest summary, and its longest line about what is left. The rest belongs in the chat. */
+export const GOAL_TEXT_LIMIT = 300;
 /** Requests older than this are no longer worth an alert. */
 export const INPUT_REQUEST_MAX_AGE_MS = 24 * 60 * 60_000;
 /** How far ahead of this machine's clock an entry may claim to be. */

@@ -364,6 +364,13 @@ describe('buildContextContent', () => {
       expect(mentions[0]).toContain('end your turn');
     });
 
+    it('tells agents in one line how to say that the goal is reached, and that only the user archives', async () => {
+      const mentions = (await buildContextContent(ctxFor({}))).split('\n').filter((line) => line.includes('report_goal_reached'));
+      expect(mentions).toHaveLength(1);
+      expect(mentions[0]).toContain('ctxspace goal-reached "<result>"');
+      expect(mentions[0]).toContain('Only the user archives');
+    });
+
     it('points agents at the tool that shows something beside the chat, in one line', async () => {
       const content = await buildContextContent(ctxFor({}));
 

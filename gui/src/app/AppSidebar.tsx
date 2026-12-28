@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -41,11 +41,13 @@ import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
 import { MENU_ROW } from './menuRow.js';
+import { MenuTool } from './MenuTool.js';
+import { useWorkedElsewhere } from './workedElsewhere.js';
 import { OtherWorkspaces } from './OtherWorkspaces.js';
 import { WaitingMenu } from './WaitingMenu.js';
 import { UsageMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
-import { waitingWork, useWaitingPrompts } from './waitingWork.js';
+import { waitingWork, waitsText, useWaitingPrompts } from './waitingWork.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
 import { summarizeConversation } from '../../../src/agent/conversation-summary.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
@@ -224,8 +226,9 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     branch && view.known ? { branch, snapshot: view.snapshot } : undefined,
     // The open chat is live here, so an answer that was just given takes its question away at once.
     branch && view.known ? { ...summaries.data, [branch]: conversation } : summaries.data);
-  // As text, so that a word in the open chat does not draw the list of the other workspaces again.
-  const waitsElsewhere = waiting.filter(item => item.branch !== branch).map(item => `${item.at} ${item.branch}`).join('\n');
+  const workedIn = useWorkedElsewhere(workspaces, activeIds, workspace, attentive);
+  // As text, so that a word in the open chat does not draw the list of workspaces again.
+  const waitsAll = waitsText(waiting);
   const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);
 
   function switchBack() {
@@ -300,12 +303,9 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const link = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
-    <Link to={workspaceMenuPath(branch!, entry)} className={ROW} aria-current={
-      !codeOpen && section === (entry === 'plan' ? 'board' : entry) ? 'page' : undefined
-    } onClick={() => setSheet(false)}>
-      {icon}<span className="min-w-0 flex-1 truncate">{label}</span>{count && <span className={META}>{count}</span>}
-    </Link>;
+  const tool = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
+    <MenuTool to={workspaceMenuPath(branch!, entry)} label={label} icon={icon} count={count}
+      current={!codeOpen && section === (entry === 'plan' ? 'board' : entry)} onClick={closeSheet} />;
 
   function review(event: MouseEvent<HTMLButtonElement>) {
     if (!branch || archived) return;
@@ -347,55 +347,45 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   </>;
 
   const menu = workspace && <nav aria-label="This work" className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-[var(--divider)] bg-card">
-    <div className="shrink-0 px-3 pt-2">
-      <Button variant="outline" className="w-full" render={<Link to="/new" onClick={() => { setSheet(false); leaveForGlobalDestination(); }} />}>
-        <Plus size={14} /> New workspace
-      </Button>
-    </div>
-    <div className="max-h-[68%] shrink-0 overflow-y-auto overscroll-contain px-3 py-2">
-      <div className="flex min-h-8 items-center justify-between gap-2 px-2">
-        <span className={cn(META, 'font-medium')}>Workspace</span>
+    <div className="max-h-[68%] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2 pb-1.5">
+      <div className="mb-1 flex items-center gap-0.5">
+        <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={closeSheet} className={cn(ROW, 'min-w-0 flex-1 font-semibold')}>
+          <ContextRing size={24} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
+          <span className="min-w-0 truncate" title={title}>{title}</span>
+        </Link>
+        <IconButton label={previous ? `Switch back to ${titleOf(previous)}` : 'Switch back'} shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
         {/* Focus starts here when the sheet opens. A tooltip would open with it and take the first Escape. */}
         <Button ref={menuFirst} variant="ghost" size="icon-xs" aria-label="All work" title="All work" data-workspace-navigation-opener="" onClick={showAllWork}><LayoutGrid /></Button>
+        <Button variant="ghost" size="icon-xs" aria-label="New workspace" title="New workspace"
+          render={<Link to="/new" onClick={() => { setSheet(false); leaveForGlobalDestination(); }} />}><Plus /></Button>
       </div>
-      <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={() => setSheet(false)} className={cn(ROW, 'mb-1 font-semibold')}>
-        <ContextRing size={30} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
-        <span className="min-w-0 truncate" title={title}>{title}</span>
-      </Link>
-      {!archived && <>
-        <button type="button" className={ROW} aria-current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli' ? 'page' : undefined}
-          data-sidebar-session={openTabs.includes(workspace.branchName) ? workspace.branchName : undefined}
-          onClick={() => openConversation(workspace.branchName)}>
-          <MessageSquare size={15} /> <span>Conversation</span>
-        </button>
-        <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
-          onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />
-      </>}
-      {!archived && link('goal', 'Goal', <Target size={15} />)}
-      {link('plan', 'Plan', <ListChecks size={15} />, section !== 'board' && !!progress?.total && `${progress.done} of ${progress.total}`)}
-      {link('documents', ARTIFACTS_LABEL, <FolderOpen size={15} />, catalog.data?.items.length || undefined)}
-      {!archived && <button type="button" className={ROW} aria-current={codeOpen ? 'page' : undefined} onClick={review}><FileDiff size={15} /> Review</button>}
-      {!archived && link('pulls', 'Pull requests', <GitPullRequest size={15} />)}
-      <div className="my-1 border-t border-[var(--divider)]" />
-      {link('overview', archived ? 'Record' : 'Overview', <House size={15} />)}
-      {!archived && link('skills', 'Skills', <Zap size={15} />)}
+      {workedIn && <Link to={workspaceSwitchPath(workedIn, pathname, places)} state={dockNavigationState()} onClick={closeSheet}
+        title={`Back to ${titleOf(workedIn)}, where you last wrote to an AI`} className={cn(ROW, 'text-primary')}>
+        <CornerUpLeft size={15} className="shrink-0" /> <span className="min-w-0 flex-1 truncate">Back to {titleOf(workedIn)}</span>
+      </Link>}
+      {!archived && <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
+        current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli'} tab={openTabs.includes(workspace.branchName)}
+        onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />}
+      <div role="group" aria-label="Tools" className="mt-1 flex justify-between border-t border-[var(--divider)] pt-1">
+        {!archived && tool('goal', 'Goal', <Target size={16} />)}
+        {tool('plan', 'Plan', <ListChecks size={16} />, !!progress?.total && `${progress.done} of ${progress.total}`)}
+        {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
+        {!archived && <MenuTool label="Review" icon={<FileDiff size={16} />} current={codeOpen} onClick={review} />}
+        {!archived && tool('pulls', 'Pull requests', <GitPullRequest size={16} />)}
+        {tool('overview', archived ? 'Record' : 'Overview', <House size={16} />)}
+        {!archived && tool('skills', 'Skills', <Zap size={16} />)}
+        {!archived && <MenuTool label="Connections" icon={<Cable size={16} />} count={connected} current={false} onClick={showConnections} />}
+      </div>
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 px-4">
-        <span className={META}>Other workspaces · {other.length}</span>
-        <IconButton label={previous ? `Switch back to ${titleOf(previous)}` : 'Switch back'} shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
-      </div>
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
-        waits={waitsElsewhere} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
+        waits={waitsAll} needs={needs.data?.workspaces} looking={Boolean(workedIn)} liveCurrentSummary={branch && view.known ? conversation : undefined} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
     </div>
-    <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
-      {!archived && <button type="button" className={ROW} onClick={showConnections}>
-        <Cable size={15} /> <span className="flex-1">Connections</span>{connected !== undefined && <span className={META}>{connected}</span>}
-      </button>}
-      {!docked && <button type="button" className={ROW} onClick={() => find(true)} aria-keyshortcuts="Control+k Meta+k">
+    {!docked && <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
+      <button type="button" className={ROW} onClick={() => find(true)} aria-keyshortcuts="Control+k Meta+k">
         <Search size={15} /> <span className="flex-1">Find</span><kbd className={META}>Ctrl K</kbd>
-      </button>}
-    </div>
+      </button>
+    </div>}
   </nav>;
 
   return (

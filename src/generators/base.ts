@@ -300,6 +300,7 @@ Run \`./.contextspace/bin/ctxspace\` (Bash) or \`.\\.contextspace\\bin\\ctxspace
 - The assignment and its sources: \`${CLI_NAME} flow --assignment\` (MCP \`get_work_context\`).
 - Earlier decisions and gotchas: \`${CLI_NAME} knowledge search <words>\` (MCP \`search_knowledge\`). Search \`${PRIMARY_KNOWLEDGE_FILE}\`, do not read it whole. Record one that cannot be recovered from the code or git history with \`${CLI_NAME} knowledge add -t decision|gotcha --title "..." -m "..."\` (title at most ${MAX_TITLE_CHARS} characters, message at most ${MAX_ENTRY_CHARS}).
 - Need the user's answer? Run \`${CLI_NAME} ask "<question>" --option "<answer>" ...\` (MCP \`request_user_input\`), ask in the chat too, and end your turn.
+- The whole goal is reached and checked? Run \`${CLI_NAME} goal-reached "<result>" --caveats "<not tried>"\` (MCP \`report_goal_reached\`). Only the user archives.
 - Show a file, a change or the pull request beside the chat with MCP \`show_in_reader\`.
 - Something to know about a commit, or a merge that needed decisions: \`${CLI_NAME} note <commit> "<what happened and what to check>"\`.
 - Force-push only with \`git push --force-with-lease --force-if-includes\`: ContextSpace fetches your branch in the background, so a plain lease no longer protects others' commits.

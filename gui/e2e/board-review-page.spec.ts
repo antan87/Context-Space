@@ -429,6 +429,7 @@ test('preserves drafts across close/reopen, ignores late responses after close, 
 
   // Switch workspaces with Review open -> closed in old, closed in new, Back does NOT reopen Review in old
   const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('button', { name: /^Other workspaces/ }).click();
   await menu.getByRole('link', { name: /Beta workspace|\bbeta\b/i }).first().click();
   await expect(page).toHaveURL(/#\/workspaces\/beta(?:\/|$)/);
   await expect(reviewRegion(page)).toHaveCount(0);

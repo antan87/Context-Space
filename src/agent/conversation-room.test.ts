@@ -989,15 +989,18 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
   it('sums up a saved chat from its record, and reads the record again only when it changed', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const wrote = vi.fn();
+    conversations.onPersonWrote = wrote;
     conversations.send(cwd, roomId, 'Keep the draft');
+    expect(wrote.mock.calls).toEqual([[cwd]]);
     finishTurn(handles[0]!, 'Done');
-    await vi.waitFor(() => expect(conversations.summary(cwd)).toEqual({ id: roomId, title: 'Keep the draft', agent: 'Claude', status: 'ready', startedAt: expect.any(Number), lastAt: expect.any(Number) }));
+    await vi.waitFor(() => expect(conversations.summary(cwd)).toEqual({ id: roomId, title: 'Keep the draft', agent: 'Claude', status: 'ready', startedAt: expect.any(Number), lastAt: expect.any(Number), saidAt: expect.any(Number) }));
 
     // Another run of the app has no live room for this workspace, only the record.
     await conversations.dispose();
     const saved = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     const named = { id: roomId, agent: 'Claude', status: 'ended' };
-    const ended = { ...named, title: 'Keep the draft', startedAt: expect.any(Number), lastAt: expect.any(Number) };
+    const ended = { ...named, title: 'Keep the draft', startedAt: expect.any(Number), lastAt: expect.any(Number), saidAt: expect.any(Number) };
     const [roomFile] = readdirSync(join(records, 'rooms')).filter((name) => name.endsWith('.json'));
     const record = join(records, 'rooms', roomFile!);
     const written = new Date(2026, 0, 1);

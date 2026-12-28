@@ -273,8 +273,6 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
         <SurpriseCard
           {...shared}
           surprise={surprise}
-          step={surprise.kind === 'chose' ? roads.goals.find((g) => g.id === surprise.goal)?.finished.find((s) => s.id === surprise.items[0]?.id) : undefined}
-          merged={inMain ? surprise.items.every((item) => inMain.has(item.id)) : undefined}
           place={big.indexOf(surprise)}
           of={big.length}
           onWalk={walk}

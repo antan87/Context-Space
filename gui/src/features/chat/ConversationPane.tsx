@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from 'react';
+import { lastSaidAt } from '../../../../src/agent/conversation-summary.js';
 import { isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
@@ -20,6 +21,7 @@ import { droppedFiles, madeFiles } from './chatFiles.js';
 import { groupWork } from './chatWork.js';
 import { useIsListed, useShowConversation } from './conversationList.js';
 import { conversationAvailability } from './conversationViewState.js';
+import { GoalReachedCard } from './GoalReachedCard.js';
 import type { JoinOptions } from './HarnessPopout.js';
 import { AgentPicker } from './pane/AgentPicker.js';
 import { ChatEnd } from './pane/ChatEnd.js';
@@ -356,6 +358,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                   <EmptyRoomLauncher {...launcher} />
                 </div>
               )}
+              {snapshot && !archived && <GoalReachedCard workspaceId={id} active={active} busy={snapshot.status === 'working'} saidAt={lastSaidAt(snapshot)} onNotDone={() => composer.current?.focus()} />}
               {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
               {connected && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {room.name}…</p>}
               {connected && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} />}

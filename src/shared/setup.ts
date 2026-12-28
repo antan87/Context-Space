@@ -197,8 +197,16 @@ export interface WorkflowTemplate {
 
 export interface TerminalInfo { id: string; workspace: string; target: string; label: string; cwd: string; sessionId?: string; startedAt: string; state: 'running' | 'exited'; exitCode?: number; exitedAt?: string }
 
-/** A running terminal as the app-wide list shows it: where it is, whether a window shows it, when it last printed and, with no window, when it stops. */
-export interface RunningTerminal extends TerminalInfo { attached: boolean; lastOutputAt?: string; stopsAt?: string }
+/** A running terminal as the app-wide list shows it: where it is, whether a window shows it, when it last printed or worked and, with no window, when it stops. */
+export interface RunningTerminal extends TerminalInfo {
+  attached: boolean;
+  lastOutputAt?: string;
+  /** When this terminal last did real work (prompt submitted or output after a prompt). */
+  lastWorkAt?: string;
+  /** True when a CLI terminal was started without a prompt and has received no submitted prompt yet. */
+  idleStart?: boolean;
+  stopsAt?: string;
+}
 
 /** One step of making a workspace, as the page follows it. */
 export interface CreationStep {

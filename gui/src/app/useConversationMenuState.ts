@@ -3,11 +3,14 @@ import { conversationPath } from '../features/chat/useConversationView.js';
 import { conversationDraftState, subscribeToDrafts } from '../features/chat/conversationDrafts.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
+import { asksToShip } from '../../../src/agent/asks-to-ship.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 
 const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question', reply: 'Question' } as const;
-export type ConversationState = typeof WAITING[keyof typeof WAITING] | 'Running' | 'Unsent';
+/** The work is done and stands still for a yes. */
+export const SHIP = 'Asks to push, merge or release';
+export type ConversationState = typeof WAITING[keyof typeof WAITING] | typeof SHIP | 'Running' | 'Unsent';
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
 export const conversationSummaryQuery = (branchName: string) => ({
@@ -31,8 +34,8 @@ export const useUnsentDrafts = (draftKey: string) => useSyncExternalStore(subscr
     .map(([id]) => id).join('\n'), () => '');
 
 /** The one thing to say about a conversation: what it waits for, that it runs, or that a message was not sent. */
-export function conversationStatus(chat: Partial<Pick<ConversationSummary, 'status' | 'waitingFor' | 'otherRunning'>> | null | undefined, unsent: boolean) {
-  const status: ConversationState | undefined = chat?.waitingFor ? WAITING[chat.waitingFor]
+export function conversationStatus(chat: Partial<Pick<ConversationSummary, 'status' | 'waitingFor' | 'asks' | 'otherRunning'>> | null | undefined, unsent: boolean) {
+  const status: ConversationState | undefined = chat?.waitingFor ? (WAITING[chat.waitingFor] === 'Question' && asksToShip(chat.asks) ? SHIP : WAITING[chat.waitingFor])
     : chat?.otherRunning || chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
       : unsent ? 'Unsent' : undefined;
   return { status, waiting: Boolean(chat?.waitingFor) };

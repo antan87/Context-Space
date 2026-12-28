@@ -156,12 +156,12 @@ describe('what counts as a surprise', () => {
     expect(look(db).surprises).toMatchObject([{ kind: 'moved', size: 'big', why: 'Docs come first' }]);
   });
 
-  it('a choice made for the person is a surprise only when an agent finished the step with it', async () => {
+  it('a choice made while doing a step is told with the step and asks for nothing', async () => {
     const { db } = await seeded(PLAN);
     await claude(db, { op: 'tick', id: idOf(db, 'Write the CSV writer'), chose: 'Semicolons, because Excel here wants them', notTried: 'Files over 1 GB' });
     const view = look(db);
-    expect(view.surprises).toMatchObject([{ kind: 'chose', size: 'big', after: 'Semicolons, because Excel here wants them', back: null }]);
-    expect(goal(view, 'Reports export to CSV').finished[0]).toMatchObject({ notTried: 'Files over 1 GB' });
+    expect(view.surprises).toEqual([]);
+    expect(goal(view, 'Reports export to CSV').finished[0]).toMatchObject({ chose: 'Semicolons, because Excel here wants them', notTried: 'Files over 1 GB' });
   });
 
   it('steps added before work starts are the plan; later ones are small surprises, together, unless someone asked for them', async () => {

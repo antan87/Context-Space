@@ -5,6 +5,7 @@ import type { WorkspaceSection } from '../../features/workspace-shell/destinatio
 import { boardOverviewRequests, useCodeWindowOpen } from '../../features/workspace-shell/openRequests.js';
 import { useAddRepo } from '../../features/workspace-shell/useAddRepo.js';
 import type { RememberBoardPlace } from '../../features/workspace-shell/useWorkspacePlaces.js';
+import { PageLookingIcon } from '../../app/OnlyLooking.js';
 import { WorkspaceHeader } from '../../features/workspace-shell/WorkspaceHeader.js';
 import type { WorktreeTitleOverride } from '../../features/worktrees/worktreeStore.js';
 import { perfMark } from '../../lib/perfMarks.js';
@@ -88,6 +89,7 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
         nowLine={section === 'board'}
         workspaceId={id}
         title={title}
+        titleMark={!archived && <PageLookingIcon workspace={workspace} workspaces={workspaces} />}
         branchName={title !== id ? id : undefined}
         mode={workspace.mode ?? 'worktree'}
         repoCount={workspace.repos.length}

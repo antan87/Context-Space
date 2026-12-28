@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { summarizeConversation } from './conversation-summary.js';
-import type { ConversationListItem, ConversationSummary } from './conversation-summary.js';
+import type { ConversationListItem, ConversationSummary, WorkSummary } from './conversation-summary.js';
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
@@ -152,6 +152,9 @@ export class Conversations {
     this.agentTalk.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
   }
 
+  /** Hears when the person's message is given to an agent. */
+  onPersonWrote?: (cwd: string) => void;
+
   constructor(
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
     private readonly cancelTimeout = CANCEL_TIMEOUT,
@@ -180,6 +183,7 @@ export class Conversations {
       save: (cwd, room) => this.writeRoomRecord(cwd, room),
       trySave: (cwd, room) => this.tryWriteRoomRecord(cwd, room),
       changed: (cwd, room) => this.publish(cwd, room),
+      personWrote: (cwd) => this.onPersonWrote?.(cwd),
       goOn: (cwd, room) => this.goOn(cwd, room),
       send: (cwd, room, text, options) => this.send(cwd, room.id, text, options),
       startTurn: (...turn) => this.turns.start(...turn),
@@ -316,13 +320,42 @@ export class Conversations {
     return this.outputs.read(cwd, entryId);
   }
 
-  /** What a list says about the conversation the workspace shows. */
-  summary(cwd: string): ConversationSummary | null {
-    const live = this.rooms.get(cwd);
-    const summary = live ? summarizeConversation(live.snapshot)
+  private shownSummary(cwd: string, live = this.rooms.get(cwd)): ConversationSummary | null {
+    return live ? summarizeConversation(live.snapshot)
       : this.savedPart(this.savedSummaries, summarizeConversation, cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
+  }
+
+  /** What a list says about the conversation the workspace shows, plus the newest AI work across all its conversations. */
+  summary(cwd: string): WorkSummary | null {
+    const live = this.rooms.get(cwd);
+    const summary = this.shownSummary(cwd, live);
     const otherRunning = this.rooms.of(cwd).some((room) => room !== live && isRoomBusy(room));
-    return summary && otherRunning ? { ...summary, otherRunning } : summary;
+    let latestChatAt = summary?.lastAt ?? 0;
+    let saidAt = summary?.saidAt ?? 0;
+    const add = (chat: ConversationSummary | null) => {
+      latestChatAt = Math.max(latestChatAt, chat?.lastAt ?? 0);
+      saidAt = Math.max(saidAt, chat?.saidAt ?? 0);
+    };
+    for (const room of this.rooms.of(cwd)) add(summarizeConversation(room.snapshot));
+    for (const file of this.records.savedRoomFiles(cwd)) {
+      add(this.savedPart(this.savedSummaries, summarizeConversation, file, [file], () => this.records.snapshotIn(file)));
+    }
+    if (summary) {
+      return {
+        ...summary,
+        ...(otherRunning ? { otherRunning: true as const } : {}),
+        ...(latestChatAt > (summary.lastAt ?? 0) ? { workedAt: latestChatAt } : {}),
+        ...(saidAt ? { saidAt } : {}),
+      };
+    }
+    if (latestChatAt > 0 || otherRunning) {
+      return {
+        ...(otherRunning ? { otherRunning: true as const } : {}),
+        ...(latestChatAt > 0 ? { workedAt: latestChatAt } : {}),
+        ...(saidAt ? { saidAt } : {}),
+      };
+    }
+    return null;
   }
 
   /** Every conversation of the workspace, open or saved, the one started last first. */
@@ -332,7 +365,7 @@ export class Conversations {
       const saved = this.savedPart(this.savedSummaries, summarizeConversation, file, [file], () => this.records.snapshotIn(file));
       if (saved && !items.has(saved.id)) items.set(saved.id, saved);
     }
-    const shown = this.summary(cwd);
+    const shown = this.shownSummary(cwd);
     if (shown) items.set(shown.id, { ...shown, otherRunning: undefined });
     for (const room of this.rooms.of(cwd)) items.set(room.id, summarizeConversation(room.snapshot));
     return [...items.values()]

@@ -59,8 +59,13 @@ test.beforeEach(async ({ page }) => {
 test('opens the current destinations and renders plan, artifact and connection counts', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByText('Keep the half-written message', { exact: true })).toBeVisible();
-  await expect(menu.getByText('Question', { exact: true })).toBeVisible();
+  // One conversation needs no list: its button says what it waits for, and names it in the tooltip.
+  const conversation = menu.getByRole('button', { name: 'Conversation', exact: true });
+  await expect(conversation).toContainText('Question');
+  await expect(conversation).toHaveAttribute('title', /^Keep the half-written message\n/);
+  await expect(menu.getByRole('list', { name: 'Conversations' })).toHaveCount(0);
+  await menu.getByRole('link', { name: 'Plan 1 of 2' }).hover();
+  await expect(page.locator('[data-slot="tooltip-popup"]')).toHaveText('Plan 1 of 2');
   await expect(menu.getByRole('link', { name: 'Plan 1 of 2' })).toBeVisible();
   await expect(menu.getByRole('link', { name: 'Artifacts 3' })).toBeVisible();
   await expect(menu.getByRole('link', { name: 'Skills', exact: true })).toBeVisible();
@@ -257,43 +262,123 @@ test('All work is addressable and shows one row per workspace with conversation,
   await expect(page).toHaveURL(/#\/workspaces\/alpha\/board\?area=/);
 });
 
-test('the menu shows which other workspaces wait, work or have stopped, and can show only those', async ({ page }) => {
+test('the menu groups workspaces by real AI work, folds older work away, and never promotes visits', async ({ page }) => {
   const now = Date.now();
-  const names = ['Waits', 'Works', 'Stopped long ago', 'Never started'];
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const todayAt = Math.max(todayStart.getTime() + 1000, now - 5 * 60_000);
+  const weekAt = todayStart.getTime() - 2 * 86_400_000;
+  const olderAt = todayStart.getTime() - 10 * 86_400_000;
+  const names = ['Waits', 'Works', 'Week ago', 'Older', 'Never started', 'Asked long ago'];
   await page.route('**/api/workspaces', route => route.fulfill({ json: [alpha, ...names.map((name, index) => workspace(`w${index}`, name))] }));
   const chat = { id: 'c', title: 'c', agent: 'Claude' };
   await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: {
-    w0: { ...chat, status: 'working', waitingFor: 'question', lastAt: now - 5 * 60_000 },
+    w0: { ...chat, status: 'working', waitingFor: 'question', lastAt: todayAt },
     w1: { ...chat, status: 'working', lastAt: now },
-    w2: { ...chat, status: 'ended', lastAt: now - 3 * 3_600_000 },
+    w2: { ...chat, status: 'ended', lastAt: weekAt },
+    w3: { ...chat, status: 'ended', lastAt: olderAt },
+    w5: { ...chat, status: 'ready', waitingFor: 'reply', asks: 'Which one?', lastAt: olderAt },
   } }));
   await page.goto('/#/workspaces/alpha/overview');
-  const others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
-  await expect(others.getByRole('link', { name: 'Waits' })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
-  await expect(others.getByRole('link', { name: 'Works' })).toHaveText(/Running$/);
-  await expect(others.getByRole('link', { name: 'Stopped long ago' })).toHaveText(/3 hStopped, 3 hours ago$/);
-  await expect(others.getByRole('link', { name: 'Never started' })).toHaveText('Never started');
+  const list = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  await expect(list).toContainText('Worked on today');
+  // Folded away it still shows what waits there: Asked long ago, and the open workspace, whose plan question has no date.
+  await expect(list.getByRole('button', { name: 'Other workspaces, 4, 2 waiting for you' })).toBeVisible();
+  await expect(list).toContainText('Previous 6 days');
+  const fold = list.getByRole('button', { name: /Other workspaces/ });
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(list.getByRole('link', { name: 'Waits' })).toContainText(/Waiting for you/);
+  await expect(list.getByRole('link', { name: 'Works' })).toHaveText(/Running$/);
+  await expect(list.getByRole('link', { name: 'Week ago' })).toHaveText(/Stopped/);
+  await expect(list.getByRole('link', { name: 'Older' })).toHaveCount(0);
+  await expect(list.getByRole('link', { name: 'Never started' })).toHaveCount(0);
 
-  const only = page.getByRole('group', { name: 'Show only' });
-  await expect(only.getByRole('button')).toHaveText(['Active', /1$/, /1$/, /1$/]);
-  await only.getByRole('button', { name: 'Stopped: 1' }).click();
-  await expect(others.getByRole('link')).toHaveCount(1);
-  await only.getByRole('button', { name: 'Stopped: 1' }).click();
-  await expect(others.getByRole('link')).toHaveCount(4);
+  // Unfolding shows older and never-started workspaces quietly, and visiting one never promotes it to today.
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('link', { name: 'Older' })).toHaveText('Older');
+  await expect(list.getByRole('link', { name: alpha.name })).toHaveAttribute('aria-current', 'page');
+  await list.getByRole('link', { name: 'Never started' }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/w4(\/|$)/);
+  const visitedList = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  const visitedTodayText = await visitedList.evaluate(node => {
+    const html = node.textContent ?? '';
+    const start = html.indexOf('Worked on today');
+    const end = html.indexOf('Previous 6 days');
+    return html.slice(start, end);
+  });
+  expect(visitedTodayText).not.toContain('Never started');
+  await expect(visitedList.getByRole('link', { name: 'Never started' })).toHaveAttribute('aria-current', 'page');
+});
 
-  // Active is what waits and what works, and it is still chosen after a reload.
-  await only.getByRole('button', { name: 'Active' }).click();
-  await expect(others.getByRole('link')).toHaveCount(2);
-  await page.reload();
-  await expect(only.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(others.getByRole('link')).toHaveCount(2);
+test('a workspace that is only opened shows an eye and the way back to where the person last wrote', async ({ page }) => {
+  const said = (at: number, agentAt = at) => ({ agent: 'claude', agentName: 'Claude', status: 'ready',
+    entries: [{ kind: 'user', text: 'Go' }, { kind: 'agent', text: 'Done.' }], room: { entryMeta: [{ createdAt: at }, { createdAt: agentAt }] } });
+  // The agent of the open workspace said the newest words, and the person wrote to the other one last.
+  await chatIn(page, 'alpha', { id: 'alpha-chat', ...said(Date.now() - 3 * 3_600_000, Date.now()) });
+  await chatIn(page, 'beta', { id: 'beta-chat', ...said(Date.now() - 3_600_000) });
+  await page.goto('/#/workspaces/alpha/overview');
+  const menu = await openWorkspaceMenu(page);
+  const list = menu.getByRole('region', { name: 'Workspaces' });
+  await expect(list.getByRole('link', { name: alpha.name }).getByRole('img', { name: 'Only looking' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('img', { name: 'Only looking' })).toBeVisible();
+  await menu.getByRole('link', { name: `Back to ${beta.name}` }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/beta(\/|$)/);
+  await expect(list.getByRole('link', { name: beta.name })).toHaveAttribute('aria-current', 'page');
+  await expect(menu.getByRole('link', { name: /^Back to/ })).toHaveCount(0);
+  await expect(page.getByRole('img', { name: 'Only looking' })).toHaveCount(0);
+});
 
-  // With nothing active the choice stays, and says how to see the rest.
-  await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: {} }));
-  await page.reload();
-  await expect(others).toContainText('Nothing waits for you or works now');
-  await others.getByRole('button', { name: 'Show all 4' }).click();
-  await expect(others.getByRole('link')).toHaveCount(4);
+test('a goal that is reached shows a check, and only the person archives or takes it back', async ({ page }) => {
+  const said = Date.now() - 3_600_000;
+  const done = { agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null,
+    entries: [{ kind: 'user', text: 'Go' }, { kind: 'agent', text: 'Done.' }], room: { entryMeta: [{ createdAt: said }, { createdAt: said + 60_000 }] } };
+  await chatIn(page, 'alpha', { id: 'alpha-chat', ...done });
+  await chatIn(page, 'beta', { id: 'beta-chat', ...done });
+  const goal = { summary: 'The export works and is merged.', caveats: 'Not tried on Windows.', by: 'claude', at: new Date(said + 60_000).toISOString() };
+  const nothing = { questions: [], proposals: [], closedByAi: [], failedChecks: [] };
+  let takenBack = false;
+  await page.route('**/api/needs-you?*', route => route.fulfill({ json: { workspaces: [
+    { workspaceId: 'alpha', ...nothing, ...(takenBack ? {} : { goal }) }, { workspaceId: 'beta', ...nothing, goal },
+  ].filter(({ workspaceId }) => decodeURIComponent(route.request().url()).includes(workspaceId)) } }));
+  await page.route('**/api/workspace/alpha/goal-reached', route => {
+    expect(route.request().method()).toBe('DELETE');
+    takenBack = true;
+    return route.fulfill({ json: { ok: true } });
+  });
+  const archived: unknown[] = [];
+  await page.route('**/api/workspace/*/archive', route => {
+    archived.push(route.request().postDataJSON().dryRun);
+    return route.fulfill({ json: { workspaceId: 'beta', alreadyArchived: false, archived: false, ready: true, repos: [], blockers: [], kept: [], notes: [], errors: [], branches: [] } });
+  });
+  await page.goto('/#/workspaces/alpha/chat');
+  const list = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  const row = list.getByRole('link', { name: beta.name });
+  await expect(row).toContainText('Goal reached');
+  await expect(row).toHaveAttribute('title', /\nThe export works and is merged\.\n/);
+
+  // The row offers Archive when it is pointed at. It asks first, and nothing is archived before the answer.
+  const archive = list.getByRole('button', { name: `Archive ${beta.name}` });
+  await expect(archive).toHaveCSS('opacity', '0');
+  await row.hover();
+  await expect(archive).toHaveCSS('opacity', '1');
+  await archive.click();
+  const dialog = page.getByRole('dialog', { name: 'Archive workspace' });
+  await expect(dialog).toContainText('beta');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(archived.every(dryRun => dryRun === true)).toBe(true);
+
+  const card = page.getByRole('region', { name: 'Goal reached' });
+  await expect(card).toContainText('The export works and is merged.');
+  await expect(card).toContainText('Not tried on Windows.');
+  await card.getByRole('button', { name: 'Archive' }).click();
+  await expect(dialog).toContainText('alpha');
+  await page.keyboard.press('Escape');
+  await card.getByRole('button', { name: 'Not done yet' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
+  await expect(list.getByRole('link', { name: alpha.name })).toContainText('Stopped');
 });
 
 test("a question in an agent's last answer waits for you in the menu and at the top, here and elsewhere", async ({ page }, testInfo) => {
@@ -304,9 +389,10 @@ test("a question in an agent's last answer waits for you in the menu and at the 
     entries: [{ kind: 'user', text: 'Draw the export' }, { kind: 'agent', text: 'It is drawn.\n\n**Should I build it?**' }] });
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByRole('list', { name: 'Conversations' }).getByRole('button', { name: /Draw the export/ })).toContainText('Question');
-  await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
-  await expect(page.getByRole('button', { name: 'Waiting for you: 1' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Conversation', exact: true })).toContainText('Question');
+  await expect(menu.getByRole('link', { name: beta.name, exact: true })).toHaveText(/5 minAsks to push, merge or release, 5 minutes ago$/);
+  await expect(menu.getByRole('link', { name: beta.name, exact: true })).toHaveAttribute('title', /\nShould I merge pull request #688\?\n/);
+  await expect(page.getByRole('banner').getByRole('button', { name: /Waiting for you.*2 workspaces/ })).toBeVisible();
 
   await page.getByRole('banner').getByRole('button', { name: /^Waiting for you/ }).click();
   const waiting = page.getByRole('dialog', { name: 'Waiting for you' });
@@ -360,7 +446,9 @@ test('the footer shows the repo identities when they fit and folds to a disclosu
 
 test('Alt J returns to the previous work and its last address', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/overview');
-  await (await openWorkspaceMenu(page)).getByRole('link', { name: beta.name, exact: true }).click();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('button', { name: /Other workspaces/ }).click();
+  await menu.getByRole('link', { name: beta.name, exact: true }).click();
   await expect(page).toHaveURL(/\/beta$/);
   const skills = (await openWorkspaceMenu(page)).getByRole('link', { name: 'Skills', exact: true })
     .and(page.locator('[href="#/workspaces/beta/skills"]'));
@@ -444,6 +532,7 @@ test('Back from another workspace does not move focus to All work', async ({ pag
   await openAllWork(page);
   await page.goBack();
   await expect(opener).toBeFocused();
+  await menu.getByRole('button', { name: /Other workspaces/ }).click();
   await menu.getByRole('link', { name: beta.name, exact: true }).click();
   await expect(page).toHaveURL(/\/workspaces\/beta(\/|$)/);
   // The workspace page may take focus a moment later, so record every focus move after Back, not only the last.
@@ -565,10 +654,11 @@ test('Waiting for you counts workspaces, keeps the draft and scroll position, an
   await page.goto('/#/workspaces/alpha/chat');
   const draft = page.getByRole('textbox', { name: 'Message', exact: true });
   await draft.fill('Keep this draft');
-  const list = page.getByRole('region', { name: 'Other workspaces' });
-  await expect(list.getByRole('link')).toHaveCount(25);
-  await list.evaluate(node => { node.scrollTop = 470; });
   const menu = workspaceMenu(page);
+  const list = menu.getByRole('region', { name: 'Workspaces' });
+  await list.getByRole('button', { name: /Other workspaces/ }).click();
+  await expect(list.getByRole('link')).toHaveCount(26);
+  expect(await list.evaluate(node => (node.scrollTop = 150, node.scrollTop))).toBe(150);
   await expect(menu.getByRole('button', { name: 'Review', exact: true })).toBeInViewport();
   await expect(menu.getByRole('link', { name: 'Pull requests' })).toBeInViewport();
   const waiting = page.getByRole('button', { name: /Waiting for you.*2 workspaces/ });
@@ -587,7 +677,7 @@ test('Waiting for you counts workspaces, keeps the draft and scroll position, an
   await page.keyboard.press('Escape');
   await expect(waiting).toBeFocused();
   await expect(draft).toHaveValue('Keep this draft');
-  expect(await list.evaluate(node => node.scrollTop)).toBe(470);
+  expect(await list.evaluate(node => node.scrollTop)).toBe(150);
   await expect(page).toHaveURL(/alpha\/chat$/);
 });
 

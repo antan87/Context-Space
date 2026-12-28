@@ -115,6 +115,8 @@ export class ConversationTurns {
       },
     );
 
+    this.chat.personWrote(cwd);
+
     if (targets.length === 1) {
       this.start(cwd, room, targets[0]!, text, userMeta.entryId, undefined, undefined, files);
     } else if (turnMode === 'parallel') {

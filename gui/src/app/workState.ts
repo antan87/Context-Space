@@ -2,27 +2,57 @@
  * What goes on in a workspace that is not open, in one word and since when: the menu shows it so a person sees where to
  * look first. Pure, so the rules can be tested without a page.
  */
-import { conversationStatus, type ConversationState } from './useConversationMenuState.js';
+import { asksToShip } from '../../../src/agent/asks-to-ship.js';
+import { conversationStatus, SHIP, type ConversationState } from './useConversationMenuState.js';
+import type { WaitsFor } from './waitingWork.js';
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
+import type { GoalReached } from '../../../src/shared/plan.js';
 import type { RunningTerminal } from '../features/terminal/client.js';
 import { workingIn } from '../features/chat/liveSessions.js';
 
-export type WorkGroup = 'needs' | 'working' | 'stopped';
+export type WorkGroup = 'needs' | 'working' | 'done' | 'stopped';
 export interface WorkState {
   group: WorkGroup;
-  icon: ConversationState | 'Stopped';
+  icon: ConversationState | 'Goal reached' | 'Stopped';
   /** Since when it waits or is still (ms). Not said of one that works. */
   since?: number;
+  /** The question that waits for the person. */
+  asks?: string;
+  /** What an AI says it reached. */
+  reached?: string;
+  /** When this workspace last had real AI messages or AI work (ms). */
+  lastWorkAt?: number;
 }
 
-/** What waits for the person comes first, then what runs. "Stopped" is an AI that worked here and does not now. */
-export function workState(work: WorkSummary | null | undefined, terminals: readonly RunningTerminal[], waitsSince: number | undefined, now: number): WorkState | undefined {
+/** When a running terminal last did real work; idle starts without a submitted prompt return 0. */
+export function terminalWorkAt(terminal: RunningTerminal): number {
+  if (terminal.idleStart) return 0;
+  return Date.parse(terminal.lastWorkAt ?? terminal.lastOutputAt ?? '') || 0;
+}
+
+/** What waits for the person comes first, then what runs, then a goal that is reached. "Stopped" is an AI that worked here and does not now. */
+export function workState(work: WorkSummary | null | undefined, terminals: readonly RunningTerminal[], waits: WaitsFor | undefined, now: number, goal?: GoalReached): WorkState | undefined {
   const { status, waiting } = conversationStatus(work, false);
-  if (waiting || waitsSince !== undefined) return { group: 'needs', icon: waiting ? status! : 'Question', since: waitsSince || work?.lastAt };
+  const last = Math.max(work?.workedAt ?? 0, work?.lastAt ?? 0, work?.cliAt ?? 0, ...terminals.map(terminalWorkAt));
+  if (waiting || waits) {
+    // A command or a sign-in stops the agent now, so it goes before a question.
+    const question = !waiting || status === 'Question' || status === SHIP;
+    const asks = !question ? undefined : status === SHIP ? work?.asks : waits?.asks ?? work?.asks;
+    const icon = !question ? status! : asksToShip(asks) ? SHIP : 'Question';
+    const since = waits?.since || work?.lastAt || work?.workedAt;
+    // A question without a date is no sign of work today.
+    return { group: 'needs', icon, since, ...(asks ? { asks } : {}), lastWorkAt: Math.max(waits?.since ?? 0, last) };
+  }
   const workspace = terminals[0]?.workspace;
-  if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) return { group: 'working', icon: 'Running' };
-  const last = Math.max(work?.lastAt ?? 0, work?.cliAt ?? 0, ...terminals.map((terminal) => Date.parse(terminal.lastOutputAt ?? '') || 0));
-  return last ? { group: 'stopped', icon: 'Stopped', since: last } : undefined;
+  if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) {
+    return { group: 'working', icon: 'Running', lastWorkAt: Math.max(now, last) };
+  }
+  const reachedAt = goal && Date.parse(goal.at);
+  // A message after the report means that the work goes on.
+  if (goal && reachedAt && reachedAt >= (work?.saidAt ?? 0)) {
+    return { group: 'done', icon: 'Goal reached', reached: goal.summary, since: reachedAt, lastWorkAt: Math.max(reachedAt, last) };
+  }
+  return last ? { group: 'stopped', icon: 'Stopped', since: last, lastWorkAt: last } : undefined;
 }
 
 const STEPS = [[60, 'min', 'minute'], [24, 'h', 'hour'], [7, 'd', 'day'], [Infinity, 'w', 'week']] as const;
