@@ -2,7 +2,9 @@
  * What goes on in a workspace that is not open, in one word and since when: the menu shows it so a person sees where to
  * look first. Pure, so the rules can be tested without a page.
  */
-import { conversationStatus, type ConversationState } from './useConversationMenuState.js';
+import { asksToShip } from '../../../src/agent/asks-to-ship.js';
+import { conversationStatus, SHIP, type ConversationState } from './useConversationMenuState.js';
+import type { WaitsFor } from './waitingWork.js';
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import type { RunningTerminal } from '../features/terminal/client.js';
 import { workingIn } from '../features/chat/liveSessions.js';
@@ -13,6 +15,8 @@ export interface WorkState {
   icon: ConversationState | 'Stopped';
   /** Since when it waits or is still (ms). Not said of one that works. */
   since?: number;
+  /** The question that waits for the person. */
+  asks?: string;
   /** When this workspace last had real AI messages or AI work (ms). */
   lastWorkAt?: number;
 }
@@ -24,13 +28,17 @@ export function terminalWorkAt(terminal: RunningTerminal): number {
 }
 
 /** What waits for the person comes first, then what runs. "Stopped" is an AI that worked here and does not now. */
-export function workState(work: WorkSummary | null | undefined, terminals: readonly RunningTerminal[], waitsSince: number | undefined, now: number): WorkState | undefined {
+export function workState(work: WorkSummary | null | undefined, terminals: readonly RunningTerminal[], waits: WaitsFor | undefined, now: number): WorkState | undefined {
   const { status, waiting } = conversationStatus(work, false);
   const last = Math.max(work?.workedAt ?? 0, work?.lastAt ?? 0, work?.cliAt ?? 0, ...terminals.map(terminalWorkAt));
-  if (waiting || waitsSince !== undefined) {
-    const since = waitsSince || work?.lastAt || work?.workedAt;
+  if (waiting || waits) {
+    // A command or a sign-in stops the agent now, so it goes before a question.
+    const question = !waiting || status === 'Question' || status === SHIP;
+    const asks = !question ? undefined : status === SHIP ? work?.asks : waits?.asks ?? work?.asks;
+    const icon = !question ? status! : asksToShip(asks) ? SHIP : 'Question';
+    const since = waits?.since || work?.lastAt || work?.workedAt;
     // A question without a date is no sign of work today.
-    return { group: 'needs', icon: waiting ? status! : 'Question', since, lastWorkAt: Math.max(waitsSince ?? 0, last) };
+    return { group: 'needs', icon, since, ...(asks ? { asks } : {}), lastWorkAt: Math.max(waits?.since ?? 0, last) };
   }
   const workspace = terminals[0]?.workspace;
   if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) {

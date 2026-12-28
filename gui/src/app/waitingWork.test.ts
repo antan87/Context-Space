@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { waitingWork } from './waitingWork.js';
+import { waitingWork, waitsText } from './waitingWork.js';
 import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import type { Feature } from '../types.js';
 
@@ -23,6 +23,13 @@ describe('Waiting for you', () => {
       timestamp: `2026-10-12T10:0${minute}:00Z` });
     const items = waitingWork([alpha], [summary], [ask('Format?', 0), ask('Which port?', 1), ask('Delete it?', 2)], []);
     expect(items.map(item => [item.kind, item.text])).toEqual([['plan', 'Format?'], ['cli', 'Which port?'], ['cli', 'Delete it?']]);
+  });
+  it('says what each workspace waits for: a merge before another question, and never the name of a request', () => {
+    const cli = { workspaceId: 'alpha', message: 'May I merge it into main?', timestamp: '2026-10-12T10:05:00Z', id: 'r', harness: 'codex' };
+    const command = { ...prompt, kind: 'permission' as const, text: 'Permission request' };
+    expect(JSON.parse(waitsText(waitingWork([alpha, beta], [summary], [cli], [command])))).toEqual({
+      alpha: { since: Date.parse(at), asks: 'May I merge it into main?' }, beta: { since: prompt.at } });
+    expect(JSON.parse(waitsText(waitingWork([alpha, beta], [summary], [], [prompt])))).toMatchObject({ alpha: { asks: 'Format?' }, beta: { asks: 'Which files?' } });
   });
   it('lists the terminal question once its plan answer is saved, because the agent still waits', () => {
     const cli = { workspaceId: 'alpha', message: 'Format?', timestamp: at, id: 'r', harness: 'codex' };

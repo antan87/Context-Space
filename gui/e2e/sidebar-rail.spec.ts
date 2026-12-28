@@ -315,7 +315,8 @@ test("a question in an agent's last answer waits for you in the menu and at the 
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
   await expect(menu.getByRole('list', { name: 'Conversations' }).getByRole('button', { name: /Draw the export/ })).toContainText('Question');
-  await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
+  await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minAsks to push, merge or release, 5 minutes ago$/);
+  await expect(menu.getByRole('link', { name: beta.name })).toHaveAttribute('title', /\nShould I merge pull request #688\?\n/);
   await expect(page.getByRole('banner').getByRole('button', { name: /Waiting for you.*2 workspaces/ })).toBeVisible();
 
   await page.getByRole('banner').getByRole('button', { name: /^Waiting for you/ }).click();

@@ -15,7 +15,7 @@ export interface ConversationSummary {
   status: ConversationSnapshot['status'];
   /** The first thing that waits for the person. A `reply` is a question in the agent's last answer, without a card. */
   waitingFor?: 'permission' | 'question' | 'sign-in' | 'reply';
-  /** The question in that answer. */
+  /** The question in that answer, or on the card. */
   asks?: string;
   /** When its first message was written (ms); none before there is one. */
   startedAt?: number;
@@ -60,7 +60,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
     title: first ? conversationTitle(messageTopic(first), agent) : agent,
     agent,
     status: snapshot.status,
-    ...(waiting ? { waitingFor: waiting.kind } : asks ? { waitingFor: 'reply' as const, asks } : {}),
+    ...(waiting ? { waitingFor: waiting.kind, ...(waiting.kind === 'question' ? { asks: waiting.message } : {}) } : asks ? { waitingFor: 'reply' as const, asks } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(lastAt ? { lastAt } : {}),
   };

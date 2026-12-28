@@ -6,6 +6,8 @@ import { activityNotes, useSessionActivity } from '../features/chat/sessionActiv
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import { plainText } from '../lib/plainText.js';
+import type { WorkspaceNeeds } from '../features/overview/needsYou.js';
 import type { RunningTerminal } from '../features/terminal/client.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
@@ -17,6 +19,7 @@ import { MenuState } from './MenuState.js';
 import { useUnsentDrafts } from './useConversationMenuState.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
 import { groupWorkspaces } from './workGroups.js';
+import type { WaitsFor } from './waitingWork.js';
 import { ago, workState, type WorkState } from './workState.js';
 
 const META = 'text-xs text-muted-foreground';
@@ -25,6 +28,12 @@ const FIRST_ROWS = 30;
 const UNKNOWN = 'Could not check what the workspaces do';
 const NO_TERMINALS: RunningTerminal[] = [];
 const GROUP_HEADER = 'sticky top-0 z-10 flex min-h-8 w-full items-center gap-1.5 px-2 pt-1 text-left text-xs font-semibold text-muted-foreground menu-group-header';
+
+/** For a tooltip, on one line. */
+const shorten = (text: string) => {
+  const line = plainText(text).replace(/\s+/g, ' ').trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+};
 
 function mergeWorkSummary(polled: WorkSummary | undefined, live: WorkSummary | null | undefined): WorkSummary | null | undefined {
   if (live === undefined) return polled;
@@ -49,17 +58,17 @@ function mergeWorkSummary(polled: WorkSummary | undefined, live: WorkSummary | n
  * One line per workspace: its name, when an AI last worked there, and an icon for what goes on. It takes plain values,
  * so a row is drawn again only when something in it changed.
  */
-const OtherWorkLink = memo(function OtherWorkLink({ workspace, title, to, place, icon, since, sinceLong, tab, activity, current, quiet, onSelect }: {
+const OtherWorkLink = memo(function OtherWorkLink({ workspace, title, to, place, icon, since, sinceLong, asks, focus, tab, activity, current, quiet, onSelect }: {
   workspace: Feature; title: string; to: string; place: string; icon?: WorkState['icon']; since?: string; sinceLong?: string;
-  tab?: string; activity: string; current: boolean; quiet: boolean; onSelect: () => void;
+  asks?: string; focus?: string; tab?: string; activity: string; current: boolean; quiet: boolean; onSelect: () => void;
 }) {
   const unsent = useUnsentDrafts(workspaceDraftKeys(workspace).current) !== '';
   const shown = unsent && (!icon || icon === 'Stopped') ? 'Unsent' : (quiet && icon === 'Stopped' ? undefined : icon);
   // The age is that of the AI's work, not of the message that was not sent.
   const words = shown === 'Unsent' ? 'Unsent message' : icon && [icon === 'Question' ? 'Waiting for you' : icon, sinceLong].filter(Boolean).join(', ');
   return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-label={title} aria-current={current ? 'page' : undefined}
-    title={[title, words, place].filter(Boolean).join('\n')}
-    aria-description={[words ?? place, activity].filter(Boolean).join(', ')}
+    title={[title, asks, words, focus, place].filter(Boolean).join('\n')}
+    aria-description={[words ?? place, asks, focus, activity].filter(Boolean).join(', ')}
     className={cn(MENU_ROW, current ? 'bg-primary/10 font-semibold text-foreground menu-row-current' : quiet ? 'font-normal text-muted-foreground' : '')}>
     <span className="min-w-0 flex-1 truncate">{title}</span>
     {since && shown !== 'Unsent' && !quiet && <span className={cn(META, 'shrink-0 tabular-nums')}>{since}</span>}
@@ -71,15 +80,16 @@ const OtherWorkLink = memo(function OtherWorkLink({ workspace, title, to, place,
  * All active workspaces grouped by real AI work (never by visits): Worked on today, Previous 6 days, and folded Other
  * workspaces. It takes plain or stable values so words arriving in the open chat do not redraw the whole list.
  */
-export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, current, activeIds, places, customTitles, pathname, waits, liveCurrentSummary, openTabs, attentive, now, onSelect }: {
+export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, current, activeIds, places, customTitles, pathname, waits, needs, liveCurrentSummary, openTabs, attentive, now, onSelect }: {
   workspaces: Feature[];
   current: Feature;
   activeIds: string[];
   places: WorkspacePlaces;
   customTitles?: Record<string, WorktreeTitleOverride>;
   pathname: string;
-  /** What waits for the person, a line for each: since when (ms) and the workspace. */
+  /** What waits for the person: the text of `waitsText`. */
   waits: string;
+  needs?: readonly WorkspaceNeeds[];
   /** The open workspace's live conversation summary, when loaded. */
   liveCurrentSummary?: WorkSummary | null;
   openTabs: string[];
@@ -94,11 +104,7 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
   const referenceNow = Math.max(now, terminalsAt);
   const entries = useMemo(() => workspaces.filter(entry => !entry.archivedAt), [workspaces]);
   const grouped = useMemo(() => {
-    const waitsSince = new Map<string, number>();
-    for (const line of waits ? waits.split('\n') : []) {
-      const space = line.indexOf(' ');
-      if (!waitsSince.has(line.slice(space + 1))) waitsSince.set(line.slice(space + 1), Number(line.slice(0, space)));
-    }
+    const waitsFor = JSON.parse(waits) as Record<string, WaitsFor>;
     const terminalsOf = new Map<string, RunningTerminal[]>();
     for (const terminal of terminals ?? []) {
       if (terminal.target !== 'shell') terminalsOf.set(terminal.workspace, [...terminalsOf.get(terminal.workspace) ?? [], terminal]);
@@ -109,7 +115,7 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
       const state = workState(
         summary,
         terminalsOf.get(entry.branchName) ?? terminalsOf.get(entry.id) ?? NO_TERMINALS,
-        waitsSince.get(entry.branchName),
+        waitsFor[entry.branchName],
         referenceNow,
       );
       return {
@@ -120,6 +126,9 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
     });
     return groupWorkspaces(items, referenceNow);
   }, [entries, current, summaries, liveCurrentSummary, terminals, referenceNow, waits, customTitles]);
+
+  const focusOf = useMemo(() => new Map((needs ?? []).flatMap(({ workspaceId, now: step, current: next }) =>
+    step ? [[workspaceId, `Now: ${shorten(step)}`]] : next ? [[workspaceId, `Next up: ${shorten(next.title)}`]] : [])), [needs]);
 
   const [unfolded, setUnfolded] = useState(false);
   const [limit, setLimit] = useState(FIRST_ROWS);
@@ -134,6 +143,7 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
     const worked = state?.lastWorkAt && state.group !== 'working' ? ago(state.lastWorkAt, referenceNow) : undefined;
     return <OtherWorkLink key={entry.id} workspace={entry} title={title} icon={state?.icon}
       since={worked?.short} sinceLong={age?.long} to={workspaceSwitchPath(entry, pathname, places)}
+      asks={state?.asks && shorten(state.asks)} focus={focusOf.get(entry.branchName) ?? focusOf.get(entry.id)}
       place={workspacePlaceStatus(places.get(entry.branchName), 0, false, now)}
       tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)}
       activity={activityNotes(activity[entry.branchName]).join(', ')}

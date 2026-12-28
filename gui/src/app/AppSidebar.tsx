@@ -45,7 +45,7 @@ import { OtherWorkspaces } from './OtherWorkspaces.js';
 import { WaitingMenu } from './WaitingMenu.js';
 import { UsageMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
-import { waitingWork, useWaitingPrompts } from './waitingWork.js';
+import { waitingWork, waitsText, useWaitingPrompts } from './waitingWork.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
 import { summarizeConversation } from '../../../src/agent/conversation-summary.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
@@ -225,7 +225,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     // The open chat is live here, so an answer that was just given takes its question away at once.
     branch && view.known ? { ...summaries.data, [branch]: conversation } : summaries.data);
   // As text, so that a word in the open chat does not draw the list of workspaces again.
-  const waitsAll = waiting.map(item => `${item.at} ${item.branch}`).join('\n');
+  const waitsAll = waitsText(waiting);
   const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);
 
   function switchBack() {
@@ -377,7 +377,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
-        waits={waitsAll} liveCurrentSummary={branch && view.known ? conversation : undefined} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
+        waits={waitsAll} needs={needs.data?.workspaces} liveCurrentSummary={branch && view.known ? conversation : undefined} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
     </div>
     <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
       {!archived && <button type="button" className={ROW} onClick={showConnections}>

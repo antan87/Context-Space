@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { setActiveStorageProvider } from '../adapters/registry.js';
 import { addToPlan } from '../plan/plan-file.js';
-import { changePlanFile, readPlanFile } from '../plan/plan-file-store.js';
+import { changePlanFile, readPlanFile, setPlanNow } from '../plan/plan-file-store.js';
 import { addChatQuestionToPlan } from '../plan/plan-questions.js';
 import { mutateWorkspaceState } from '../workspace/workspace-state.js';
 import { needsAnything, workspaceNeeds } from './needs-you.js';
@@ -48,6 +48,14 @@ const PLAN = `# Reports
 `;
 
 describe('what needs the user in a workspace', () => {
+  it('says which step is worked on, for a day and while it is open', async () => {
+    await writePlan('# Reports\n\n## Checkpoints\n\n- [ ] Chat docked\n  - [ ] Dock the chat\n  - [ ] Fold the chat\n');
+    expect((await workspaceNeeds('reports', root)).now).toBeUndefined();
+    await setPlanNow(root, 'fold-the-chat', 'claude');
+    expect(await workspaceNeeds('reports', root)).toMatchObject({ now: 'Fold the chat', current: { title: 'Chat docked' } });
+    expect((await workspaceNeeds('reports', root, Date.now() + 25 * 60 * 60_000)).now).toBeUndefined();
+  });
+
   it('lists the decisions that wait, with what they hold up and why, failed checks, and now and next', async () => {
     await writePlan(PLAN);
     await mutateWorkspaceState(root, (state) => { state.planChecks = { 'chat-docked': { canProgress: false, lastVerificationStatus: 'fail', at: '2026-10-16T10:00:00.000Z' } }; });

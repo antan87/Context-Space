@@ -73,6 +73,8 @@ export interface WorkspaceNeeds {
   failedChecks: Array<{ id: string; title: string; at?: string }>;
   /** Checkpoints an AI ticked lately, newest first. */
   closedByAi: Array<{ id: string; title: string; action: string; by: string; at: string; note?: string }>;
+  /** The open step someone said they work on, in the last day. */
+  now?: string;
   /** The checkpoint being worked on, and the one after it. */
   current?: { id: string; title: string };
   next?: { id: string; title: string; waitsFor: string[] };

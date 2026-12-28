@@ -12,7 +12,7 @@ describe('what goes on in a workspace', () => {
   it('puts what waits for the person before what runs', () => {
     expect(workState(chat({ status: 'working', waitingFor: 'permission' }), [terminal(NOW)], undefined, NOW)).toEqual({ group: 'needs', icon: 'Command request', since: minutes(5), lastWorkAt: NOW });
     expect(workState(chat({ waitingFor: 'reply' }), [], undefined, NOW)).toEqual({ group: 'needs', icon: 'Question', since: minutes(5), lastWorkAt: minutes(5) });
-    expect(workState(chat({ status: 'working' }), [], minutes(9), NOW)).toEqual({ group: 'needs', icon: 'Question', since: minutes(9), lastWorkAt: minutes(5) });
+    expect(workState(chat({ status: 'working' }), [], { since: minutes(9) }, NOW)).toEqual({ group: 'needs', icon: 'Question', since: minutes(9), lastWorkAt: minutes(5) });
   });
 
   it('runs while a chat, another chat or a terminal is at work', () => {
@@ -41,9 +41,26 @@ describe('what goes on in a workspace', () => {
     expect(terminalWorkAt(terminal(NOW - 5000, { lastWorkAt: new Date(minutes(3)).toISOString() }))).toBe(minutes(3));
   });
 
+  it('tells a question to push, merge or release from any other, wherever it was asked', () => {
+    const ship = 'Asks to push, merge or release';
+    const merge = 'May I merge #702 into main?';
+    expect(workState(chat({ waitingFor: 'reply', asks: merge }), [], undefined, NOW)).toMatchObject({ group: 'needs', icon: ship, asks: merge });
+    expect(workState(chat({ waitingFor: 'question', asks: merge }), [], undefined, NOW)?.icon).toBe(ship);
+    // From a terminal or the plan, also while the chat asks something else.
+    expect(workState(null, [], { since: minutes(1), asks: merge }, NOW)).toMatchObject({ icon: ship, asks: merge });
+    expect(workState(chat({ waitingFor: 'reply', asks: 'Which one?' }), [], { since: minutes(1), asks: merge }, NOW)?.icon).toBe(ship);
+    expect(workState(chat({ waitingFor: 'reply', asks: 'Which one?' }), [], undefined, NOW)).toMatchObject({ icon: 'Question', asks: 'Which one?' });
+    // The icon and the question always belong together.
+    expect(workState(chat({ waitingFor: 'reply', asks: merge }), [], { since: minutes(1), asks: 'Which one?' }, NOW)).toMatchObject({ icon: ship, asks: merge });
+    // A command stops the agent now, so it keeps its own icon.
+    expect(workState(chat({ waitingFor: 'permission' }), [], { since: minutes(1), asks: merge }, NOW)?.icon).toBe('Command request');
+    // It works again once it has its answer.
+    expect(workState(chat({ status: 'working' }), [], undefined, NOW)?.icon).toBe('Running');
+  });
+
   it('does not take a question without a date for work', () => {
-    expect(workState(null, [], 0, NOW)).toMatchObject({ group: 'needs', icon: 'Question', lastWorkAt: 0 });
-    expect(workState(chat({ lastAt: minutes(9000) }), [], 0, NOW)).toMatchObject({ group: 'needs', lastWorkAt: minutes(9000) });
+    expect(workState(null, [], { since: 0 }, NOW)).toMatchObject({ group: 'needs', icon: 'Question', lastWorkAt: 0 });
+    expect(workState(chat({ lastAt: minutes(9000) }), [], { since: 0 }, NOW)).toMatchObject({ group: 'needs', lastWorkAt: minutes(9000) });
   });
 
   it('says nothing where no AI has worked', () => {

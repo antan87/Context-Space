@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppSidebar } from './AppSidebar.js';
 import { floatingChatStore } from '../features/chat/floatingChatStore.js';
 import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
+import { needsYouKey } from '../features/overview/needsYou.js';
 import type { RunningTerminal } from '../features/terminal/client.js';
 import type { Feature } from '../types.js';
 
@@ -89,12 +90,14 @@ function renderSidebar(
   terminals?: RunningTerminal[],
   /** What the AIs did, by workspace; null while that is not known. */
   summaries: Record<string, unknown> | null = {},
+  needs?: unknown[],
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   if (terminals) queryClient.setQueryData(RUNNING_TERMINALS_KEY, terminals);
   const active = (props.workspaces ?? mockWorkspaces).filter(entry => !entry.archivedAt).map(entry => entry.branchName);
+  if (needs) queryClient.setQueryData(needsYouKey(active), { workspaces: needs });
   if (summaries) queryClient.setQueryData(['workspace-summaries', active], summaries);
 
   return renderToStaticMarkup(
@@ -163,6 +166,15 @@ describe('workspace menu', () => {
     expect(html).toContain('1 waiting for you');
     expect(html).toContain('>3 d<');
     expect(html).toContain('Waiting for you, 5 days ago');
+  });
+
+  it('says in the tooltip of a row what it is asked and what goes on, and adds no words to the menu', () => {
+    const chat = { id: 'c', title: 'c', agent: 'Claude', status: 'ready', waitingFor: 'reply', asks: 'May I merge **#702** into main?', lastAt: Date.now() };
+    const html = renderSidebar({}, undefined, undefined, { 'feat/beta': chat }, [
+      { workspaceId: 'feat/beta', now: 'Export the `report`', current: { id: 'c', title: 'Reports' }, questions: [], proposals: [], failedChecks: [], closedByAi: [] }]);
+    expect(html).toContain('data-state-icon="Asks to push, merge or release"');
+    expect(html).toMatch(/title="Feature Beta\nMay I merge #702 into main\?\nAsks to push, merge or release, just now\nNow: Export the report\n/);
+    expect(html.replace(/<[^>]*>/g, ' ')).not.toContain('Export the');
   });
 
   it('holds no list in Find while it is closed, since it is on every page', () => {
