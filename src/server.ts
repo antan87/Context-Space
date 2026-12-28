@@ -143,7 +143,10 @@ registerScreenRoutes(app);
 registerStreamRoutes(app);
 registerDeliveryRoutes(app);
 registerSessionRoutes(app);
-registerUpdateRoutes(app);
+registerUpdateRoutes(app, {
+  busyAgents: (agent) => conversations.busyAgents(agent),
+  subscribeActivity: (listener) => conversations.subscribeActivity(listener),
+});
 registerWorkflowTemplateRoutes(app);
 registerResourceRoutes(app);
 registerDomainPackRoutes(app);

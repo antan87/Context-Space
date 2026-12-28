@@ -11,7 +11,7 @@ import { heldQuestion } from '../../plan/heldChange.js';
 import { whoName } from '../../plan/planView.js';
 import { goalArea, opens } from './goalArea.js';
 import type { RoadScale } from './roadScale.js';
-import { BEND, bendEnd, bendPath, labelPlaces, roadShape, type Bend, type RoadDot } from './roadShape.js';
+import { BEND, bendEnd, bendPath, dotAreas, labelPlaces, roadShape, type Bend, type RoadDot } from './roadShape.js';
 import { bendLabel, bendNote, fullTitle, goalStatus, goalWho, plural, shortTitle } from './roadWords.js';
 
 /** The measures every lane shares. `wide` has the names on the left and what comes next on the right; otherwise both go above and below. */
@@ -35,7 +35,8 @@ export interface RoadLaneProps {
   until: number | null;
   /** While the roads are played, the ones answered earlier are drawn too. */
   settled: ReadonlySet<string> | null;
-  onSelect: (what: string) => void;
+  /** Null closes what the panel shows. */
+  onSelect: (what: string | null) => void;
   onOpenGoal: (goal: string, from: HTMLElement) => void;
   onOpenStep: OpenStep;
 }
@@ -103,10 +104,12 @@ const LOOSE = [[0, -8], [13, 2], [26, -11], [7, 10], [21, 12], [34, 1]] as const
 export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE, held, scale, room, merged, selected, leaving, until, settled, onSelect, onOpenGoal, onOpenStep }: RoadLaneProps) {
   const surprises = useMemo(() => [...big, ...small], [big, small]);
   const shape = useMemo(() => roadShape({ goal, surprises, scale, merged }), [goal, surprises, scale, merged]);
+  const areas = useMemo(() => dotAreas(shape.dots), [shape.dots]);
   const places = useMemo(() => labelPlaces(shape.bends, scale.left, scale.right), [shape.bends, scale]);
   const told = until === null ? shape.bends : shape.bends.map((bend) => soFar(bend, (s) => bendEnd(Date.parse(s.at), scale) <= until));
   const toldBumps = until === null ? shape.bumps : shape.bumps.map((bump) => soFar(bump, (s) => scale.x(Date.parse(s.at)) <= until));
-  const finished = until === null ? goal.finished.length : goal.finished.filter((s) => scale.x(Date.parse(s.at)) <= until).length;
+  const past = until === null ? goal.finished : goal.finished.filter((s) => scale.x(Date.parse(s.at)) <= until);
+  const finished = past.length;
   const { wide, width, names } = room;
   const now = scale.right;
   const bent = shape.bends.length > 0;
@@ -144,7 +147,7 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
             <button
               type="button"
               aria-pressed={selected === `done:${goal.id}`}
-              onClick={() => onSelect(`done:${goal.id}`)}
+              onClick={() => onSelect(selected === `done:${goal.id}` ? null : `done:${goal.id}`)}
               className="-mx-1 min-h-6 rounded-sm px-1 underline decoration-border-hover underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground"
             >{finished} finished</button>
           )}
@@ -207,11 +210,11 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
               data-surprise={bend.ids[0]}
               aria-pressed={on}
               title={label}
-              onClick={() => onSelect(on && bend.ids.length > 1 ? bend.ids[(bend.ids.indexOf(selected!) + 1) % bend.ids.length]! : bend.ids[0]!)}
-              className={cn('group absolute flex scroll-mt-8 scroll-mb-6 items-start rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', place.right && 'justify-end text-right')}
+              onClick={() => onSelect(!on ? bend.ids[0]! : bend.ids[bend.ids.indexOf(selected!) + 1] ?? null)}
+              className={cn('group absolute flex scroll-mt-8 scroll-mb-6 items-start outline-none', place.right && 'justify-end text-right')}
               style={{ left: place.left, width: place.width, top: base - 70, height: 70 }}
             >
-              <span className={cn('line-clamp-2 text-xs leading-4 font-semibold decoration-2 underline-offset-2 group-hover:underline', on && 'underline')}>{label}</span>
+              <span className={cn('line-clamp-2 rounded-sm text-xs leading-4 font-semibold decoration-2 underline-offset-2 group-hover:underline group-focus-visible:ring-2 group-focus-visible:ring-ring', on && 'underline')}>{label}</span>
             </button>
             {(note || step?.notTried) && (
               <span className={cn('pointer-events-none absolute truncate text-xs leading-4 text-muted-foreground', place.right && 'text-right')} style={{ left: place.left, width: place.width, top: base + 16 }}>
@@ -219,6 +222,26 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
               </span>
             )}
           </div>
+        );
+      })}
+      {areas.map((area) => {
+        const steps = past.filter((s) => area.ids.includes(s.id));
+        if (!steps.length) return null;
+        const what = `steps:${steps.map((s) => s.id).join()}`;
+        const names = steps.map((s) => shortTitle(s.title));
+        const on = selected === what;
+        return (
+          <button
+            key={`${area.high}${area.ids[0]}`}
+            type="button"
+            data-surprise={what}
+            aria-pressed={on}
+            aria-label={`${steps.length === 1 ? 'Finished' : `${steps.length} steps finished`}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`}
+            title={[...names.slice(0, 6), ...(names.length > 6 ? [`and ${names.length - 6} more`] : [])].join('\n')}
+            onClick={() => onSelect(on ? null : what)}
+            className="absolute h-6 scroll-mt-12 scroll-mb-6 rounded-md outline-none hover:bg-foreground/15 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-state-ai/30"
+            style={{ left: area.left, width: area.width, top: base - (area.high ? 25 : 12) }}
+          />
         );
       })}
       {toldBumps.map((bump) => bump.surprises.length > 0 && (
@@ -229,9 +252,9 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
           aria-pressed={selected === 'small'}
           aria-label={`${bendLabel(bump.surprises)}, small`}
           title={bump.surprises.flatMap((s) => s.items.map((item) => shortTitle(item.title))).slice(0, 6).join('\n')}
-          onClick={() => onSelect('small')}
+          onClick={() => onSelect(selected === 'small' ? null : 'small')}
           className={cn('absolute size-6 rounded-sm outline-none hover:bg-state-ai/10 focus-visible:ring-2 focus-visible:ring-ring', leaving !== null && bump.ids.every((id) => leaving.has(id)) && 'opacity-0')}
-          style={{ left: bump.x - 12, top: base - 17 }}
+          style={{ left: bump.x - 12, top: base - 24 }}
         />
       ))}
 
@@ -239,7 +262,7 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
         {wide && next.map((n, i) => {
           const place = { left: 'agents' in n && n.agents ? now + 12 : slot(i), width: Math.max(96, beyond * (i ? 0.36 : 0.4)), top: base - 46, height: 34 };
           return 'asks' in n
-            ? <Ahead key={n.id} title={heldQuestion(n, shortTitle)} held={n.id} on={selected === `held:${n.id}`} yours style={place} onOpen={() => onSelect(`held:${n.id}`)} />
+            ? <Ahead key={n.id} title={heldQuestion(n, shortTitle)} held={n.id} on={selected === `held:${n.id}`} yours style={place} onOpen={() => onSelect(selected === `held:${n.id}` ? null : `held:${n.id}`)} />
             : <Ahead key={n.id} title={`${n.yours ? 'Your turn: ' : ''}${shortTitle(n.title)}`} full={fullTitle(n.title)} yours={n.yours} now={Boolean(n.agents)} style={place} onOpen={(from) => onOpenStep(goal.id, n.id, from)} />;
         })}
         {agents.length > 0 && (
@@ -248,9 +271,11 @@ export const RoadLane = memo(function RoadLane({ goal, big = NONE, small = NONE,
             {agents.length === 1 ? whoName(agents[0]) : plural(agents.length, 'agent', 'agents')}
           </span>
         )}
-        {wide && loose > 0 && <span className="absolute right-0 text-xs whitespace-nowrap text-muted-foreground" style={{ top: base + 16 }}>{loose} more</span>}
+        {wide && loose > 0 && (opens(goal)
+          ? <button type="button" aria-label={`${loose} more in ${shortTitle(goal.title)}`} onClick={(event) => onOpenGoal(goal.id, event.currentTarget)} className="absolute right-0 flex items-end justify-end rounded-sm text-xs whitespace-nowrap text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring" style={{ top: base - 16, height: 50, width: Math.round(beyond * 0.1) + 8 }}>{loose} more</button>
+          : <span className="absolute right-0 text-xs whitespace-nowrap text-muted-foreground" style={{ top: base + 16 }}>{loose} more</span>)}
         {!wide && held ? (
-          <button type="button" data-surprise={`held:${held.id}`} aria-pressed={selected === `held:${held.id}`} onClick={() => onSelect(`held:${held.id}`)} className="absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs font-medium text-state-needs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring aria-pressed:underline" style={{ top: base + (bent ? 32 : 16) }}>
+          <button type="button" data-surprise={`held:${held.id}`} aria-pressed={selected === `held:${held.id}`} onClick={() => onSelect(selected === `held:${held.id}` ? null : `held:${held.id}`)} className="absolute left-0 min-h-6 max-w-full truncate rounded-sm text-left text-xs font-medium text-state-needs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring aria-pressed:underline" style={{ top: base + (bent ? 32 : 16) }}>
             Your turn: {heldQuestion(held, shortTitle)}
           </button>
         ) : later && (

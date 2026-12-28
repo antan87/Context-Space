@@ -376,6 +376,12 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
   await page.route('**/api/workspace/*/domain-packs', (route) => route.fulfill({ json: { packs: [] } }));
   await page.route('**/api/workspace/*/conversation/agents**', (route) => route.fulfill({ json: AGENTS }));
 
+  await page.route('**/api/workspace/*/conversation/agent-options/*', (route) => route.fulfill({ json: {
+    model: { current: 'base', options: [{ value: 'base', label: 'Standard' }, { value: 'fast', label: 'Swift' }] },
+    effort: { current: 'low', options: [{ value: 'low', label: 'Low' }, { value: 'high', label: 'High' }] },
+    preferred: { model: 'fast', effort: 'high' },
+  } }));
+
   await page.route('**/api/workspace/*/conversation', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const body = route.request().postDataJSON() as Record<string, unknown>;
@@ -634,18 +640,32 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await page.screenshot({ path: shotPath(testInfo, 'add-agent-light.png') });
   await toAdd.locator('[data-harness-launcher="antigravity"]').click();
   await expect(page.getByRole('button', { name: 'Can edit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const form = page.locator('[data-slot="popover-popup"]').filter({ has: page.getByLabel('First message for Antigravity') });
+  const model = form.getByRole('combobox', { name: 'Model', exact: true });
+  const effort = form.getByRole('combobox', { name: 'Effort', exact: true });
+  await expect(model).toContainText('Swift');
+  await expect(effort).toContainText('High');
+  await expect(form.getByText(/may use extra tokens/)).toBeVisible();
   await page.screenshot({ path: shotPath(testInfo, 'add-agent-form-light.png') });
   await page.getByRole('button', { name: 'Asks first', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Short', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'All', exact: true })).toBeVisible();
+  await form.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(form.getByText(/Sharing all .* may use extra tokens/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fresh (0)', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Fresh (0)', exact: true }).click();
+  await expect(form.getByText(/may use extra tokens/)).toHaveCount(0);
+  await model.click();
+  await page.getByRole('option', { name: 'Standard', exact: true }).click();
+  await expect(effort).toContainText('Agent default');
+  await effort.click();
+  await page.getByRole('option', { name: 'Low', exact: true }).click();
   await page.getByRole('textbox', { name: 'First message for Antigravity' }).fill('Verify the lock ordering only.');
   await page.getByRole('button', { name: 'Bring in & send' }).click();
   await expect.poll(() => actions.some((a) =>
     a.action === 'join'
     && a.agent === 'antigravity'
     && a.contextScope === 'fresh'
+    && a.model === 'base' && a.effort === 'low'
     && a.canEdit === false
     && a.firstMessage === 'Verify the lock ordering only.')).toBe(true);
   await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveText('AntigravityAsks first');
@@ -831,6 +851,24 @@ test('letting an agent edit counts as a change of its permission, so a later cho
   await page.keyboard.press('Escape');
   settle();
   await expect(conversation.locator('[data-agent-pill="Codex"]')).toHaveText('CodexCan edit next');
+});
+
+test('a failed model lookup can be retried without losing the first message', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page);
+  await page.route('**/conversation/agent-options/antigravity', route => route.fulfill({ status: 503, json: {} }));
+  await page.goto('/#/workspaces/multi/chat');
+  await page.getByRole('button', { name: 'Add an agent' }).click();
+  await page.locator('[data-harness-launcher="antigravity"]').click();
+  const draft = page.getByLabel('First message for Antigravity');
+  await draft.fill('Hold this');
+  await expect(page.getByRole('button', { name: 'Use defaults' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bring in & send' })).toBeDisabled();
+  await draft.press('Enter');
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Refresh models' })).toBeVisible();
+  await expect(draft).toHaveValue('Hold this');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(actions.some(action => action.action === 'join')).toBe(false);
 });
 
 test('an agent that finishes joining does not close the form of another one', async ({ page }) => {

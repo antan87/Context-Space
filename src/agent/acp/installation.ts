@@ -1,4 +1,7 @@
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
+import { findPackageRoot } from '../../utils/package-root.js';
 import type { ChatAgentInfo } from '../conversation-types.js';
 import { CHAT_HARNESSES } from './catalogue.js';
 import type { LookupContext } from './types.js';
@@ -22,7 +25,10 @@ export async function inspectChatAgents(context: LookupContext = {}): Promise<Ch
 function inspectInWorker(): Promise<ChatAgentInfo[]> {
   // Executable discovery walks PATH and resolves shims with synchronous filesystem calls.
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: 'inspect-chat-agents' });
+    const workerUrl = import.meta.url.endsWith('/installation.js') || import.meta.url.endsWith('/installation.ts')
+      ? new URL(import.meta.url)
+      : pathToFileURL(path.join(findPackageRoot(import.meta.url, 3), 'dist', 'agent', 'acp', 'installation.js'));
+    const worker = new Worker(workerUrl, { execArgv: [], workerData: 'inspect-chat-agents' });
     const deadline = setTimeout(() => {
       reject(new Error('Agent installation check timed out.'));
       void worker.terminate();

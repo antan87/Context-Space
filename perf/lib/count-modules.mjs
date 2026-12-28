@@ -27,3 +27,9 @@ registerHooks({
 });
 
 process.on('exit', () => writeFileSync(process.env.CS_MODULE_COUNT_FILE, JSON.stringify({ total, byOwner })));
+
+if (typeof process.send === 'function') {
+  process.on('message', (message) => {
+    if (message === 'flush-and-exit') process.exit(0);
+  });
+}

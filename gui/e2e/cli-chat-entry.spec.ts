@@ -56,6 +56,46 @@ test('workspace actions and Resume chat open the conversation without starting a
   await expect(launches).toEqual([]);
 });
 
+async function keepChatOpen(page: Page) {
+  // A chat stream that stays open until the test closes it; after that the app cannot connect until it may again.
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    const chat = { away: false, close: () => {} };
+    Object.assign(window, { testChat: chat });
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/api/workspace/alpha/conversation') return real(input, init);
+      if (chat.away) throw new TypeError('Failed to fetch');
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: null\n\n'));
+          chat.close = () => { chat.away = true; controller.close(); };
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    };
+  });
+}
+
+test('a new chat puts the remembered agent and its saved choices first', async ({ page }, testInfo) => {
+  await keepChatOpen(page);
+  await page.route('**/api/workspace/alpha/conversation/agents', route => route.fulfill({ json: [
+    { id: 'claude', name: 'Claude', installed: true },
+    {
+      id: 'codex', name: 'Codex', installed: true, suggested: 'last',
+      preferred: { model: 'fast', effort: 'high' },
+      model: { current: 'base', options: [{ value: 'fast', label: 'Swift' }] },
+      effort: { current: 'low', options: [{ value: 'high', label: 'High' }] },
+    },
+  ] }));
+  await page.goto('/#/workspaces/alpha/chat');
+  const agents = page.getByRole('group', { name: 'Agent', exact: true });
+  const first = agents.getByRole('button').first();
+  await expect(first).toHaveAccessibleName('Start Codex conversation');
+  await expect(first).toContainText('Last used · Swift · High');
+  await expect(agents.getByRole('button', { name: 'Start Claude conversation' })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('remembered-agent.png') });
+});
+
 test('creation from chat opens the new workspace conversation', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ modes: { beta: 'chat' } }));
@@ -91,23 +131,7 @@ test('creation from chat opens the new workspace conversation', async ({ page })
 });
 
 test('a short loss of the connection leaves the keyboard on the agent about to be started', async ({ page }) => {
-  // A chat stream that stays open until the test closes it; after that the app cannot connect until it may again.
-  await page.addInitScript(() => {
-    const real = window.fetch.bind(window);
-    const chat = { away: false, close: () => {} };
-    Object.assign(window, { testChat: chat });
-    window.fetch = async (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      if ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/api/workspace/alpha/conversation') return real(input, init);
-      if (chat.away) throw new TypeError('Failed to fetch');
-      return new Response(new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('data: null\n\n'));
-          chat.close = () => { chat.away = true; controller.close(); };
-        },
-      }), { headers: { 'content-type': 'text/event-stream' } });
-    };
-  });
+  await keepChatOpen(page);
   const starts: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/conversation')) starts.push(request.url());

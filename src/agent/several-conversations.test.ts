@@ -380,13 +380,15 @@ describe('several conversations in one workspace', () => {
     expect(() => conversations.start(cwd, 'claude', first, { sessionId: 'session-1', cwd })).toThrow(/already open/);
   });
 
-  it('ends all of them with the workspace, and leaves no file when the workspace is deleted', async () => {
+  it('ends all chats and removes workspace preferences while keeping global agent settings', async () => {
     const first = await talk('Keep the draft');
     const second = await talk('Check on Linux');
     await conversations.endWorkspace(cwd);
     expect([status(first), status(second)]).toEqual(['ended', 'ended']);
     await conversations.endWorkspace(cwd, true);
     expect(conversations.list(cwd)).toEqual([]);
-    expect(readdirSync(records, { recursive: true }).filter((name) => String(name).endsWith('.json'))).toEqual([]);
+    const remaining = readdirSync(records, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile()).map(entry => entry.name);
+    expect(remaining).toEqual(['agent-settings.json']);
   });
 });

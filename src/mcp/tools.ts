@@ -11,43 +11,14 @@ import { roomTools } from './room-tools.js';
  * so adding a tool means adding one entry here.
  */
 
-import { execa } from 'execa';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { AIAssistant, Feature, NexusFlowConfig } from '../types.js';
-import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
 import { isAgentRole, type AgentRole } from '../agent/mcp-roles.js';
-import { loadFeatureConfig, listWorkspaces, resolveRepoInfos } from '../core/workspace/workspace.js';
-import { assertSafeWorkspaceTarget, createWorkspace } from '../workspaces/create.js';
-import { isolateWorkspaceRepo } from '../workspaces/isolate.js';
-import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { scanForRepos } from '../core/workspace/scanner.js';
-import { validateWorkspaceId } from '../utils/git.js';
-import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../core/workspace/repo-resolver.js';
-import { syncWorkspace } from '../workspaces/sync.js';
-import { getWorkspaceStatusReport } from '../core/commits/status.js';
-import { getWorkspaceDiffReport } from '../core/commits/diff.js';
-import { commitWorkspace } from '../core/commits/commit.js';
-import { refreshWorkspace } from '../workspaces/refresh.js';
-import { runDoctor } from '../core/health/doctor.js';
-import { finishWorkspace } from '../core/commits/finish.js';
-import { planRepoIsolation } from '../workspaces/isolate.js';
-import { archiveWorkspace, planArchive, unarchiveWorkspace } from '../workspaces/archive.js';
-import { getWorkContext, readWorkDocument } from '../core/plan/work-guidance.js';
-import { AskUserError, askUser } from '../core/questions/ask-user.js';
-import { verifyWorkspace } from '../core/workspace/verify.js';
-import { getAllSkills, saveSkill } from '../resources/skills-catalog.js';
-import {
-  addWorkspaceKnowledge,
-  addBaseKnowledge,
-  searchKnowledge,
-  type KnowledgeEntryType,
-  type ParsedKnowledgeEntry,
-} from '../core/knowledge/knowledge.js';
+import type { KnowledgeEntryType } from '../core/knowledge/knowledge.js';
 import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge/knowledge-limits.js';
-import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/active-credential.js';
 import type { WorkroomSnapshotV1 } from '../workrooms/contracts.js';
 import {
   INPUT_REQUEST_DISPLAY_LIMIT,
@@ -157,6 +128,7 @@ async function archiveTargetRefusal(ctx: ToolContext): Promise<string | null> {
 export const INPUT_REQUEST_MAX_LENGTH = INPUT_REQUEST_DISPLAY_LIMIT;
 
 async function requireWorkspace(ctx: ToolContext): Promise<void> {
+  const { loadFeatureConfig } = await import('../core/workspace/workspace.js');
   const feature = await loadFeatureConfig(ctx.workspacePath);
   if (!feature) {
     throw new Error(
@@ -181,6 +153,7 @@ export const tools: NexusFlowTool[] = [
     inputSchema: { type: 'object', properties: { ...workspaceIdProp } },
     handler: async (_args, ctx) => {
       try {
+        const { getWorkContext } = await import('../core/plan/work-guidance.js');
         const context = await getWorkContext(ctx.workspacePath);
         return json(context);
       }
@@ -193,7 +166,10 @@ export const tools: NexusFlowTool[] = [
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: { ...workspaceIdProp, documentId: { type: 'string' } }, required: ['documentId'] },
     handler: async (args, ctx) => {
-      try { return json(await readWorkDocument(ctx.workspacePath, String(args.documentId))); }
+      try {
+        const { readWorkDocument } = await import('../core/plan/work-guidance.js');
+        return json(await readWorkDocument(ctx.workspacePath, String(args.documentId)));
+      }
       catch (error) { return errorResult(error instanceof Error ? error.message : String(error)); }
     },
   },
@@ -214,6 +190,11 @@ export const tools: NexusFlowTool[] = [
     handler: async (args, ctx) => {
       const query = args.query as string;
       try {
+        const [{ loadFeatureConfig }, { resolveFeatureRepoPath }, { execa }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../utils/feature.js'),
+          import('execa'),
+        ]);
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) {
           throw new Error(
@@ -249,6 +230,7 @@ export const tools: NexusFlowTool[] = [
     handler: async (_args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { getWorkspaceStatusReport } = await import('../core/commits/status.js');
         return json(await getWorkspaceStatusReport(ctx.workspacePath));
       } catch (error) {
         return errorResult(`Error getting workspace status: ${toErrorMessage(error)}`);
@@ -271,6 +253,7 @@ export const tools: NexusFlowTool[] = [
       try {
         await requireWorkspace(ctx);
         const repos = Array.isArray(args.repos) ? (args.repos as string[]) : undefined;
+        const { getWorkspaceDiffReport } = await import('../core/commits/diff.js');
         return json(await getWorkspaceDiffReport(ctx.workspacePath, repos));
       } catch (error) {
         return errorResult(`Error getting workspace diff: ${toErrorMessage(error)}`);
@@ -304,6 +287,7 @@ export const tools: NexusFlowTool[] = [
         if (!message) return errorResult('A commit message is required.');
         const repos = Array.isArray(args.repos) ? (args.repos as string[]) : undefined;
         const files = parseFileSelection(args.files);
+        const { commitWorkspace } = await import('../core/commits/commit.js');
         return json(await commitWorkspace(ctx.workspacePath, message, { noPush: Boolean(args.noPush), repos, files }));
       } catch (error) {
         return errorResult(`Error committing workspace: ${toErrorMessage(error)}`);
@@ -319,6 +303,7 @@ export const tools: NexusFlowTool[] = [
     handler: async (_args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { syncWorkspace } = await import('../workspaces/sync.js');
         return json(await syncWorkspace(ctx.workspacePath));
       } catch (error) {
         return errorResult(`Error syncing workspace: ${toErrorMessage(error)}`);
@@ -341,6 +326,7 @@ export const tools: NexusFlowTool[] = [
     handler: async (args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { refreshWorkspace } = await import('../workspaces/refresh.js');
         return json(
           await refreshWorkspace(ctx.workspacePath, { force: Boolean(args.force), check: Boolean(args.check) }),
         );
@@ -358,6 +344,7 @@ export const tools: NexusFlowTool[] = [
     handler: async (_args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { runDoctor } = await import('../core/health/doctor.js');
         return json(await runDoctor(ctx.workspacePath));
       } catch (error) {
         return errorResult(`Error running doctor: ${toErrorMessage(error)}`);
@@ -395,6 +382,7 @@ export const tools: NexusFlowTool[] = [
           scope: args.scope ? String(args.scope) : undefined,
           evidence: args.evidence ? String(args.evidence) : undefined,
         };
+        const { addBaseKnowledge, addWorkspaceKnowledge } = await import('../core/knowledge/knowledge.js');
         const result = args.repo
           ? await addBaseKnowledge(ctx.workspacePath, String(args.repo), entry)
           : await addWorkspaceKnowledge(ctx.workspacePath, entry);
@@ -432,6 +420,7 @@ export const tools: NexusFlowTool[] = [
         // verbatim — undated, unformatted, and past the length limit, since that
         // function deliberately preserves the markdown of entries already on
         // disk and cannot tell fabricated input from a parsed line.
+        const { addBaseKnowledge } = await import('../core/knowledge/knowledge.js');
         const result = await addBaseKnowledge(ctx.workspacePath, String(args.repo), {
           type,
           message: textValue,
@@ -472,6 +461,7 @@ export const tools: NexusFlowTool[] = [
         const repo = args.repo ? String(args.repo) : undefined;
         const limit = typeof args.limit === 'number' ? args.limit : undefined;
 
+        const { searchKnowledge } = await import('../core/knowledge/knowledge.js');
         const results = await searchKnowledge(ctx.workspacePath, query, {
           type,
           scope,
@@ -506,6 +496,7 @@ export const tools: NexusFlowTool[] = [
       try {
         await requireWorkspace(ctx);
         const overrideReason = typeof args.overrideReason === 'string' ? args.overrideReason : undefined;
+        const { finishWorkspace } = await import('../core/commits/finish.js');
         const report = await finishWorkspace(ctx.workspacePath, {
           message: args.message ? String(args.message) : undefined,
           skipPush: Boolean(args.skipPush),
@@ -602,6 +593,7 @@ export const tools: NexusFlowTool[] = [
         await requireWorkspace(ctx);
         const repoName = String(args.repo || '').trim();
         if (!repoName) return errorResult('Repository name is required.');
+        const { isolateWorkspaceRepo, planRepoIsolation } = await import('../workspaces/isolate.js');
         if (args.dryRun) {
           return json(await planRepoIsolation(ctx.workspacePath, repoName, {
             branchName: args.branchName ? String(args.branchName) : undefined,
@@ -634,6 +626,7 @@ export const tools: NexusFlowTool[] = [
     },
     handler: async (args, ctx) => {
       try {
+        const { listWorkspaces } = await import('../core/workspace/workspace.js');
         const workspaces = (await listWorkspaces(ctx.config.workspacesDir))
           .filter((w) => args.includeArchived === true || !w.archivedAt);
         return json(
@@ -669,6 +662,7 @@ export const tools: NexusFlowTool[] = [
     handler: async (args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { planArchive } = await import('../workspaces/archive.js');
         const report = await planArchive(ctx.workspacePath, { park: args.park === true, keepBranches: args.keepBranches === true, dryRun: true, fetch: false });
         return json({
           ...report,
@@ -706,6 +700,7 @@ export const tools: NexusFlowTool[] = [
         await requireWorkspace(ctx);
         const refusal = await archiveTargetRefusal(ctx);
         if (refusal) return errorResult(refusal);
+        const { archiveWorkspace } = await import('../workspaces/archive.js');
         const report = await archiveWorkspace(ctx.workspacePath, {
           park: args.park === true,
           keepBranches: args.keepBranches === true,
@@ -737,6 +732,7 @@ export const tools: NexusFlowTool[] = [
     handler: async (_args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { unarchiveWorkspace } = await import('../workspaces/archive.js');
         const report = await unarchiveWorkspace(ctx.workspacePath);
         return json({ ...report, note: report.restored ? 'Restored. Prepare a repository for editing with isolate_repo to work in it again.' : 'The workspace was not archived; nothing changed.' });
       } catch (error) {
@@ -753,6 +749,11 @@ export const tools: NexusFlowTool[] = [
     handler: async (_args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const [{ loadFeatureConfig }, { resolveFeatureRepoPath }, { execa }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../utils/feature.js'),
+          import('execa'),
+        ]);
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) throw new Error(`Workspace not found at ${ctx.workspacePath}`);
         const reposInfo = [];
@@ -786,6 +787,11 @@ export const tools: NexusFlowTool[] = [
     inputSchema: { type: 'object', properties: { ...workspaceIdProp } },
     handler: async (_args, ctx) => {
       try {
+        const [{ scanForRepos }, { loadFeatureConfig }, { filterEligibleRepos }] = await Promise.all([
+          import('../core/workspace/scanner.js'),
+          import('../core/workspace/workspace.js'),
+          import('../core/workspace/repo-resolver.js'),
+        ]);
         const scanned = await scanForRepos(ctx.config.devDir, ctx.config.scanDepth);
         let available = scanned;
         if (ctx.workspacePath) {
@@ -865,6 +871,21 @@ export const tools: NexusFlowTool[] = [
         }
         const mode = (args.mode === 'in-place' ? 'in-place' : 'worktree') as 'worktree' | 'in-place';
         const inPlace = mode === 'in-place';
+        const [
+          { validateWorkspaceId },
+          { defaultWorkspaceHarnesses, HARNESS_IDS },
+          { resolveAndDedupeRepoSpecs },
+          { resolveRepoInfos },
+          { assertSafeWorkspaceTarget, createWorkspace },
+          { refreshWorkspace },
+        ] = await Promise.all([
+          import('../utils/git.js'),
+          import('../harnesses/registry.js'),
+          import('../core/workspace/repo-resolver.js'),
+          import('../core/workspace/workspace.js'),
+          import('../workspaces/create.js'),
+          import('../workspaces/refresh.js'),
+        ]);
         let workspaceId: string;
         let branchName: string;
         try {
@@ -975,6 +996,10 @@ export const tools: NexusFlowTool[] = [
     inputSchema: { type: 'object', properties: { ...workspaceIdProp } },
     handler: async (_args, ctx) => {
       try {
+        const [{ loadFeatureConfig }, { loadPinnedWorkroomClientForWorkspace }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../workrooms/active-credential.js'),
+        ]);
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) return errorResult('Workspace not found.');
         const client = await loadPinnedWorkroomClientForWorkspace(feature.id);
@@ -1007,6 +1032,10 @@ export const tools: NexusFlowTool[] = [
     },
     handler: async (args, ctx) => {
       try {
+        const [{ loadFeatureConfig }, { loadPinnedWorkroomClientForWorkspace }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../workrooms/active-credential.js'),
+        ]);
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) return errorResult('Workspace not found.');
         const stepId = String(args.stepId ?? '').trim();
@@ -1048,6 +1077,10 @@ export const tools: NexusFlowTool[] = [
     handler: async (args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const [{ loadFeatureConfig }, { loadPinnedWorkroomClientForWorkspace }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../workrooms/active-credential.js'),
+        ]);
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) return errorResult('Workspace not found.');
         const limit = Math.max(1, Math.min((args.limit as number) || 5, 20));
@@ -1172,6 +1205,10 @@ export const tools: NexusFlowTool[] = [
     handler: async (args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const [{ loadFeatureConfig }, { loadPinnedWorkroomClientForWorkspace }] = await Promise.all([
+          import('../core/workspace/workspace.js'),
+          import('../workrooms/active-credential.js'),
+        ]);
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) return errorResult('Workspace not found.');
         const message = String(args.message ?? '').trim();
@@ -1293,9 +1330,11 @@ export const tools: NexusFlowTool[] = [
     handler: async (args, ctx) => {
       try {
         await requireWorkspace(ctx);
+        const { askUser } = await import('../core/questions/ask-user.js');
         return json(await askUser(ctx.workspacePath, { message: args.message, options: args.options, harness: args.harness }));
       } catch (error) {
         // A request the AI got wrong is told how to put it right, as it is.
+        const { AskUserError } = await import('../core/questions/ask-user.js');
         if (error instanceof AskUserError) return errorResult(error.message);
         return errorResult(`Error requesting user input: ${toErrorMessage(error)}`);
       }
@@ -1324,6 +1363,7 @@ export const tools: NexusFlowTool[] = [
       }
       try {
         await requireWorkspace(ctx);
+        const { verifyWorkspace } = await import('../core/workspace/verify.js');
         const report = await verifyWorkspace(ctx.workspacePath, {
           repoName: args.repoName ? String(args.repoName).trim() : undefined,
           filter: args.filter ? String(args.filter).trim() : undefined,
@@ -1376,6 +1416,7 @@ export const tools: NexusFlowTool[] = [
           await requireWorkspace(ctx);
         }
 
+        const { saveSkill } = await import('../resources/skills-catalog.js');
         const saved = await saveSkill(
           {
             id,
@@ -1395,6 +1436,7 @@ export const tools: NexusFlowTool[] = [
         );
 
         if (scope === 'workspace' && ctx.workspacePath) {
+          const { refreshWorkspace } = await import('../workspaces/refresh.js');
           await refreshWorkspace(ctx.workspacePath, { force: true }).catch(() => {});
         }
 
@@ -1430,6 +1472,7 @@ export const tools: NexusFlowTool[] = [
     },
     handler: async (args, ctx) => {
       try {
+        const { getAllSkills } = await import('../resources/skills-catalog.js');
         const skills = await getAllSkills(ctx.workspacePath || undefined);
         let filtered = skills;
         if (args.scope === 'workspace') {

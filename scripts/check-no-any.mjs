@@ -21,7 +21,6 @@ export const repoRoot = path.resolve(__dirname, '..');
 
 /** Files explicitly migrated to strong typing in checkpoints 1-6. */
 export const MIGRATED_BACKEND_FILES = [
-  'src/storage/db.ts',
   'src/utils/errors.ts',
   'src/utils/workflows.ts',
   'src/orchestration/runner.ts',

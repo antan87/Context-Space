@@ -8,7 +8,7 @@ import { load } from 'js-yaml';
 
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const skillIds = ['nexusflow-dev', 'nexusflow-lifecycle', 'contextspace-verify-release'];
-export const onboardingDocuments = ['README.md', 'GETTING_STARTED.md'];
+export const onboardingDocuments = ['README.md', 'GETTING_STARTED.md', 'docs/reference.md'];
 // npm's own commands, not package scripts (`npm test`/`npm start` still resolve to scripts).
 const npmBuiltins = new Set(['install', 'i', 'ci', 'link', 'uninstall', 'update', 'pack', 'publish', 'view', 'info', 'version', 'exec', 'audit', 'outdated', 'ls']);
 

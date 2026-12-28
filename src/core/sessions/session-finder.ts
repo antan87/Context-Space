@@ -8,10 +8,21 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import type { AISession, ChatMessage, NormalizedUsage, NormalizedRemainingQuota, SessionAssistant } from '../../types.js';
 import type { SessionSource } from '../../harnesses/cli-harnesses.js';
-import type { IDatabaseSync } from '../../storage/db.js';
 import { MODULAR_SESSION_READERS, modularSessionReader } from './session-readers.js';
 export { SESSION_SOURCES } from '../../harnesses/cli-harnesses.js';
 export type { SessionSource } from '../../harnesses/cli-harnesses.js';
+
+export interface IPreparedStatement<Row = Record<string, unknown>> {
+  run(...args: unknown[]): { changes?: number | bigint; lastInsertRowid?: number | bigint };
+  get(...args: unknown[]): Row | undefined;
+  all(...args: unknown[]): Row[];
+}
+
+export interface IDatabaseSync {
+  exec(sql: string): void;
+  prepare<Row = Record<string, unknown>>(sql: string): IPreparedStatement<Row>;
+  close(): void;
+}
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null;

@@ -37,6 +37,8 @@ interface PersistedParticipantRecord {
   deliveredIds: string[];
   lastRosterDigest: string | null;
   pendingFirstMessage?: string;
+  requestedModel?: string;
+  requestedEffort?: string;
 }
 
 interface PersistedRoomRecord {
@@ -801,6 +803,8 @@ export class ConversationRecords {
           sessionGeneration: 0,
           ...(typeof item.nextMode === 'string' ? { nextMode: item.nextMode } : {}),
           ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
+          ...(typeof item.requestedModel === 'string' && item.requestedModel ? { requestedModel: item.requestedModel } : {}),
+          ...(typeof item.requestedEffort === 'string' && item.requestedEffort ? { requestedEffort: item.requestedEffort } : {}),
         };
         participants.set(participant.id, participant);
       }
@@ -917,6 +921,8 @@ export class ConversationRecords {
         deliveredIds: [...participant.deliveredIds],
         lastRosterDigest: participant.lastRosterDigest,
         ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
+        ...(participant.requestedModel ? { requestedModel: participant.requestedModel } : {}),
+        ...(participant.requestedEffort ? { requestedEffort: participant.requestedEffort } : {}),
       })),
       leftParticipants: room.leftParticipants,
       entries: safeEntries,

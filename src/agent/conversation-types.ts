@@ -305,6 +305,8 @@ export interface ChatAgentInfo {
   problem?: string;
   recoveryCommand?: string;
   permissionNote?: string;
+  suggested?: 'last' | 'default';
+  preferred?: { model?: string; effort?: string };
   model?: ConversationModel;
   effort?: ConversationModel;
 }

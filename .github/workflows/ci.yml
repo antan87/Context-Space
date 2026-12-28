@@ -99,8 +99,60 @@ jobs:
         working-directory: gui
         run: npx playwright test --grep @dev-server
 
-  # The half of the unit tests that build-and-test leaves out on Windows, beside it. The steps before it are the same.
+  # Build the OS-independent backend (dist/) and GUI bundles once, then share them with the test shards so each shard
+  # does not rebuild TypeScript, Rolldown, and Vite from scratch.
+  build-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install GUI Dependencies
+        run: npm ci --prefix gui
+
+      - name: Build Backend
+        run: npm run build:backend
+
+      - name: Build Production GUI
+        run: npm run build --prefix gui
+
+      # Built once, so no page load has to compile the source. Development mode keeps React's own checks (StrictMode).
+      - name: Build E2E GUI
+        env:
+          NODE_ENV: development
+        run: npm run build:e2e --prefix gui -- --outDir "${{ runner.temp }}/e2e-gui"
+
+      - name: Upload backend and production GUI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-dist
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload E2E GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-e2e-gui
+          path: ${{ runner.temp }}/e2e-gui
+          retention-days: 1
+          if-no-files-found: error
+
+  # The half of the unit tests that build-and-test leaves out on Windows, beside it. Reuses the shared build artifacts.
   unit-tests-windows:
+    needs: build-artifacts
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
@@ -121,8 +173,11 @@ jobs:
       - name: Install GUI Dependencies
         run: npm ci --prefix gui
 
-      - name: Build Project
-        run: npm run build
+      - name: Download backend and GUI artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-dist
+          path: dist
 
       - name: Run Tests
         env:
@@ -133,6 +188,7 @@ jobs:
   # Every browser test, on Linux. browser-windows.yml runs them all on Windows after each merge to main, and mac.yml the
   # unit tests, the real terminal and the packaged app on a Mac. A release needs all of them.
   gui-e2e:
+    needs: build-artifacts
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -167,15 +223,18 @@ jobs:
       - name: Install GUI Dependencies
         run: npm ci --prefix gui
 
-      # board-database.spec.ts and documents-page.spec.ts import compiled backend modules from dist/.
-      - name: Build Backend
-        run: npm run build:backend
+      # board-database.spec.ts and documents-page.spec.ts import compiled backend modules from dist/, and shard 1/5 uses dist/gui.
+      - name: Download backend and production GUI artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-dist
+          path: dist
 
-      # Built once, so no page load has to compile the source. Development mode keeps React's own checks (StrictMode).
-      - name: Build GUI
-        env:
-          NODE_ENV: development
-        run: npm run build:e2e --prefix gui -- --outDir "${{ runner.temp }}/e2e-gui"
+      - name: Download E2E GUI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-e2e-gui
+          path: ${{ runner.temp }}/e2e-gui
 
       - name: Install Playwright Browsers
         working-directory: gui
@@ -195,17 +254,16 @@ jobs:
         if: matrix.shard == '1/5'
         working-directory: gui
         env:
-          GUI_DIST: ${{ runner.temp }}/conversation-gui
+          GUI_DIST: ${{ github.workspace }}/dist/gui
           CONVERSATION_TEST_SCRATCH: ${{ runner.temp }}
           RUN_CONVERSATION_SERVER: '1'
           PLAYWRIGHT_HTML_OPEN: never
-        run: |
-          npm run build -- --outDir "$GUI_DIST"
-          npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
+        run: npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
 
   # A short run for what Windows does differently: files and paths, the database, the terminal and the keyboard. The list
   # is in gui/package.json. To run every browser test on Windows for a branch, start "Browser tests on Windows" by hand.
   gui-e2e-windows-short:
+    needs: build-artifacts
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
@@ -226,15 +284,17 @@ jobs:
       - name: Install GUI Dependencies
         run: npm ci --prefix gui
 
-      # board-database.spec.ts and documents-page.spec.ts import compiled backend modules from dist/.
-      - name: Build Backend
-        run: npm run build:backend
+      - name: Download backend artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-dist
+          path: dist
 
-      # Built once, so no page load has to compile the source. Development mode keeps React's own checks (StrictMode).
-      - name: Build GUI
-        env:
-          NODE_ENV: development
-        run: npm run build:e2e --prefix gui -- --outDir "${{ runner.temp }}/e2e-gui"
+      - name: Download E2E GUI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-e2e-gui
+          path: ${{ runner.temp }}/e2e-gui
 
       - name: Install Playwright Browsers
         working-directory: gui

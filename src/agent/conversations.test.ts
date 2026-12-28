@@ -498,7 +498,7 @@ describe('resuming a past session', () => {
     expect(entries[1]).toMatchObject({ kind: 'activity', id: 'past-read', title: 'Read src/export.ts', status: 'completed', tool: 'read' });
     expect(entries[2]).toEqual({ kind: 'agent', text: 'It is in src/export.ts.' });
     const { readdirSync, readFileSync } = await import('node:fs');
-    const [record] = readdirSync(records).filter((name) => name.endsWith('.json'));
+    const [record] = readdirSync(records).filter((name) => name.endsWith('.json') && name !== 'agent-settings.json');
     expect(JSON.parse(readFileSync(join(records, record!), 'utf8'))).toEqual({ id: started, agent: 'claude', sessionId: past });
     live.send(cwd, started, 'And the tests?');
     await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'), { timeout: 10_000 });

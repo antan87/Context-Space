@@ -27,7 +27,7 @@ export function useRoads(workspace: string, { active, connected }: { active: boo
   });
 }
 
-export type RoadsAnswer = { say: 'known' | 'back'; dbId: string; ids: string[] };
+export type RoadsAnswer = { say: 'known' | 'unknown' | 'back'; dbId: string; ids: string[] };
 
 /** What agents have to ask about first. The switch shows the choice while it is saved, and one is saved after the other: the last one stands. */
 export function useAskFirst(workspace: string) {
@@ -44,11 +44,11 @@ export function useAnswerRoads(workspace: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (answer: RoadsAnswer) => {
-      const body = { dbId: answer.dbId, ...(answer.say === 'known' ? { ids: answer.ids } : { id: answer.ids[0] }) };
+      const body = { dbId: answer.dbId, ...(answer.say === 'back' ? { id: answer.ids[0] } : { ids: answer.ids }) };
       // The road straightens while the answer is saved, so the new roads are shown when it has.
       const [saved] = await Promise.all([
         apiFetch<{ roads: RoadsView }>(`${address(workspace)}/${answer.say}`, { method: 'POST', body: JSON.stringify(body) }),
-        new Promise((resolve) => { setTimeout(resolve, moveMs(STRAIGHTEN_MS)); }),
+        new Promise((resolve) => { setTimeout(resolve, answer.say === 'unknown' ? 0 : moveMs(STRAIGHTEN_MS)); }),
       ]);
       return saved.roads;
     },

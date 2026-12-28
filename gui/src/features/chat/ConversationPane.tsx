@@ -197,12 +197,23 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   };
   const reconnect = ({ agent, id: participantId }: { agent: string; id: string }) =>
     void act({ action: 'join', agent, reconnectParticipantId: participantId });
+  const reconnectAll = (participants: readonly { agent: string; id: string }[]) => {
+    const ended = participants.filter((participant) => participant.id);
+    if (!ended.length) return;
+    // Put the currently focused participant last so it stays in focus after all reconnects queue.
+    const ordered = [
+      ...ended.filter((participant) => participant.id !== room.focusedId),
+      ...ended.filter((participant) => participant.id === room.focusedId),
+    ];
+    void actions.reconnectAll(ordered);
+  };
 
   // The form of the agent that is about to join.
   const [joining, setJoining] = useState<{ id: string | null; agentId: string | null }>({ id: null, agentId: null });
   const conversationId = snapshot?.id ?? null;
   const setJoiningAgent = (agentId: string | null) => setJoining({ id: conversationId, agentId });
   const launcher = {
+    conversationPath: path,
     agents: agents.data ?? [],
     entryCount: entries.length,
     openAgentId: joining.id === conversationId ? joining.agentId : null,
@@ -345,7 +356,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                   <EmptyRoomLauncher {...launcher} />
                 </div>
               )}
-              {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onNew={newConversation} />}
+              {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
               {connected && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {room.name}…</p>}
               {connected && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} />}
               <OtherDrafts draft={draft} ended={room.ended} canUse={snapshot !== null && !room.ended} />

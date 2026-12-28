@@ -1,11 +1,22 @@
 import { ArrowRight } from 'lucide-react';
-import { useId, type ReactNode, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useId, type ReactNode, type RefObject } from 'react';
 import type { ChatAgentInfo } from '../../../../../src/agent/conversation-types.js';
 import { Button, Composer } from '../../../design/index.js';
 import { AgentSign } from '../AgentSign.js';
 import { AttachedFiles } from '../MessageFiles.js';
 import type { useConversationAgents } from '../useConversationAgents.js';
 import type { MessageDraft } from './useMessageDraft.js';
+
+function settingLabels(agent: ChatAgentInfo): string {
+  const values = (['model', 'effort'] as const).map(key => {
+    const value = agent.preferred?.[key];
+    if (!value) return undefined;
+    const catalog = agent[key];
+    if (!catalog) return value;
+    return catalog.options.find(option => option.value === value)?.label ?? 'Saved ' + key + ' unavailable';
+  });
+  return values.filter(Boolean).join(' · ') || 'Choose a model in chat';
+}
 
 /** Chooses the agent for a new chat, with the question the person already has for it. */
 export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer, startsLater, onStart, onCheckAgain, children }: {
@@ -24,6 +35,12 @@ export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer
   const questionId = useId();
   const hintId = useId();
   const detailsId = useId();
+  // The sidebar may still have the list from before the last model change.
+  const refreshPreferences = useEffectEvent(() => {
+    if (agents.data && !agents.isFetching && !agents.isError) void agents.refetch();
+  });
+  useEffect(() => { refreshPreferences(); }, [workspaceId]);
+  const ordered = agents.data?.slice().sort((a, b) => Number(Boolean(b.suggested)) - Number(Boolean(a.suggested)));
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
       <div className="mx-auto max-w-lg space-y-4">
@@ -47,8 +64,8 @@ export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer
           </div>
         )}
         {agents.isFetching && !agents.data && <p role="status" className="text-sm text-muted-foreground">Checking installed agents…</p>}
-        {!agents.isError && agents.data && <div className="grid gap-2" role="group" aria-label="Agent">
-          {agents.data.map((agent) => {
+        {!agents.isError && ordered && <div className="grid gap-2" role="group" aria-label="Agent">
+          {ordered.map((agent) => {
             const { id, name, installed, problem, recoveryCommand, permissionNote } = agent;
             return (
               <div key={id}>
@@ -63,7 +80,11 @@ export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold">{name}</span>
                     <span id={`${detailsId}-${id}`} className="block whitespace-normal text-xs font-normal text-muted-foreground">
-                      {installed && <span className="block">Choose a model in chat</span>}
+                      {installed && <span className="block">
+                        {agent.suggested === 'last' && 'Last used · '}
+                        {agent.suggested === 'default' && 'Default · '}
+                        {settingLabels(agent)}
+                      </span>}
                       {!installed && problem && <span className="block">{problem}</span>}
                       {!installed && recoveryCommand && <code className="block whitespace-pre-wrap break-words">{recoveryCommand}</code>}
                       {installed && permissionNote && <span className="block">{permissionNote}</span>}

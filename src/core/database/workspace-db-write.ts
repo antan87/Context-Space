@@ -1,5 +1,8 @@
 /** Database writes shared by the app, CLI and MCP. The compiled runtime hands SQLite writes to a worker. */
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { findPackageRoot } from '../../utils/package-root.js';
 import type { readPlanView } from '../plan/plan-db-app.js';
 import type { BoardBatchView } from '../board/board-db-app.js';
 import { withAppDbWriteLock, writeAppDb } from './workspace-db-app.js';
@@ -165,7 +168,10 @@ export async function runGitDraftWithWriteLockHeld<W extends Extract<DraftAction
 
 function workerWrite(root: string, write: Write): Promise<Results[Write['type']]> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: { root, write }, execArgv: [] });
+    const workerUrl = import.meta.url.endsWith('/workspace-db-write.js')
+      ? new URL(import.meta.url)
+      : pathToFileURL(path.join(findPackageRoot(import.meta.url, 3), 'dist', 'core', 'database', 'workspace-db-write.js'));
+    const worker = new Worker(workerUrl, { workerData: { root, write }, execArgv: [] });
     let failure: Error | undefined;
     const deadline = setTimeout(() => {
       failure = new WorkerLostError('Workspace database worker took too long to reply.');
