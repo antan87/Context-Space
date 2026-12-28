@@ -430,7 +430,10 @@ test('slow in-flight poll cannot revert Connect success, and Connect never steal
   const slowPollReady = new Promise<void>((resolve) => { releaseSlowPoll = resolve; });
   let releaseConnect!: () => void;
   const connectReady = new Promise<void>((resolve) => { releaseConnect = resolve; });
-  let getCount = 0;
+  // Set once the first answer is on screen. Not a request number: StrictMode mounts the pane twice, and the request it
+  // cancels sometimes reaches this route too.
+  let holdPolls = false;
+  let heldPolls = 0;
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
@@ -441,8 +444,9 @@ test('slow in-flight poll cannot revert Connect success, and Connect never steal
     },
   }));
   await page.route('**/api/mcp/agents', async (route) => {
-    getCount += 1;
-    if (getCount === 2) {
+    if (holdPolls) {
+      holdPolls = false;
+      heldPolls += 1;
       // Stale poll started before Connect; resolves after Connect finishes.
       await slowPollReady;
       return route.fulfill({
@@ -468,10 +472,11 @@ test('slow in-flight poll cannot revert Connect success, and Connect never steal
     const connectBtn = start.getByRole('button', { name: 'Connect' });
     await expect(connectBtn).toBeVisible();
 
-    // Advance past staleTime (60s) and trigger visibilitychange so TanStack Query starts poll #2.
+    // Advance past staleTime (60s) and trigger visibilitychange so TanStack Query polls again.
+    holdPolls = true;
     await page.clock.fastForward('02:00');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-    await expect.poll(() => getCount).toBe(2);
+    await expect.poll(() => heldPolls).toBe(1);
 
     await connectBtn.click();
     await expect(start.getByRole('button', { name: 'Connecting…' })).toBeVisible();
@@ -1059,9 +1064,10 @@ test('with GET /api/mcp/agents returning 500, Start creates the terminal within 
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
     json: { available: true, sessions: [], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] },
   }));
-  await page.route('**/api/mcp/agents', (route) => {
-    getCount += 1;
-    return route.fulfill({ status: 500, json: { error: 'inspect boom' } });
+  await page.route('**/api/mcp/agents', (route) => route.fulfill({ status: 500, json: { error: 'inspect boom' } }));
+  // Only answered requests count: StrictMode mounts the pane twice, and the request it cancels sometimes gets this far.
+  page.on('requestfinished', (request) => {
+    if (new URL(request.url()).pathname === '/api/mcp/agents') getCount += 1;
   });
   await page.route('**/api/terminals/feature-x/create', (route) => {
     createCalls += 1;
@@ -1089,7 +1095,7 @@ test('with GET /api/mcp/agents returning 500, Start creates the terminal within 
 
   expect(elapsedMs).toBeLessThan(2000);
   expect(createCalls).toBe(1);
-  expect(getCount - getsBeforeStart).toBe(1);
+  await expect.poll(() => getCount - getsBeforeStart).toBe(1);
   await page.waitForTimeout(1200);
   expect(getCount).toBe(getsBeforeStart + 1);
 });
