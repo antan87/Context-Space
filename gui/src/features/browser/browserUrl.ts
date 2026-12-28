@@ -41,6 +41,14 @@ function isThisComputer(hostname: string): boolean {
   return mapped !== null && (/^7f[0-9a-f]{2}$/.test(mapped[1]!) || (Number.parseInt(mapped[1]!, 16) === 0 && Number.parseInt(mapped[2]!, 16) === 0));
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function isValidViewPathname(pathname: string): boolean {
   if (!pathname.startsWith('/view/')) return false;
   const remainder = pathname.slice('/view/'.length);
@@ -57,7 +65,7 @@ function isValidViewPathname(pathname: string): boolean {
       return false;
     }
     if (!decoded || decoded === '.' || decoded === '..') return false;
-    if (decoded.includes('/') || decoded.includes('\\') || decoded.includes(':') || /[\x00-\x1f\x7f]/.test(decoded)) {
+    if (decoded.includes('/') || decoded.includes('\\') || decoded.includes(':') || hasControlChar(decoded)) {
       return false;
     }
   }
@@ -81,7 +89,7 @@ function appPortFromOrigin(appOrigin: string | undefined): number | null {
  */
 export function normalizeAddressInput(raw: string, appOrigin?: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return null;
+  if (!trimmed || hasControlChar(trimmed)) return null;
 
   const effectiveOrigin = appOrigin ?? (typeof window !== 'undefined' ? window.location.origin : undefined);
   const appPort = appPortFromOrigin(effectiveOrigin);
