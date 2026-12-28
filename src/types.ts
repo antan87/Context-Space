@@ -832,6 +832,8 @@ export interface RepoVerificationReport {
   /** Git tree hash of the tested working tree; equal after committing it unchanged. */
   contentTree?: string;
   durationMs: number;
+  /** The computer probably ran out of memory during the run, so the failure may not be a real one. The status is still 'fail'. */
+  outOfMemory?: boolean;
   stdout?: string;
   stderr?: string;
   error?: string;
@@ -845,6 +847,8 @@ export interface WorkspaceVerificationReport {
   canProgress: boolean;
   verifiedAt: string;
   durationMs: number;
+  /** How long the run waited for another workspace's tests, not part of the duration. */
+  waitedMs?: number;
   repos: RepoVerificationReport[];
 }
 
