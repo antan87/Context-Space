@@ -143,7 +143,7 @@ describe('workspace menu', () => {
     const tools = /<div role="group" aria-label="Tools".*?<\/div>/.exec(html)![0];
     expect([...tools.matchAll(/aria-label="([^"]+)"/g)].map(match => match[1])).toEqual(
       ['Tools', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Connections']);
-    expect(tools.replace(/<[^>]*>/g, '')).toBe('');
+    expect(tools).not.toMatch(/>[^<]+</);
   });
 
   it('offers a new workspace, also from an archived one', () => {

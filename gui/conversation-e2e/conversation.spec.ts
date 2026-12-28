@@ -491,7 +491,9 @@ test('two conversations go on side by side, each with its own unsent text, and t
 
   const list = page.getByRole('list', { name: 'Conversations' });
   const row = (name: string) => list.getByRole('button', { name });
-  await expect(row('Wait here')).toContainText('Running');
+  // One conversation makes no list: the way to the chat says what it is about and what it does.
+  await expect(page.getByRole('navigation', { name: 'This work' }).getByRole('button', { name: 'Conversation', exact: true })).toHaveAccessibleDescription('Wait here, Running');
+  await expect(list).toHaveCount(0);
   await page.getByTestId('menu-new-conversation').click();
   await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
   await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
