@@ -14,6 +14,7 @@ import {
 import type { PullRequestListItem } from '../core/commits/pull-request-view.js';
 import { cleanRelativePath } from '../core/board/screen-clean.js';
 import { PLAN_LINE_MAX, findPlanItem } from '../core/plan/plan-file.js';
+import { mcpActorName } from './actor.js';
 import type { NexusFlowTool } from './tools.js';
 
 const harness = z.string().max(40).optional().describe('Optional name of the assistant calling this, for example "claude" or "codex".');
@@ -385,7 +386,7 @@ export const screenTools: NexusFlowTool[] = [
     async (input, { root, workspacePath }) => {
       const { storeOf } = await import('../core/database/workspace-db-app.js');
       const database = storeOf(root) === 'database';
-      const by = (input.harness ?? 'ai').trim().toLowerCase() || 'ai';
+      const by = await mcpActorName(input.harness);
       if (input.clear) {
         if (database) {
           const { changePlanDbForApp } = await import('../core/plan/plan-db-app.js');

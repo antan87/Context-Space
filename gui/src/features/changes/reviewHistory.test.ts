@@ -8,6 +8,7 @@ import {
   resetReviewHistoryForTests,
   retireReviewIfWorkspaceChanged,
   retireReviewToken,
+  reviewOriginLabels,
   setActiveReviewSession,
   stripReviewHistoryState,
 } from './reviewHistory.js';
@@ -51,5 +52,9 @@ describe('reviewHistory helpers', () => {
     const t2 = createReviewToken('beta');
     retireReviewToken(t2);
     expect(isActiveReviewEntry(buildReviewHistoryState(null, { workspace: 'beta', token: t2 }), 'beta')).toBe(false);
+  });
+
+  it('labels goal as a review return origin', () => {
+    expect(reviewOriginLabels.goal).toBe('Goal');
   });
 });

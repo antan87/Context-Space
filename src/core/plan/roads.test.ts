@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { apply, cleanTemp, idOf, seeded, undo } from '../workspace-db/testing.js';
 import type { Op, WorkspaceDb } from '../workspace-db/index.js';
 import { SAID_ON_BOARD, SITTING_MS, saysTheSame } from '../workspace-db/index.js';
-import { emptyLog, foldChanges, roadsView, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
+import { emptyLog, foldChanges, roadsView, stepActors, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
 
 afterEach(cleanTemp);
 
@@ -35,6 +35,18 @@ const look = (db: WorkspaceDb, record: RoadsRecord = {}, now = Date.now()) =>
 const claude = (db: WorkspaceDb, ...ops: Op[]) => apply(db, ops.map((op) => (['reword', 'remove', 'move'].includes(op.op) ? { rev: revOf(db, String(op.id)), ...op } : op)), 'claude');
 const revOf = (db: WorkspaceDb, id: string) => (db.sqlite.prepare('SELECT rev FROM blocks WHERE id = ?').get(id) as { rev: number }).rev;
 const goal = (view: ReturnType<typeof look>, title: string) => view.goals.find((g) => g.title === title)!;
+
+describe('who did each step', () => {
+  it('covers every goal, also the ones the roads leave out, and forgets who is on a step after a day', async () => {
+    const { db } = await seeded(PLAN);
+    const [writer, size] = [idOf(db, 'Write the CSV writer'), idOf(db, 'Choose the page size')];
+    await apply(db, [{ op: 'tick', id: size }], 'user');
+    await apply(db, [{ op: 'now', id: writer }], 'codex');
+    const actors = (now: number) => stepActors(foldChanges(emptyLog(), changesOf(db)), blocksOf(db), now);
+    expect(actors(Date.now())).toEqual({ [writer]: { agents: ['codex'] }, [size]: { doneBy: 'user', doneAt: expect.any(String) } });
+    expect(actors(Date.now() + DAY + HOUR)).toEqual({ [size]: { doneBy: 'user', doneAt: expect.any(String) } });
+  });
+});
 
 describe('what counts as a surprise', () => {
   it('a plan that went as written has straight roads', async () => {

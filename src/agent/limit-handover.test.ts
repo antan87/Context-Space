@@ -106,6 +106,10 @@ describe('handing over when a limit stops an agent', () => {
     expect(agents.codex!.sent).toHaveLength(1);
     expect(agents.codex!.sent[0]).toContain('> Add the discount');
     expect(notices()).toEqual(['Claude reached its five-hour limit. Codex takes over.']);
+    expect(conversations.agentMessages(cwd).items).toMatchObject([{
+      kind: 'handover', from: 'Claude', fromHarness: 'claude', to: 'Codex', toHarness: 'codex', limitLabel: 'five-hour limit', at: expect.any(Number),
+    }]);
+    expect(view().room!.entryMeta.find((meta) => meta.handover)?.handover).toMatchObject({ limit: 'five-hour limit' });
     expect(view().room!.focusedParticipantId).toBe(codex);
     expect(status(codex)).toBe('working');
     await end('codex');
@@ -381,6 +385,23 @@ describe('handing over when a limit stops an agent', () => {
     await conversations.dispose();
     conversations = open();
     expect(view().room!.backupParticipantId).toBe(codex);
+  });
+
+  it('is still told, once, by the saved chat: beside another chat and after the app starts again', async () => {
+    chooseBackup(codex);
+    await stopAtLimit('Add the discount');
+    await end('codex');
+    const told = (shownRoom: boolean) => [expect.objectContaining({ kind: 'handover', roomId: id, roomTitle: 'Add the discount', shownRoom })];
+    expect(conversations.agentMessages(cwd).items).toEqual(told(true));
+    const other = conversations.start(cwd, 'claude', id);
+    expect(conversations.agentMessages(cwd).items).toEqual(told(false));
+    await conversations.dispose();
+    conversations = open();
+    expect(conversations.get(cwd)!.id).toBe(other);
+    expect(conversations.agentMessages(cwd)).toEqual({ items: told(false), waitingCount: 0, activeExchange: null });
+    conversations.show(cwd, id);
+    expect(conversations.agentMessages(cwd).items).toEqual(told(true));
+    expect(conversations.agentMessages('/elsewhere').items).toEqual([]);
   });
 
   it('accepts only an agent in the chat, and forgets it when that agent leaves', async () => {

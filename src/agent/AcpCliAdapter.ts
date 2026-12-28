@@ -185,9 +185,11 @@ export class AcpCliAdapter extends EventEmitter {
     // What a room participant may change follows its live mode, checked in src/mcp/server.ts; launch the session
     // server with 'developer' so clients that cache tools/list can call write tools once the person lets them edit.
     const sessionMcpRole: ChatRole | undefined = mcpRole && mcpExtraEnv?.[MCP_ROOM_URL_ENV] ? 'developer' : mcpRole;
+    // The agent starts this server itself and may not hand on its own environment, so the server is told who calls it.
+    const mcpEnv = { ...(this.options.harness ? { CTXSPACE_HARNESS: this.options.harness } : {}), ...mcpExtraEnv };
     const sessionConfig = {
       cwd,
-      mcpServers: sessionMcpRole ? [getAcpMcpServer(toolsWorkspace, sessionMcpRole, mcpExtraEnv)] : [],
+      mcpServers: sessionMcpRole ? [getAcpMcpServer(toolsWorkspace, sessionMcpRole, mcpEnv)] : [],
       ...(sessionMeta ? { _meta: sessionMeta } : {}),
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.

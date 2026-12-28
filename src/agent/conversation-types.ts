@@ -411,6 +411,20 @@ export interface RoomEntryMeta {
   targetParticipantIds?: string[];
   /** When a reply last got more words, if it was written in parts. */
   updatedAt?: number;
+  /** The exchange a message between agents belongs to. */
+  exchangeId?: string;
+  /** On the notice that one agent took over from another that a usage limit stopped. */
+  handover?: RoomHandover;
+}
+
+export interface RoomHandover {
+  /** The agents as the chat names them. */
+  from: string;
+  fromHarness?: string;
+  to: string;
+  toHarness?: string;
+  /** The limit in words, such as "five-hour limit". */
+  limit?: string;
 }
 
 export interface RoomExchangeState {
@@ -430,6 +444,8 @@ export interface PendingAgentHop {
   message: string;
   reason?: 'ask' | 'hop-limit';
   status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+  /** When the agent sent it (ms). Hops saved by an older version have none. */
+  createdAt?: number;
   /** True once the authorized delivery actually started a turn (so un-delivered allowed hops recover on restart). */
   delivered?: boolean;
 }
