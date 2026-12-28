@@ -66,6 +66,7 @@ the rest to these files. They reach back only through `chat-host.ts`, so none of
 | `conversation-turns.ts` | Sends a message to one agent, to several at once, or to several in turn |
 | `conversation-queue.ts` | Messages that wait until an agent is free |
 | `conversation-limits.ts` | Going on after a usage limit |
+| `conversation-handover.ts` `limit-handover.ts` | Another agent takes over after a usage limit, and what it is told |
 | `conversation-answers.ts` | What the person answers to a permission, a question or a sign-in |
 | `agent-events.ts` | Turns what an agent reports into messages and state |
 | `step-clock.ts` `step-output.ts` | When a step began and ended, and what it wrote |

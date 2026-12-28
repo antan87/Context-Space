@@ -1,5 +1,5 @@
-import type { ConversationLimitWindow, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import { hasReset, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
+import type { ConversationSnapshot, ConversationLimitWindow, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
+import { blocksWork, hasReset, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
 
 export const MEMORY_WARNING_PERCENT = 75;
 export const MEMORY_DANGER_PERCENT = 90;
@@ -89,6 +89,29 @@ export function recipientLimitText(
   const spoken = resetsAt === null ? '' : ` Resets ${formatReset(resetsAt, now)}.`;
   return { reached, text: `${recipient.alias} ${state}.${reset}`, spoken: `${recipient.alias} ${state}.${spoken}` };
 }
+
+/** Accounts share usage across agents of one kind. A stop doesn't need a known reset time. */
+export function handoverOptions(snapshot: ConversationSnapshot, focusedId: string | null, now: number) {
+  const participants = snapshot.room?.participants ?? [];
+  const live = participants.filter((p) => p.status !== 'ended');
+  const limited = (p: RoomParticipantSnapshot) => limitAttention(newestLimits(participants, p.agent), now)?.reached;
+  const stopped = live.filter((p) => p.status === 'ready' && limited(p));
+  // One that is still answering can be the backup: the handover waits for it.
+  const able = live.filter((p) => (p.status === 'ready' || p.status === 'working') && !blocksWork(newestLimits(participants, p.agent), now));
+  const backup = participants.find((p) => p.id === snapshot.room?.backupParticipantId);
+  const severalKinds = new Set(live.map((p) => p.agent)).size > 1;
+
+  // Adding a new agent can move focus. Keep the stopped recipient available, but don't
+  // keep offering the same handover after a new request has gone to the backup.
+  const last = stopped.length ? snapshot.entries.findLastIndex((entry) => entry.kind === 'user') : -1;
+  const targets = snapshot.room?.entryMeta[last]?.targetParticipantIds;
+  const from = stopped.find((p) => p.id === focusedId)
+    ?? stopped.find((p) => !targets?.length || targets.includes(p.id));
+  const destinations = from ? able.filter((p) => p.status === 'ready' && p.agent !== from.agent) : [];
+  return { from, destinations, backup, backups: severalKinds ? able : [], severalKinds };
+}
+
+export type HandoverOptions = ReturnType<typeof handoverOptions>;
 
 /** The agent to continue at the reset: ready, at a reached limit with a known reset; the one in focus first. */
 export function resumeCandidate(participants: readonly RoomParticipantSnapshot[], focusedId: string | null, now = Date.now()): RoomParticipantSnapshot | null {

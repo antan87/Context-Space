@@ -31,6 +31,17 @@ It's free and open source, and it works with the Claude Code, Codex or Antigravi
 
 **Your own checkouts are left alone.** A new workspace only reads your repos. Changes happen in a separate copy, on its own branch.
 
+## When an AI reaches its limit
+
+![Claude has reached its five-hour limit. Let Codex continue is beside Continue at reset.](docs/images/handover-once.webp)
+
+When a usage limit stops one AI, another one in the same chat can take over. It gets your last request, the files you attached and the names of the files that were changed.
+
+- **Once:** choose **Let Codex continue** beside **Continue at reset**.
+- **By itself:** open **Usage** above the message box and choose a backup under **When a limit stops an agent**. This is off until you choose one, and applies to that chat.
+
+You need to be signed in to both tools. The backup keeps its own permission setting, and work isn't handed back by itself.
+
 ## Install
 
 Download the latest version from [Releases](https://github.com/antan87/Context-Space/releases/latest). You need [Git](https://git-scm.com) 2.20 or later, and at least one AI tool from the list below, installed and signed in.

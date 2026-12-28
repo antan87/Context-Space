@@ -34,6 +34,7 @@ import { listenToAgent, noticeAbout } from './agent-events.js';
 import { AgentMessages, cancelMessagesOf, listRoomAgents } from './agent-messages.js';
 import { ConversationQueue, MAX_QUEUED } from './conversation-queue.js';
 import { LimitResumes } from './conversation-limits.js';
+import { LimitHandovers } from './conversation-handover.js';
 import { AgentSettings } from './agent-settings.js';
 import { RoomTokens } from './room-tokens.js';
 
@@ -81,6 +82,7 @@ export class Conversations {
   private readonly queue: ConversationQueue;
   private readonly agentMessages: AgentMessages;
   private readonly limits: LimitResumes;
+  private readonly handovers: LimitHandovers;
   private readonly settings: AgentSettings;
   private readonly turns: ConversationTurns;
   /** Who follows a workspace, each with the conversation it follows; without one, the conversation shown. */
@@ -178,7 +180,8 @@ export class Conversations {
     };
     this.queue = new ConversationQueue(chat);
     this.agentMessages = new AgentMessages(chat);
-    this.limits = new LimitResumes(chat, this.queue, alwaysContinue);
+    this.handovers = new LimitHandovers(chat);
+    this.limits = new LimitResumes(chat, this.queue, this.handovers, alwaysContinue);
     this.settings = new AgentSettings(chat, recordsDir);
     this.turns = new ConversationTurns(chat, {
       settings: this.settings, agentMessages: this.agentMessages, queue: this.queue, limits: this.limits,
@@ -236,6 +239,8 @@ export class Conversations {
           || participant.status === 'changing-model'
           || sequenceIds.has(participant.id)
           || a2aTargetIds.has(participant.id)
+          // It is about to take over from an agent that a limit stopped.
+          || (room.planningResumes && room.backupParticipantId === participant.id && participant.status !== 'ended')
           || (queueActive && participant.status !== 'ended' && (hasUntargetedQueue || queuedTargets.has(participant.id))),
         );
         if (isParticipantBusy) {
@@ -564,6 +569,7 @@ export class Conversations {
         nextMode: existing.nextMode,
         focusedParticipantId: room.focusedParticipantId,
         queuePaused: room.queuePaused,
+        queuePausedByTurn: room.queuePausedByTurn,
       };
       // It comes back with the mode the person chose last, also one that still waited for its next answer. It stays in
       // nextMode until the agent is in it, so a start that fails does not lose it.
@@ -595,6 +601,7 @@ export class Conversations {
       }
       if (room.queue.length > 0 && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
         room.queuePaused = true;
+        room.queuePausedByTurn = undefined;
       }
       const savedModel = existing.requestedModel ?? existing.model?.current;
       const savedEffort = existing.requestedEffort ?? existing.effort?.current;
@@ -639,6 +646,7 @@ export class Conversations {
         existing.nextMode = prevSnapshot.nextMode;
         room.focusedParticipantId = prevSnapshot.focusedParticipantId;
         room.queuePaused = prevSnapshot.queuePaused;
+        room.queuePausedByTurn = prevSnapshot.queuePausedByTurn;
         throw error;
       }
       this.publish(cwd, room);
@@ -707,6 +715,7 @@ export class Conversations {
       sameKind[0]!.limits = participant.limits;
     }
     room.turnOrder = room.turnOrder.filter((id) => id !== participantId);
+    if (room.backupParticipantId === participantId) room.backupParticipantId = null;
     room.leftParticipants.push({
       id: participant.id,
       alias: participant.alias,
@@ -755,7 +764,7 @@ export class Conversations {
   setRoomSettings(
     cwd: string,
     roomId: string,
-    settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode },
+    settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode; backupParticipantId?: string | null },
   ): void {
     this.agentMessages.changeSettings(cwd, this.requireRoom(cwd, roomId), settings);
   }
@@ -926,6 +935,7 @@ export class Conversations {
             turnMode: 'turns',
           });
           room.queuePaused = true;
+          room.queuePausedByTurn = undefined;
           notice(`Did not send the opening message to ${participant.alias} because the selected model or effort could not be confirmed. It was saved in the paused queue so you can edit or send it after choosing a model.`);
         } else {
           notice(`Did not send the opening message to ${participant.alias} because the selected model or effort could not be confirmed. Your message: ${unsent}`);
@@ -1043,6 +1053,10 @@ export class Conversations {
     this.limits.plan(cwd, this.requireRoom(cwd, id), participantId, action);
   }
 
+  async handOverAfterLimit(cwd: string, id: string, fromId: string, toId: string): Promise<void> {
+    await this.handovers.handOver(cwd, this.requireRoom(cwd, id), fromId, toId);
+  }
+
   cancelLimitResume(cwd: string, id: string): void {
     const room = this.requireRoom(cwd, id);
     clearLimitResume(room);
@@ -1108,6 +1122,10 @@ export class Conversations {
   async stopTurn(cwd: string, id: string, turnId: string, participantId?: string, preserveSequence = false): Promise<void> {
     const room = this.rooms.find(cwd, id);
     if (!room) return;
+    if (!preserveSequence) {
+      room.waitingHandovers?.clear();
+      room.queuePausedByTurn = undefined;
+    }
     const participant = participantId
       ? room.participants.get(participantId)
       : [...room.participants.values()].find((candidate) => candidate.turnId === turnId);

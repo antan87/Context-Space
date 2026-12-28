@@ -82,6 +82,7 @@ export class ConversationTurns {
     }
     // Writing first takes over from what was planned for the reset.
     clearLimitResume(room);
+    room.queuePausedByTurn = undefined;
     const turnModeLabel: RoomEntryMeta['turnModeLabel'] = targets.length === 1 ? 'single' : turnMode;
     const targetLabel = targets.map((target) => target.alias).join(', ');
     for (const hop of room.pendingHops) {
@@ -291,7 +292,10 @@ export class ConversationTurns {
       if (participant.status === 'working') {
         finishEntries(room, participant.id);
         participant.status = 'ready';
-        if (failed && room.queue.length) room.queuePaused = true;
+        if (failed && room.queue.length && !room.queuePaused) {
+          room.queuePaused = true;
+          room.queuePausedByTurn = turnId;
+        }
         const isSyntheticQuotaLimit = Boolean(
           participant.limits
           && participant.limits.status === 'reached'
@@ -310,15 +314,20 @@ export class ConversationTurns {
             { authorLabel: 'ContextSpace' },
           );
         }
-        this.chat.changed(cwd, room);
-        this.parts.settings.takeNextMode(cwd, room, participant);
+        // Counted before anyone hears that this agent is free: a takeover may follow, and an update must not start first.
+        if (failed) room.planningResumes = (room.planningResumes ?? 0) + 1;
+        try {
+          this.chat.changed(cwd, room);
+          this.parts.settings.takeNextMode(cwd, room, participant);
 
-        if (sequenceId) {
-          this.finishStep(cwd, room, sequenceId, participant.id, turnId);
+          if (sequenceId) {
+            this.finishStep(cwd, room, sequenceId, participant.id, turnId);
+          }
+          this.parts.agentMessages.deliver(cwd, room);
+          this.parts.queue.advance(cwd, room);
+        } finally {
+          if (failed) void this.parts.limits.afterFailedTurn(cwd, room, participant, turnId);
         }
-        this.parts.agentMessages.deliver(cwd, room);
-        this.parts.queue.advance(cwd, room);
-        if (failed) void this.parts.limits.planAlways(cwd, room, participant, turnId);
       } else if (sequenceId && participant.status !== 'stopping') {
         this.finishStep(cwd, room, sequenceId, participant.id, turnId);
       }

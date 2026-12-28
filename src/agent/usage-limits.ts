@@ -71,6 +71,16 @@ export function limitAttention(limits: ConversationLimits | null | undefined, no
   return over ? null : { reached: false, window: null, resetsAt: limits.resetsAt };
 }
 
+/** An agent that never says when its limit resets is worth trying again after this long. */
+const TRY_AGAIN_MS = 5 * 3_600_000;
+
+/** Whether a reached limit keeps an agent from being given more work now. */
+export function blocksWork(limits: ConversationLimits | null | undefined, now = Date.now()): boolean {
+  const attention = limitAttention(limits, now);
+  if (!attention?.reached) return false;
+  return attention.resetsAt !== null || limits?.reportedAt === undefined || now - limits.reportedAt < TRY_AGAIN_MS;
+}
+
 /** The newest report among agents of one kind: they share one account, so an older report is out of date. */
 export function newestLimits<T extends { agent: string; limits?: ConversationLimits | null }>(
   participants: Iterable<T>,

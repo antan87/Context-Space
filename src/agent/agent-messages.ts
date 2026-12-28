@@ -509,8 +509,14 @@ export class AgentMessages {
   changeSettings(
     cwd: string,
     room: ConversationRoom,
-    settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode },
+    settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode; backupParticipantId?: string | null },
   ): void {
+    if (settings.backupParticipantId) {
+      const backup = room.participants.get(settings.backupParticipantId);
+      if (!backup || backup.removing) throw new ConversationError('This agent is not in the chat.', 409);
+      if (backup.status === 'ended') throw new ConversationError(`${backup.alias} is not connected.`, 409);
+    }
+    const prevBackup = room.backupParticipantId;
     const prevTalkMode = room.agentTalkMode;
     const prevTurnMode = room.turnMode;
     const prevPendingHops = room.pendingHops.map((hop) => ({ ...hop }));
@@ -551,11 +557,13 @@ export class AgentMessages {
       }
     }
     if (settings.turnMode !== undefined) room.turnMode = settings.turnMode;
+    if (settings.backupParticipantId !== undefined) room.backupParticipantId = settings.backupParticipantId;
     try {
       this.chat.save(cwd, room);
     } catch (error) {
       room.agentTalkMode = prevTalkMode;
       room.turnMode = prevTurnMode;
+      room.backupParticipantId = prevBackup;
       room.pendingHops = prevPendingHops;
       room.pendingA2aQueue = prevQueue;
       room.activeExchange = prevActiveExchange;
