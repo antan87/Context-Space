@@ -397,6 +397,9 @@ function WorkspaceDocuments({
           onAskInCLI={!readOnly && askInCLI
             ? () => askInCLI(askCard({ kind: 'file', title: displayTitle ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath }))
             : undefined}
+          onAskMessage={!readOnly && askInCLI
+            ? (message) => askInCLI({ line: message, preserveFocus: false })
+            : undefined}
           onClose={closeReader}
           onSave={(content, options) => handleReaderSave(openPath, content, options)}
           onSaveAsCopy={(content) => handleReaderSaveAsCopy(openPath, content)}

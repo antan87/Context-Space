@@ -16,7 +16,7 @@ import type { ReaderPreview } from './useReaderPreview.js';
 export function OpenDocument({
   workspaceId, workspacePath, openPath, readerRepo, title, byline, now, reading, access, raw, onToggleRaw, initialEditing, draft,
   draftStorageError, externalModifiedAt, navigation, showNavRail, toggleNavRail, overlayRef, navigationRef,
-  onBack, onOpenFile, onAskInCLI, headerActions, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
+  onBack, onOpenFile, onAskInCLI, onAskMessage, headerActions, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
 }: {
   workspaceId: string;
   workspacePath?: string;
@@ -41,6 +41,7 @@ export function OpenDocument({
   onBack: () => void;
   onOpenFile: (path: string, opener: HTMLElement | null) => void;
   onAskInCLI?: () => void;
+  onAskMessage?: (message: string) => void;
   headerActions?: ReactNode;
   onClose: () => void;
   onSave: DocumentViewerProps['onSave'];
@@ -110,6 +111,7 @@ export function OpenDocument({
             repo={readerRepo}
             raw={isRaw}
             onViewUrlReady={handleViewUrlReady}
+            onAskInCLI={onAskMessage}
           />
         ) : undefined}
         customBodyFramed={isHtml && !raw}

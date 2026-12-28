@@ -829,6 +829,7 @@ export function BoardReader({
               repo={repo?.name}
               raw={raw}
               onViewUrlReady={handleViewUrlReady}
+              onAskInCLI={!readOnly && onAskInCLI ? (text) => onAskInCLI({ line: text, preserveFocus: false }) : undefined}
             />
           ) : (
             <DiagramFixContext value={fixDiagram}>
