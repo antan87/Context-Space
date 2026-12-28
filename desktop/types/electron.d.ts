@@ -1,14 +1,25 @@
 // Minimal ambient declarations so `tsc -p desktop/tsconfig.json` type-checks
 // desktop/ without requiring desktop/node_modules (Electron binaries) in root CI.
 
+declare namespace NodeJS {
+  interface Process {
+    resourcesPath?: string;
+  }
+}
+
 declare module 'electron' {
   export interface App {
     isPackaged: boolean;
+    isReady(): boolean;
     getVersion(): string;
     getName(): string;
     getPath(name: string): string;
     setPath(name: string, path: string): void;
     whenReady(): Promise<void>;
+    disableHardwareAcceleration(): void;
+    commandLine: {
+      appendSwitch(switchName: string, value?: string): void;
+    };
     quit(): void;
     relaunch(options?: { args?: string[]; execPath?: string }): void;
     exit(exitCode?: number): void;
@@ -16,6 +27,18 @@ declare module 'electron' {
     on(event: string, listener: (...args: any[]) => void): this;
     once(event: string, listener: (...args: any[]) => void): this;
   }
+
+  export interface NativeImage {
+    getSize(): { width: number; height: number };
+    resize(options: { width?: number; height?: number; quality?: 'good' | 'better' | 'best' }): NativeImage;
+    toPNG(): Buffer;
+  }
+
+  export const nativeImage: {
+    createFromDataURL(dataURL: string): NativeImage;
+    createFromBuffer(buffer: Buffer): NativeImage;
+    createFromPath(path: string): NativeImage;
+  };
 
   export interface WebContents {
     id: number;
@@ -26,6 +49,7 @@ declare module 'electron' {
     loadFile(filePath: string): Promise<void>;
     reload(): void;
     isDestroyed(): boolean;
+    executeJavaScript(code: string, userGesture?: boolean): Promise<any>;
     openDevTools(options?: Record<string, unknown>): void;
     copy(): void;
     cut(): void;
@@ -122,4 +146,21 @@ declare module 'electron-updater' {
   }
   const updaterPackage: { autoUpdater: AutoUpdater };
   export default updaterPackage;
+}
+
+declare module '@playwright/test' {
+  export interface PlaywrightPage {
+    url(): string;
+    waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
+    evaluate<T, A = unknown>(pageFunction: (arg?: A) => T | Promise<T>, arg?: A): Promise<T>;
+  }
+  export interface ElectronApplication {
+    firstWindow(): Promise<PlaywrightPage>;
+    evaluate<T, A = unknown>(pageFunction: (electron: any, arg?: A) => T | Promise<T>, arg?: A): Promise<T>;
+    process(): { pid?: number };
+    close(): Promise<void>;
+  }
+  export const _electron: {
+    launch(options?: Record<string, unknown>): Promise<ElectronApplication>;
+  };
 }
