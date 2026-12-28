@@ -1,8 +1,9 @@
-import type { RefObject } from 'react';
+import { useCallback, useState, type ReactNode, type RefObject } from 'react';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { classifyMarkdownLink } from '../../components/markdownLinks.js';
 import { Button, Spinner } from '../../design/index.js';
 import { documentFileUrl } from '../board/boardActions.js';
+import { ReaderPage } from '../board/ReaderPage.js';
 import { agoText } from '../plan/whatsNew.js';
 import { DocumentViewer, type DocumentViewerNavigation, type DocumentViewerProps } from '../work-guidance/DocumentViewer.js';
 import type { ReaderDocumentDraftState } from './documentMutations.js';
@@ -15,7 +16,7 @@ import type { ReaderPreview } from './useReaderPreview.js';
 export function OpenDocument({
   workspaceId, workspacePath, openPath, readerRepo, title, byline, now, reading, access, raw, onToggleRaw, initialEditing, draft,
   draftStorageError, externalModifiedAt, navigation, showNavRail, toggleNavRail, overlayRef, navigationRef,
-  onBack, onOpenFile, onAskInCLI, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
+  onBack, onOpenFile, onAskInCLI, headerActions, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
 }: {
   workspaceId: string;
   workspacePath?: string;
@@ -40,12 +41,19 @@ export function OpenDocument({
   onBack: () => void;
   onOpenFile: (path: string, opener: HTMLElement | null) => void;
   onAskInCLI?: () => void;
+  headerActions?: ReactNode;
   onClose: () => void;
   onSave: DocumentViewerProps['onSave'];
   onSaveAsCopy: DocumentViewerProps['onSaveAsCopy'];
   onMove: DocumentViewerProps['onMove'];
   onDraftStateChange: DocumentViewerProps['onDraftStateChange'];
 }) {
+  const docKey = documentRowKey({ path: openPath, repo: readerRepo });
+  const [viewLink, setViewLink] = useState<{ key: string; url: string } | null>(null);
+  const activeViewUrl = viewLink?.key === docKey ? viewLink.url : null;
+  const handleViewUrlReady = useCallback((url: string) => {
+    setViewLink({ key: docKey, url });
+  }, [docKey]);
   const links: MarkdownDocumentLinks = {
     workspaceRoot: readerRepo ? undefined : workspacePath,
     documentPath: openPath,
@@ -53,6 +61,7 @@ export function OpenDocument({
     fileUrl: (name) => documentFileUrl(workspaceId, name, readerRepo),
     onOpenFile: (linkedPath, _line, opener) => onOpenFile(linkedPath, opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)),
   };
+  const isHtml = reading.kind === 'html';
   return (
     <div
       ref={overlayRef}
@@ -70,7 +79,7 @@ export function OpenDocument({
         />
       )}
       <DocumentViewer
-        key={documentRowKey({ path: openPath, repo: readerRepo })}
+        key={docKey}
         fill
         fillFrame
         className="min-w-0 flex-1"
@@ -84,6 +93,7 @@ export function OpenDocument({
             onShowRail={() => toggleNavRail(true)}
           />
         )}
+        headerActions={headerActions}
         onAskInCLI={onAskInCLI}
         title={openPath}
         displayTitle={title}
@@ -93,8 +103,18 @@ export function OpenDocument({
         displayEditedAt={byline.modifiedAt ? agoText(byline.modifiedAt, now) : undefined}
         focusableTitle={Boolean(readerRepo)}
         preview={reading.preview}
+        renderCustomBody={isHtml ? ({ raw: isRaw }) => (
+          <ReaderPage
+            workspaceId={workspaceId}
+            path={openPath}
+            repo={readerRepo}
+            raw={isRaw}
+            onViewUrlReady={handleViewUrlReady}
+          />
+        ) : undefined}
+        customBodyFramed={isHtml && !raw}
         fileUrl={documentFileUrl(workspaceId, openPath, readerRepo)}
-        downloadHref={`${documentFileUrl(workspaceId, openPath, readerRepo)}&download=1`}
+        downloadHref={isHtml && activeViewUrl ? `${activeViewUrl}?download=1` : `${documentFileUrl(workspaceId, openPath, readerRepo)}&download=1`}
         share={readerRepo ? undefined : {
           docPath: openPath,
           kind: reading.kind,
@@ -103,7 +123,7 @@ export function OpenDocument({
             return target.kind === 'workspace-file' ? documentFileUrl(workspaceId, target.path) : null;
           },
         }}
-        browserHref={!readerRepo && reading.kind === 'html' ? `${documentFileUrl(workspaceId, openPath, readerRepo)}&open=1` : undefined}
+        browserHref={isHtml ? (activeViewUrl ?? (!readerRepo ? `${documentFileUrl(workspaceId, openPath, readerRepo)}&open=1` : undefined)) : undefined}
         links={links}
         raw={raw}
         onToggleRaw={

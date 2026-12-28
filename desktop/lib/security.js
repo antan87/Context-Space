@@ -39,7 +39,8 @@ export function isAppShellNavigation(candidate, port) {
 
 /**
  * Validates whether a local URL is an explicit document preview meant to render
- * in the user's external browser (`/api/workspace/:id/documents/file?open=1`).
+ * in the user's external browser (`/api/workspace/:id/documents/file?open=1` or
+ * a scoped read-only `/view/<token>/<path>` link).
  */
 export function isDocumentBrowserOpenUrl(candidate, assignedPort) {
   if (!Number.isInteger(Number(assignedPort)) || Number(assignedPort) <= 0 || Number(assignedPort) > 65535) return false;
@@ -47,8 +48,31 @@ export function isDocumentBrowserOpenUrl(candidate, assignedPort) {
     const url = new URL(String(candidate));
     if (url.protocol !== 'http:' || url.hostname !== 'localhost' || url.username || url.password) return false;
     if (url.origin !== exactLocalOrigin(assignedPort)) return false;
-    if (!/^\/api\/workspace\/[^/]+\/documents\/file$/.test(url.pathname)) return false;
-    return url.searchParams.get('open') === '1';
+    if (/^\/api\/workspace\/[^/]+\/documents\/file$/.test(url.pathname)) {
+      return url.searchParams.get('open') === '1';
+    }
+    if (!url.pathname.startsWith('/view/')) return false;
+    if (url.searchParams.get('download') === '1') return false;
+    const remainder = url.pathname.slice('/view/'.length);
+    if (remainder.includes('\\') || /%2f|%5c|%00/i.test(remainder)) return false;
+    const parts = remainder.split('/');
+    if (parts.length < 2) return false;
+    const token = parts[0];
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(token)) return false;
+    for (const rawSeg of parts.slice(1)) {
+      if (!rawSeg) return false;
+      let decoded;
+      try {
+        decoded = decodeURIComponent(rawSeg);
+      } catch {
+        return false;
+      }
+      if (!decoded || decoded === '.' || decoded === '..') return false;
+      if (decoded.includes('/') || decoded.includes('\\') || decoded.includes(':') || /[\x00-\x1f\x7f]/.test(decoded)) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }

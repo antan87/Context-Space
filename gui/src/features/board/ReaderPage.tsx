@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button } from '../../components/ui/button.js';
+import { Button } from '../../design/index.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { requestDocumentViewLink, type DocumentViewLinkResult } from './boardActions.js';
 

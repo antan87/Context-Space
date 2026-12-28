@@ -88,4 +88,39 @@ describe('desktop navigation guard', () => {
     // Rejects other localhost paths even if open=1
     expect(externalLinkTarget('http://localhost:43123/api/config?open=1', 43123)).toBeNull();
   });
+
+  it('allows scoped read-only /view/<token>/<path> URLs when assignedPort matches', () => {
+    const token = 'a'.repeat(43);
+    const validNested = `http://localhost:43123/view/${token}/design/wireframe.html`;
+    const validEncoded = `http://localhost:43123/view/${token}/design/my%20wireframe.html?frame=1`;
+    expect(isDocumentBrowserOpenUrl(validNested, 43123)).toBe(true);
+    expect(externalLinkTarget(validNested, 43123)).toBe(validNested);
+    expect(isDocumentBrowserOpenUrl(validEncoded, 43123)).toBe(true);
+    expect(externalLinkTarget(validEncoded, 43123)).toBe(validEncoded);
+
+    // Rejects wrong port, non-localhost, credentials
+    expect(isDocumentBrowserOpenUrl(validNested, 43124)).toBe(false);
+    expect(externalLinkTarget(validNested, 43124)).toBeNull();
+    expect(isDocumentBrowserOpenUrl(`http://127.0.0.1:43123/view/${token}/design/wireframe.html`, 43123)).toBe(false);
+    expect(isDocumentBrowserOpenUrl(`http://user@localhost:43123/view/${token}/design/wireframe.html`, 43123)).toBe(false);
+
+    // Rejects short/invalid tokens, missing path segment, traversal, encoded separators, and download=1
+    for (const bad of [
+      `http://localhost:43123/view/short/design/wireframe.html`,
+      `http://localhost:43123/view/${'a'.repeat(31)}/a.html`,
+      `http://localhost:43123/view/${'a'.repeat(129)}/a.html`,
+      `http://localhost:43123/view/${token}`,
+      `http://localhost:43123/view/${token}/`,
+      `http://localhost:43123/view/${token}/../secret.html`,
+      `http://localhost:43123/view/${token}/%2e%2e/secret.html`,
+      `http://localhost:43123/view/${token}/design%2fwireframe.html`,
+      `http://localhost:43123/view/${token}/design%5cwireframe.html`,
+      `http://localhost:43123/view/${token}/design/a%00.html`,
+      `http://localhost:43123/view/${token}/design/wireframe.html?download=1`,
+      `http://localhost:43123/view/${token}/design//wireframe.html`,
+    ]) {
+      expect(isDocumentBrowserOpenUrl(bad, 43123), bad).toBe(false);
+      expect(externalLinkTarget(bad, 43123), bad).toBeNull();
+    }
+  });
 });

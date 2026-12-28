@@ -69,6 +69,12 @@ export interface DocumentViewerProps {
   /** Null while the preview request is in flight; `status` is shown in the body instead. */
   preview: DocumentPreviewData | null;
   status?: ReactNode;
+  /** Optional custom body renderer (e.g. ReaderPage for HTML or VideoReviewer for video), rendered even while preview metadata loads. */
+  renderCustomBody?: (ctx: { raw: boolean; expanded: boolean }) => ReactNode;
+  /** When true and not editing/raw, gives the custom body full edge-to-edge height without padding or outer scrollbars. */
+  customBodyFramed?: boolean;
+  /** Extra header controls rendered beside Ask in CLI in fill mode. */
+  headerActions?: ReactNode;
   fileUrl?: string;
   downloadHref?: string;
   /** Opts the fill reader into sharing, including while its preview loads. */
@@ -164,6 +170,9 @@ export function DocumentViewer({
   focusableTitle,
   preview,
   status,
+  renderCustomBody,
+  customBodyFramed = false,
+  headerActions,
   fileUrl = '',
   downloadHref,
   share,
@@ -840,26 +849,28 @@ export function DocumentViewer({
   const handleImageClick = onImageClick ?? (() => setExpanded((value) => !value));
 
   // The frame of a page or a PDF that has the body to itself, in a body that does not scroll.
-  const framed = fill && fillFrame && !editing && !raw && (preview?.kind === 'html' || (preview?.kind === 'pdf' && preview.content === undefined));
+  const framed = fill && fillFrame && !editing && !raw && (customBodyFramed || preview?.kind === 'html' || (preview?.kind === 'pdf' && preview.content === undefined));
   const hasExpand = !fill || !chromeless;
   const body = (expandedNow: boolean) => {
     const content = editing
       ? expandedNow === expanded
         ? editorView
         : null
-      : preview
-        ? <DocumentPreview
-            lineTools={lineTools}
-            preview={preview}
-            fileUrl={fileUrl}
-            raw={raw}
-            expanded={expandedNow || isImageExpanded}
-            fillFrame={framed && !expandedNow}
-            trusted
-            links={guardedLinks}
-            onImageClick={preview.kind === 'image' ? handleImageClick : undefined}
-          />
-        : <>{status}</>;
+      : renderCustomBody
+        ? renderCustomBody({ raw, expanded: expandedNow })
+        : preview
+          ? <DocumentPreview
+              lineTools={lineTools}
+              preview={preview}
+              fileUrl={fileUrl}
+              raw={raw}
+              expanded={expandedNow || isImageExpanded}
+              fillFrame={framed && !expandedNow}
+              trusted
+              links={guardedLinks}
+              onImageClick={preview.kind === 'image' ? handleImageClick : undefined}
+            />
+          : <>{status}</>;
     return hasExpand
       ? <DiagramFullScreenContext value={expandedNow ? 'fullscreen' : 'available'}>{content}</DiagramFullScreenContext>
       : content;
@@ -945,6 +956,7 @@ export function DocumentViewer({
           </Button>
         </>
       )}
+      {headerActions}
       {onAskInCLI && (
         <Button size="xs" variant="ghost" className="size-7 shrink-0 p-0" aria-label="Ask in CLI" title="Ask in CLI" onClick={handleAskInCLI}>
           <Terminal aria-hidden="true" size={13} />
@@ -1174,7 +1186,11 @@ export function DocumentViewer({
           {!chromeless && fillChrome(false)}
           <div
             data-document-scroll={framed || editing || isImageExpanded && preview?.kind === 'image' ? undefined : ''}
-            className={cn('min-h-0 min-w-0 flex-1 px-5 py-4', framed || editing || (isImageExpanded && preview?.kind === 'image') ? 'flex flex-col overflow-hidden' : 'overflow-auto')}
+            className={cn(
+              'min-h-0 min-w-0 flex-1',
+              customBodyFramed && !editing && !raw ? 'p-0' : 'px-5 py-4',
+              framed || editing || (isImageExpanded && preview?.kind === 'image') ? 'flex flex-col overflow-hidden' : 'overflow-auto',
+            )}
           >
             {guidance}
             {body(false)}
@@ -1200,7 +1216,7 @@ export function DocumentViewer({
           {fill ? (
             <>
               {fillChrome(true)}
-              <div className="flex min-h-0 flex-1 flex-col overflow-auto p-3 sm:p-4">
+              <div className={cn('flex min-h-0 flex-1 flex-col', customBodyFramed && !editing && !raw ? 'overflow-hidden p-0' : 'overflow-auto p-3 sm:p-4')}>
                 {guidance}
                 {body(true)}
               </div>
