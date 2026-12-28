@@ -20,8 +20,8 @@ describe('Antigravity chat', () => {
 
   it('reports a missing CLI without attempting a probe', async () => {
     const probe = vi.fn();
-    await expect(antigravity.find({ resolveDirect: () => null, probe }, false)).resolves.toMatchObject({
-      ok: false, failure: { issue: 'missing-cli', recoveryCommand: 'agy' },
+    await expect(antigravity.find({ platform: 'win32', resolveDirect: () => null, probe }, false)).resolves.toMatchObject({
+      ok: false, failure: { issue: 'missing-cli', recoveryCommand: 'irm https://antigravity.google/cli/install.ps1 | iex' },
     });
     expect(probe).not.toHaveBeenCalled();
   });

@@ -16,7 +16,7 @@ export const antigravity: ChatHarness = {
   skillPrefix: '/',
   async find({ resolveDirect = resolveDirectExecutable, probe = runProbe, ...lookup }) {
     const resolved = resolveDirect(binary, lookup);
-    if (!resolved) return failed(detectAntigravityCliStatus({ hasBinary: false }));
+    if (!resolved) return failed(detectAntigravityCliStatus({ hasBinary: false, platform: lookup.platform }));
     const env = withCleanPathEnv(lookup.env ?? process.env, resolved.path, lookup.platform ?? process.platform);
     const launch = { ...resolved.launch, env };
     const help = await probe(launch, ['acp', '--help']);
@@ -35,7 +35,7 @@ export const antigravity: ChatHarness = {
     };
     return failed({
       usable: false, setupIssue: 'probe-failed',
-      message: 'NexusFlow could not verify Antigravity ACP support. Check it in a terminal, then try again.',
+      message: 'ContextSpace could not verify Antigravity ACP support. Check it in a terminal, then try again.',
       recoveryCommand: 'agy acp --help',
     });
   },

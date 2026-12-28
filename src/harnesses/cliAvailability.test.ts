@@ -150,15 +150,19 @@ describe('detectAntigravityCliStatus', () => {
     expect(detectAntigravityCliStatus({ hasBinary: true }).usable).toBe(true);
   });
 
-  it('reports the missing binary otherwise', () => {
-    const status = detectAntigravityCliStatus({ hasBinary: false });
+  it.each([
+    ['linux', 'curl -fsSL https://antigravity.google/cli/install.sh | bash'],
+    ['darwin', 'curl -fsSL https://antigravity.google/cli/install.sh | bash'],
+    ['win32', 'irm https://antigravity.google/cli/install.ps1 | iex'],
+  ] as const)('says how to install a missing agy on %s', (platform, recoveryCommand) => {
+    const status = detectAntigravityCliStatus({ hasBinary: false, platform });
 
     expect(status.usable).toBe(false);
-    expect(status.message).toMatch(/agy/);
+    expect(status.message).toMatch(/Antigravity was not found/);
     expect(status).toMatchObject({
       setupIssue: 'missing-cli',
-      recoveryCommand: 'agy',
-      recoveryLabel: 'Copy CLI command',
+      recoveryCommand,
+      recoveryLabel: 'Copy install command',
     });
   });
 });
