@@ -1018,6 +1018,32 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'All 80 tests pass.');
         return { stopReason: 'end_turn' };
       }
+      if (prompt === 'Build and go on' || prompt === 'Build and hang') {
+        // As recorded from Claude: the command ends after the turn, and Claude then says so without a message.
+        const id = 'later';
+        const meta = (_meta, fields = {}) => update(client, { sessionUpdate: 'tool_call_update', toolCallId: id, _meta, ...fields });
+        await update(client, { sessionUpdate: 'tool_call', toolCallId: id, kind: 'execute', title: 'npm run build', status: 'pending', rawInput: { command: 'npm run build', description: 'Build the app' }, _meta: { terminal_info: { terminal_id: id } } });
+        await meta({ claudeCode: { toolName: 'Bash', toolResponse: { stdout: '', backgroundTaskId: 'b2' } } });
+        await meta({ claudeCode: { toolName: 'Bash' } }, { status: 'completed' });
+        await reply(client, 'The build is started.');
+        const say = (text) => update(client, { sessionUpdate: 'agent_message_chunk', messageId: 'msg_own', content: { type: 'text', text } });
+        void (async () => {
+          await wait(300);
+          await meta({ terminal_output: { terminal_id: id, data: 'built\n\n[exited with code 0]\n' } });
+          await meta({ terminal_exit: { terminal_id: id, exit_code: null, signal: null } });
+          await update(client, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '> a notice' } });
+          await wait(100);
+          await say('The build ');
+          await say('is done.');
+          if (prompt === 'Build and hang') return;
+          await update(client, { sessionUpdate: 'tool_call', toolCallId: 'own-look', kind: 'read', title: 'Read dist/index.js', status: 'in_progress', locations: [{ path: 'dist/index.js' }] });
+          await wait(400);
+          await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'own-look', status: 'completed' });
+          await say('It looks right.');
+          await update(client, { sessionUpdate: 'usage_update', used: 10, size: 100, cost: { amount: 0.01, currency: 'USD' }, _meta: { '_claude/origin': { kind: 'task-notification' } } });
+        })().catch(() => undefined);
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Leave commands running' || prompt === 'End the commands') {
         const meta = (toolCallId, _meta, fields = {}) => update(client, { sessionUpdate: 'tool_call_update', toolCallId, _meta, ...fields });
         const wrote = (id, data) => ({ terminal_id: id, data });

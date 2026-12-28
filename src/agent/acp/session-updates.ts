@@ -22,11 +22,18 @@ export type AcpHistoryEntry =
   | { role: 'activity'; activity: AcpActivity }
   | { role: 'output'; output: AcpStepOutput };
 
+/** A turn of the agent's own ends without its last report when it failed, so it is also over after this much silence. */
+const OWN_TURN_SILENCE_MS = 60_000;
+/** How long a stopped one may take to say that it is over. */
+const OWN_TURN_STOP_MS = 2_000;
+
 /** What the updates need from the connection to their agent. */
 export interface UpdateHost {
   harness?: string;
   /** The session of the agent itself, also while it is still being opened. */
   ownSession(): string | null;
+  /** The agent answers a message. */
+  inTurn(): boolean;
   cancelRequestsOf(sessionIds: ReadonlySet<string>): void;
   emit(event: string, ...args: unknown[]): void;
 }
@@ -45,6 +52,9 @@ export class SessionUpdates {
   /** The commands of this turn whose terminal is open. */
   private readonly terminals = new Set<string>();
 
+  /** The turn the agent began by itself, without a message. */
+  private ownTurn: { timer?: ReturnType<typeof setTimeout>; over: Promise<void>; end: () => void } | null = null;
+
   constructor(private readonly host: UpdateHost) {
     this.subagents = new Subagents({
       ownSession: () => host.ownSession(),
@@ -58,6 +68,7 @@ export class SessionUpdates {
 
   /** Forgets the steps and helpers of a session that is over. */
   clear(): void {
+    this.closeOwnTurn();
     this.replaying = false;
     this.background.clear();
     this.forgetTurn();
@@ -77,6 +88,62 @@ export class SessionUpdates {
       this.background.set(activity.id, {});
       this.host.emit('activity', this.asShown(activity));
     }
+  }
+
+  /** Whether this begins a turn of the agent's own. The bridge's notices also come between turns, but have no message id. */
+  private beginsOwnTurn(update: acp.SessionUpdate): boolean {
+    if (this.ownTurn || this.replaying || !this.listening || this.host.inTurn() || !getAdapterHooks(this.host.harness)?.startsOwnTurns) return false;
+    if (update.sessionUpdate === 'tool_call') return true;
+    return update.sessionUpdate === 'agent_message_chunk' && Boolean((update as { messageId?: unknown }).messageId);
+  }
+
+  private beginOwnTurn(): void {
+    let end!: () => void;
+    const over = new Promise<void>((resolve) => { end = resolve; });
+    this.ownTurn = { over, end };
+    this.host.emit('own_turn_started');
+  }
+
+  /** A step can be silent for long, and one that waits for a permission is a step too. */
+  private endOwnTurnWhenSilent(): void {
+    const turn = this.ownTurn;
+    if (!turn) return;
+    clearTimeout(turn.timer);
+    turn.timer = setTimeout(() => {
+      const busy = [...this.activities.values()].some(({ id, status }) => !this.background.has(id) && (status === 'pending' || status === 'in_progress'));
+      if (busy) this.endOwnTurnWhenSilent();
+      else this.endOwnTurn();
+    }, OWN_TURN_SILENCE_MS);
+    turn.timer.unref();
+  }
+
+  private closeOwnTurn(): boolean {
+    const turn = this.ownTurn;
+    if (!turn) return false;
+    this.ownTurn = null;
+    clearTimeout(turn.timer);
+    turn.end();
+    return true;
+  }
+
+  endOwnTurn(): void {
+    if (!this.closeOwnTurn()) return;
+    this.keepRunningCommands();
+    this.forgetTurn();
+    this.host.emit('own_turn_ended');
+  }
+
+  /** The agent was told to stop. Resolves when its own turn is over; at once when it is in none. */
+  async ownTurnStopped(): Promise<void> {
+    const turn = this.ownTurn;
+    if (!turn) return;
+    const timer = setTimeout(() => { if (this.ownTurn === turn) this.endOwnTurn(); }, OWN_TURN_STOP_MS);
+    await turn.over;
+    clearTimeout(timer);
+  }
+
+  get inOwnTurn(): boolean {
+    return this.ownTurn !== null;
   }
 
   private asShown(activity: AcpActivity, pictures: string[] = []): AcpActivity {
@@ -116,6 +183,8 @@ export class SessionUpdates {
       this.host.emit('commands', update.availableCommands);
       return;
     }
+    if (this.beginsOwnTurn(update)) this.beginOwnTurn();
+    this.endOwnTurnWhenSilent();
     if (update.sessionUpdate === 'agent_message_chunk' && !this.replaying) {
       // A status report rides on a message: it still shows as text, and the panel learns which server.
       const meta = (update as { _meta?: unknown })._meta;
@@ -145,6 +214,7 @@ export class SessionUpdates {
         limits = undefined;
       }
       if (limits) this.host.emit('limits', limits);
+      if ((update as { cost?: unknown }).cost) this.endOwnTurn();
       const rawUsed = usageUpdate.used;
       const rawSize = usageUpdate.size;
       this.host.emit('memory', typeof rawUsed === 'number' && Number.isFinite(rawUsed) && rawUsed >= 0 ? rawUsed : null);

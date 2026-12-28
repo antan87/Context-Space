@@ -82,6 +82,11 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
       // A message from one agent to another is also among the sender's own words.
       if (entry.kind === 'user') return;
     }
+    if (about?.ownTurn && about.participantId) {
+      // It went on by itself, maybe hours later: that wait is no part of its work.
+      close(false, [about.participantId]);
+      messages.push({ at: about.createdAt, to: [about.participantId], inTurns: false });
+    }
     let turn = open.get(about?.participantId ?? '');
     if (entry.kind === 'activity') {
       turn = turnOf(index, { key: about?.entryId ?? entry.id, startedAt: entry.startedAt, participantId: about?.participantId, agentLabel: about?.authorLabel });

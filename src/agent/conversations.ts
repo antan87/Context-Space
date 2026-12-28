@@ -50,6 +50,8 @@ const CANCEL_TIMEOUT = 5_000;
 const MAX_IDLE_IN_BACKGROUND = 2;
 /** What follows an answer (the queue, a message between agents, going on after a limit) gets this long to begin. */
 const CLOSE_IDLE_AFTER_MS = 1_000;
+/** How long an agent stays open after a command it left running ended. */
+const FOLLOW_UP_WAIT_MS = 60_000;
 /**
  * How long new words of an answer may wait to be saved. Closing the desktop app ends its server at once, so an answer
  * that is only saved at its end would be lost with the question.
@@ -64,8 +66,9 @@ function isIdle(room: ConversationRoom): boolean {
     // A sign-in goes on in the browser after it was opened.
     && !waitingPrompts(room.snapshot).length && !room.entries.some((entry) => entry.kind === 'sign-in' && entry.status === 'opened')
     && !room.pendingHops.some(({ status }) => status === 'waiting')
-    // Closing the agent would end the commands it left running, such as a server.
-    && !room.entries.some(isLeftRunning);
+    // Closing the agent would end the commands it left running, such as a server. When one ends, the agent often has something to say.
+    && !room.entries.some(isLeftRunning)
+    && !room.entries.some((entry) => entry.kind === 'activity' && entry.background && Date.now() - (entry.endedAt ?? 0) < FOLLOW_UP_WAIT_MS);
 }
 
 export interface BusyAgentInfo {
@@ -847,6 +850,8 @@ export class Conversations {
         if (activeSeqId) this.turns.finishStep(cwd, room, activeSeqId, participant.id, disconnectedTurnId);
         this.queue.advance(cwd, room);
       });
+      adapter.on('own_turn_started', () => this.turns.startOwn(cwd, room, participant));
+      adapter.on('own_turn_ended', () => this.turns.endOwn(cwd, room, participant));
       listenToAgent({
         cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
         save: () => this.tryWriteRoomRecord(cwd, room),

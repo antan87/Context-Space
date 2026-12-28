@@ -115,6 +115,15 @@ describe('turnWork', () => {
     expect(turns.map((turn) => [turn.participantId, turn.steps.length, turn.latest])).toEqual([['claude', 2, true], ['codex', 1, false], ['codex', 1, true]]);
   });
 
+  it('starts a new turn where the agent went on by itself, and does not count the wait before it', () => {
+    const timed = (id: string, startedAt: number) => ({ ...step(id, 'execute'), startedAt, endedAt: startedAt + 1_000 });
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Go' }, timed('a', 2_000), { kind: 'agent', text: 'Started.' }, { kind: 'agent', text: 'It ended.' }, timed('b', 9_001_000)],
+      [by(undefined, 1_000), by('claude', 2_000), by('claude', 4_000), { ...by('claude', 9_000_000), ownTurn: true }, by('claude', 9_001_000)],
+    );
+    expect(turns.map(({ steps, lastIndex, latest, seconds }) => [steps[0]!.id, lastIndex, latest, seconds])).toEqual([['a', 2, false, 3], ['b', 4, true, 2]]);
+  });
+
   it('tells two turns apart whose first steps have the same id', () => {
     const turns = turnWork(
       [{ kind: 'user', text: 'Go' }, step('a', 'read'), { kind: 'user', text: 'Again' }, step('a', 'read')],

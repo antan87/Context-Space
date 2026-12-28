@@ -2479,6 +2479,57 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     }
   });
 
+  describe('a turn the agent begins by itself', () => {
+    const open = async (harness: 'claude' | 'codex' = 'claude') => {
+      const fixture = makeHarness(makeConnection(), { harness });
+      const seen: string[] = [];
+      fixture.harness.on('own_turn_started', () => seen.push('started'));
+      fixture.harness.on('message', (text: string) => seen.push(text));
+      fixture.harness.on('own_turn_ended', () => seen.push('ended'));
+      const start = fixture.harness.start('C:\\workspace');
+      const client = fixture.getClient();
+      await start;
+      const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
+      const says = (text: string, messageId: string | undefined = 'msg_1') => send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+      const cost = () => send({ sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 1, currency: 'USD' } });
+      return { seen, send, says, cost, adapter: fixture.harness };
+    };
+
+    it('lasts from its first words to its cost, and a notice begins none', async () => {
+      const { seen, send, says, cost } = await open();
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'notice' } });
+      await cost();
+      expect(seen).toEqual(['notice']);
+      await says('It ');
+      await says('ended.');
+      await cost();
+      expect(seen).toEqual(['notice', 'started', 'It ', 'ended.', 'ended']);
+    });
+
+    it('is only known of Claude, and a message is no turn of its own', async () => {
+      const codex = await open('codex');
+      await codex.says('late');
+      expect(codex.seen).toEqual(['late']);
+    });
+
+    it('is over after a long silence, but not while a step runs', async () => {
+      const { seen, send, says } = await open();
+      vi.useFakeTimers();
+      try {
+        const step = { toolCallId: 'a', title: 'npm test', kind: 'execute' };
+        await send({ sessionUpdate: 'tool_call', ...step, status: 'in_progress' });
+        await vi.advanceTimersByTimeAsync(200_000);
+        expect(seen).toEqual(['started']);
+        await send({ sessionUpdate: 'tool_call_update', ...step, status: 'completed' });
+        await says('Done.');
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(seen).toEqual(['started', 'Done.', 'ended']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('a command the agent leaves running', () => {
     type Send = (update: Record<string, unknown>) => Promise<void>;
     const claudeLeaves = async (send: Send, id: string) => {

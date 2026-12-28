@@ -102,7 +102,8 @@ export interface ParticipantSession {
   /** The prompt entry ID and own entries currently in flight for rollback on failure/cancel. */
   inFlightTurn?: {
     turnId: string;
-    userEntryId: string;
+    /** Absent when the agent began the turn by itself. */
+    userEntryId?: string;
     batchEntryIds: string[];
     rosterDigest: string | null;
     replyStart: number;
@@ -251,6 +252,10 @@ export function appendEntry(
     ...(meta.targetParticipantIds ? { targetParticipantIds: meta.targetParticipantIds } : {}),
     ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
   };
+  const turn = meta.participantId ? room.participants.get(meta.participantId)?.inFlightTurn : undefined;
+  if (turn && !turn.userEntryId && !room.entryMeta.slice(turn.replyStart).some((other) => other.ownTurn && other.participantId === meta.participantId)) {
+    fullMeta.ownTurn = true;
+  }
   room.entries.push(entry);
   room.entryMeta.push(fullMeta);
   return fullMeta;

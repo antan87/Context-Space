@@ -114,6 +114,7 @@ export class AcpCliAdapter extends EventEmitter {
     this.updates = new SessionUpdates({
       harness: options.harness,
       ownSession: () => this.sessionId ?? this.rootSessionId,
+      inTurn: () => this.currentTurn !== null,
       cancelRequestsOf: (sessionIds) => this.requests.cancelOf(sessionIds),
       emit,
     });
@@ -473,6 +474,10 @@ export class AcpCliAdapter extends EventEmitter {
       this.currentTurn.cancelled = true;
       this.requests.cancelTurn(this.transport);
       await this.transport.connection.cancel({ sessionId: this.sessionId });
+    } else if (this.updates.inOwnTurn && this.transport && this.sessionId) {
+      this.requests.cancelTurn(this.transport);
+      await this.transport.connection.cancel({ sessionId: this.sessionId });
+      await this.updates.ownTurnStopped();
     }
   }
 
@@ -484,6 +489,8 @@ export class AcpCliAdapter extends EventEmitter {
     readPictures?: () => Promise<{ data: string; mimeType: string }[]>,
   ): Promise<void> {
     if (this.currentTurn || this.stopped || !data) return;
+    // The message takes over from what the agent does by itself.
+    this.updates.endOwnTurn();
     const turn = { cancelled: false };
     this.currentTurn = turn;
     const generation = this.generation;

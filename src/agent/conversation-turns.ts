@@ -265,7 +265,7 @@ export class ConversationTurns {
       participant.inFlightTurn = undefined;
       if (!this.chat.isOpen(cwd, room)) return;
       if (completed && !failed && participant.status === 'working' && inFlight?.turnId === turnId) {
-        participant.deliveredIds.add(inFlight.userEntryId);
+        participant.deliveredIds.add(userEntryId);
         for (const entryId of inFlight.batchEntryIds) participant.deliveredIds.add(entryId);
         if (inFlight.rosterDigest !== null) participant.lastRosterDigest = inFlight.rosterDigest;
         if (participant.selfHistoryRelayBeforeIndex !== undefined) {
@@ -326,6 +326,30 @@ export class ConversationTurns {
         this.finishStep(cwd, room, sequenceId, participant.id, turnId);
       }
     });
+  }
+
+  /** The agent went on by itself, such as when a command it left running ended. It works like in any other turn. */
+  startOwn(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
+    if (!participant.canReceive || participant.status !== 'ready' || !this.chat.isOpen(cwd, room)) return;
+    const turnId = randomUUID();
+    participant.status = 'working';
+    participant.turnId = turnId;
+    participant.turnExchangeId = room.activeExchange?.exchangeId;
+    participant.inFlightTurn = { turnId, batchEntryIds: [], rosterDigest: null, replyStart: room.entries.length };
+    // Told with its first words or step, which follow at once: until then the turn before would look at work again.
+  }
+
+  endOwn(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
+    if (!participant.inFlightTurn || participant.inFlightTurn.userEntryId) return;
+    participant.inFlightTurn = undefined;
+    // One that is being stopped is finished there.
+    if (participant.status !== 'working' || !this.chat.isOpen(cwd, room)) return;
+    finishEntries(room, participant.id);
+    participant.status = 'ready';
+    this.chat.trySave(cwd, room);
+    this.chat.changed(cwd, room);
+    this.parts.settings.takeNextMode(cwd, room, participant);
+    this.chat.goOn(cwd, room);
   }
 
   private async questionNote(cwd: string, participant: ParticipantSession): Promise<{ notes: string[]; ids: string[] }> {

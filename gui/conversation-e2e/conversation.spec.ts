@@ -1701,6 +1701,22 @@ test('a command the agent leaves running is said in the chat and shown as runnin
   if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'left-running-ended.png') });
 });
 
+test('what the agent does by itself when its command ends is a turn of its own, with its own steps', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  await send(page, 'Build and go on');
+  await expect(conversation.getByText('The build is started.')).toBeVisible();
+  await expect(conversation.getByText('The build is done.')).toBeVisible();
+  await expect(conversation.getByText('It looks right.')).toBeVisible();
+  await expect(conversation.getByText('a notice')).toHaveCount(0);
+  await expect(conversation.getByRole('button', { name: '1 step', exact: true })).toHaveCount(2);
+  await expect(conversation.getByText(/still running/)).toHaveCount(0);
+  if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'follow-up.png'), animations: 'disabled' });
+  await send(page, 'Look around');
+  await expect(conversation.getByText(/One test fails/)).toBeVisible();
+});
+
 test('the output of a running command shows while it runs, follows its end until someone scrolls up, and is still there after a reload', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);

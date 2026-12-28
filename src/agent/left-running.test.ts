@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
-import type { ConversationActivity } from './conversation-types.js';
+import type { ConversationActivity, ConversationEntry, RoomEntryMeta } from './conversation-types.js';
 import { Conversations } from './conversations.js';
 
 const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
@@ -58,6 +58,40 @@ describe('commands an agent leaves running', () => {
     conversations = open();
     expect(command('serve').status).toBe('failed');
     expect(command('watch').status).toBe('completed');
+  });
+
+  const texts = (room: string) => conversations.get(cwd, room)!.entries.flatMap((entry) => entry.kind === 'agent' ? [entry.text] : []);
+  const begin = async (text: string) => {
+    const room = conversations.start(cwd, 'claude', null);
+    await ready();
+    conversations.send(cwd, room, text);
+    await vi.waitFor(() => expect(texts(room)).toContain('The build is done.'), { timeout: 10_000 });
+    return room;
+  };
+
+  it('let the agent go on by itself when they end, in a turn of its own that is saved', async () => {
+    const room = await begin('Build and go on');
+    expect(conversations.get(cwd, room)!.status).toBe('working');
+    // Written meanwhile, it waits for the end like in any other turn.
+    conversations.enqueue(cwd, room, 'queued-1', 'Look around');
+    await vi.waitFor(() => expect(texts(room).at(-1)).toContain('One test fails.'), { timeout: 10_000 });
+    await ready(room);
+    expect(texts(room).slice(0, 3)).toEqual(['The build is started.', 'The build is done.', 'It looks right.']);
+    const { entries, room: { entryMeta } } = conversations.get(cwd, room)! as { entries: ConversationEntry[]; room: { entryMeta: RoomEntryMeta[] } };
+    expect(entries.filter((_, index) => entryMeta[index]!.ownTurn)).toEqual([expect.objectContaining({ text: 'The build is done.' })]);
+    expect(command('own-look').status).toBe('completed');
+    await conversations.dispose();
+    conversations = open();
+    expect(texts(room)).toContain('It looks right.');
+  });
+
+  it('let the person stop what the agent does by itself', async () => {
+    const room = await begin('Build and hang');
+    const { status, turnId } = conversations.get(cwd, room)!;
+    expect(status).toBe('working');
+    await conversations.stopTurn(cwd, room, turnId!);
+    expect(conversations.get(cwd, room)!.status).toBe('ready');
+    await say(room, 'Look around', 'One test fails.');
   });
 
   it('are stopped with their agent', async () => {

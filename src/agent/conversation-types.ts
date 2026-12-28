@@ -417,6 +417,8 @@ export interface RoomEntryMeta {
   targetParticipantIds?: string[];
   /** When a reply last got more words, if it was written in parts. */
   updatedAt?: number;
+  /** Here the agent began a turn by itself, such as when a command it left running ended. */
+  ownTurn?: true;
 }
 
 export interface RoomExchangeState {
