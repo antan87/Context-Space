@@ -474,7 +474,7 @@ export function createFileByteStream(
           await closeHandle();
           controller.close();
         }
-      } catch (error) {
+      } catch {
         await closeHandle();
         controller.error(new Error('Stream read failed.'));
       }

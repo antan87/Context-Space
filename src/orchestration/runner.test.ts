@@ -578,7 +578,7 @@ describe('orchestration runner PM2 state handling', () => {
       const logDir = path.join(process.cwd(), '.nexusflow-logs');
 
       // Mock recursive directory entries
-      vi.mocked(fs.readdir).mockImplementation(async (dir: any, options?: any) => {
+      vi.mocked(fs.readdir).mockImplementation(async (dir: any) => {
         if (dir === logDir) {
           return [
             { name: 'api.log', isFile: () => true, isDirectory: () => false },

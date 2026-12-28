@@ -25,7 +25,7 @@ const workspaceId = z.string().min(1).max(200);
  * A first message for a new session: one line of plain text. Control characters and line breaks are
  * removed, so it cannot type anything beyond itself.
  */
-// eslint-disable-next-line no-control-regex
+ 
 const firstMessage = z.string().max(1000).transform(text => text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()).pipe(z.string().min(1).max(1000));
 export const createSchema = z.object({ launchId: uuid, target: z.string().refine(id => id === 'shell' || isCliHarnessId(id)), cwd: z.string().max(4096).optional(), sessionId: uuid.optional(), prompt: firstMessage.optional() }).strict()
   .refine(input => !(input.prompt && input.sessionId), 'A resumed conversation carries on where it was; it takes no first message.');

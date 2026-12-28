@@ -1189,18 +1189,19 @@ export class Conversations {
       }
     } finally {
       clearTimeout(timer);
-      if (!this.rooms.has(cwd, room)) return;
-      room.queueAfterStopTurnIds.delete(turnId);
-      if (isSameSession()) {
-        finishEntries(room, participant.id);
-        this.settings.takeNextMode(cwd, room, participant);
+      if (this.rooms.has(cwd, room)) {
+        room.queueAfterStopTurnIds.delete(turnId);
+        if (isSameSession()) {
+          finishEntries(room, participant.id);
+          this.settings.takeNextMode(cwd, room, participant);
+        }
+        if (preservedSeqId) {
+          this.turns.finishStep(cwd, room, preservedSeqId, participant.id, turnId);
+        }
+        this.tryWriteRoomRecord(cwd, room);
+        this.publish(cwd, room);
+        this.queue.advance(cwd, room);
       }
-      if (preservedSeqId) {
-        this.turns.finishStep(cwd, room, preservedSeqId, participant.id, turnId);
-      }
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd, room);
-      this.queue.advance(cwd, room);
     }
   }
 

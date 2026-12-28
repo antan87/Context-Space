@@ -30,7 +30,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
-import { dbFilePath, getRevision, listBackups, maybeBackup, restoreBackup } from './index.js';
+import { dbFilePath, listBackups, maybeBackup, restoreBackup } from './index.js';
 import { apply, cleanTemp, idOf, seeded } from './testing.js';
 
 const realPlatform = process.platform;
@@ -108,7 +108,7 @@ describe('restore on Windows (simulated refusals)', () => {
 
   it('the journal cannot be moved aside: the live file goes back, nothing is lost', async () => {
     const s = await setup();
-    s.arm((from, to) => { if (from === `${s.live}-journal`) throw Object.assign(new Error('EIO'), { code: 'EIO' }); });
+    s.arm((from) => { if (from === `${s.live}-journal`) throw Object.assign(new Error('EIO'), { code: 'EIO' }); });
     expect(() => run(s.ws, s.name)).toThrow(expect.objectContaining({ code: 'EIO' }));
     expectUnchanged(s);
   });

@@ -318,7 +318,7 @@ export const PLAN_LINE_MAX = 2000;
 
 /** One line of text, safe to put on a line of the file. */
 export function oneLine(text: string, max = PLAN_LINE_MAX): string {
-  // eslint-disable-next-line no-control-regex
+   
   const clean = text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) throw new PlanFileError('Say it in words.', 'invalid');
   if (clean.length > max) throw new PlanFileError(`Keep it to ${max} characters or fewer.`, 'invalid');

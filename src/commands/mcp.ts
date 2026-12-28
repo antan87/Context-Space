@@ -2,7 +2,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import chalk from 'chalk';
-import { startMcpServer, type McpServerOptions } from '../mcp/server.js';
+import { startMcpServer } from '../mcp/server.js';
 import { BRAND_NAME, BRAND_CONFIG, CLI_NAME } from '../utils/constants.js';
 import type { AgentMcpResult } from '../core/app/agent-mcp.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';

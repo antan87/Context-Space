@@ -1211,7 +1211,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
-    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const claude = handles[0]!;
     const codex = handles[1]!;
@@ -1251,7 +1251,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const claude = handleFor('claude');
     const codex = handleFor('codex');
-    const agy = handleFor('antigravity');
+    handleFor('antigravity');
 
     // Single-agent-style queued deletion persists across restart.
     conversations.send(cwd, roomId, 'Hold busy', { targetParticipantIds: [claudeId] });
@@ -2734,7 +2734,7 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
-    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const claude = handles.slice(handlesBeforeEdit).find((h) => h.agent === 'claude')!;
     const codex = handles.slice(handlesBeforeEdit).find((h) => h.agent === 'codex')!;

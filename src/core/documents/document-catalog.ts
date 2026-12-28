@@ -99,7 +99,7 @@ function truncateExcerpt(text: string, maxChars = EXCERPT_MAX_CHARS): string {
   const slice = compact.slice(0, maxChars);
   const lastSpace = slice.lastIndexOf(' ');
   const cut = lastSpace >= Math.floor(maxChars * 0.6) ? slice.slice(0, lastSpace) : slice;
-  return `${cut.replace(/[,;:\-]+$/, '').trim()}…`;
+  return `${cut.replace(/[,;:-]+$/, '').trim()}…`;
 }
 
 function stripHtmlComments(text: string): string {

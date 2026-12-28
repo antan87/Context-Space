@@ -27,7 +27,6 @@ import {
   ledgerEntryTime,
   parseInputAckEntry,
   parseInputRequestEntry,
-  type InputRequest,
 } from '../questions/attention.js';
 import { LEGACY_MANIFEST_FILE, PRIMARY_MANIFEST_FILE, resolveWorkspaceChatLedger } from '../../utils/constants.js';
 import { subscribePullRequestsSettled } from '../commits/merge-detection.js';

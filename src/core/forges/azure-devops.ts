@@ -65,7 +65,7 @@ const run: Runner = async (command, args, cwd, input, extraEnv) => {
 
 export function azureUrls(remote: ParsedRemote) {
   const segments = [remote.owner, remote.project, remote.repo];
-  if (remote.kind !== 'azure' || segments.some(s => !s || s === '.' || s === '..' || /[\/\\]/.test(s))) throw new PullRequestViewError('Unsupported Azure DevOps remote.');
+  if (remote.kind !== 'azure' || segments.some(s => !s || s === '.' || s === '..' || /[/\\]/.test(s))) throw new PullRequestViewError('Unsupported Azure DevOps remote.');
   const [org, project, repo] = segments.map(s => encodeURIComponent(s!));
   const organization = 'https://dev.azure.com/' + org;
   const root = organization + '/' + project;
@@ -294,7 +294,7 @@ export class AzureClient {
       this.viewer(urls.organization, header),
     ]);
     const files = await this.localFiles(cwd, pr, remoteName, mayFetch);
-    let fallback: Change[] = [];
+    const fallback: Change[] = [];
     if (files === null) {
       // Every page of the last iteration's changes (Azure says where the next starts), at most 20 pages.
       for (let skip = 0, page = 0; Number.isFinite(last) && skip !== undefined && page < 20; page++) {

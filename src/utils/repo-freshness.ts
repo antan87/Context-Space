@@ -102,7 +102,7 @@ export async function checkRepoFreshness(
   targetBranch?: string,
   options: CheckFreshnessOptions = {},
 ): Promise<RepoFreshness> {
-  const repoName = repoPath.split(/[\/\\]/).filter(Boolean).pop() || 'repo';
+  const repoName = repoPath.split(/[/\\]/).filter(Boolean).pop() || 'repo';
   let defaultBranch = 'main';
   try {
     defaultBranch = await detectDefaultBranch(repoPath);

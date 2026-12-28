@@ -339,10 +339,7 @@ describe('Empirical Stress Tests: session-finder and statusCommand', () => {
       } catch {}
 
       // findSessions must not throw
-      let sessions: any[] = [];
-      expect(async () => {
-        sessions = await findSessions(workspaceDir);
-      }).not.toThrow();
+      await expect(findSessions(workspaceDir)).resolves.toBeDefined();
 
       // Clean up permissions so afterEach can delete the directory
       try {

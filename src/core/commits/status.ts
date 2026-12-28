@@ -11,12 +11,11 @@ import {
   getRepoStatus,
   getAheadBehind,
   getRemoteUrl,
-  type RepoStatusFile,
 } from '../../utils/multi-git.js';
 import { execa } from 'execa';
 import { gitStateFingerprint, reuseWhileGitStateIs } from '../../utils/git-state.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
-import { describeEditBoundaries, type RepoAccess } from '../workspace/edit-policy.js';
+import { describeEditBoundaries } from '../workspace/edit-policy.js';
 import type { FileCollision, RepoStatusReport, WorkspaceStatusReport } from '../../shared/delivery.js';
 export type { FileCollision, RepoStatusReport, WorkspaceStatusReport } from '../../shared/delivery.js';
 

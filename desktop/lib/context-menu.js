@@ -80,6 +80,7 @@ function isDownloadablePictureUrl(srcURL) {
  * }} params
  * @param {{ appPort?: number | null }} context
  * @param {ContextMenuActions} actions
+ * @returns {import('electron').MenuItemConstructorOptions[]}
  */
 export function buildContextMenuTemplate(params, context, actions) {
   const safeParams = params ?? {};
@@ -87,6 +88,7 @@ export function buildContextMenuTemplate(params, context, actions) {
   const selectionText = typeof safeParams.selectionText === 'string' ? safeParams.selectionText : '';
   const hasSelection = selectionText.trim().length > 0;
   const editFlags = safeParams.editFlags ?? {};
+  /** @type {import('electron').MenuItemConstructorOptions[][]} */
   const sections = [];
 
   if (
@@ -174,6 +176,7 @@ export function buildContextMenuTemplate(params, context, actions) {
 
   if (sections.length === 0) return [];
 
+  /** @type {import('electron').MenuItemConstructorOptions[]} */
   const template = [];
   for (let i = 0; i < sections.length; i++) {
     if (i > 0) template.push({ type: 'separator' });

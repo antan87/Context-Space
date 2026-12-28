@@ -32,7 +32,7 @@ export function classifyConversationCommands(
   const rows = new Map<string, { name: string; command: ConversationCommand }>();
   for (const { name: raw, description, _meta } of commands) {
     if (typeof raw !== 'string' || typeof description !== 'string') continue;
-    const name = raw.replace(/^[/\$]/, '');
+    const name = raw.replace(/^[/$]/, '');
     if (!name) continue;
     const plugin = name.includes(':') || /\(plugin\)$/.test(description) || _meta?.kind === 'plugin';
     // Claude sometimes advertises an identical workspace and user skill as a

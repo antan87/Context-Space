@@ -10,8 +10,8 @@ const roots: string[] = [];
 afterEach(async () => { clearRepositoryListingCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 describe('repository file listing', () => {
   it('preserves destination paths, whitespace, Unicode, and rename-looking filenames', () => {
-    expect(parseGitStatus(' M src/ space \"å\".ts\0R  new\nname.ts\0old.ts\0?? literal -> arrow.ts\0').map(file => [file.file, file.type])).toEqual([
-      ['src/ space \"å\".ts', 'modified'], ['new\nname.ts', 'renamed'], ['literal -> arrow.ts', 'added'],
+    expect(parseGitStatus(' M src/ space "å".ts\0R  new\nname.ts\0old.ts\0?? literal -> arrow.ts\0').map(file => [file.file, file.type])).toEqual([
+      ['src/ space "å".ts', 'modified'], ['new\nname.ts', 'renamed'], ['literal -> arrow.ts', 'added'],
     ]);
   });
   it('lists nested untracked files, excludes ignored files, and keeps clean files in Files mode', async () => {

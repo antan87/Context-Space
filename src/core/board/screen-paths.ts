@@ -60,7 +60,7 @@ export async function resolveScreenTarget(
   input: { path: string; repo?: string },
 ): Promise<ScreenTarget> {
   const raw = typeof input.path === 'string' ? input.path.trim() : '';
-  // eslint-disable-next-line no-control-regex
+   
   if (!raw || raw.length > SCREEN_PATH_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(raw)) {
     throw new ScreenPathError(`The path must be 1 to ${SCREEN_PATH_MAX_LENGTH} characters without control characters.`, 'invalid');
   }

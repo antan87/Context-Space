@@ -23,7 +23,6 @@ import {
   evaluateProgression,
   recordVerificationOverride,
   validateOverrideReason,
-  type ProgressionDecision,
   type VerificationOverride,
 } from '../plan/progression-policy.js';
 import { loadWorkspaceState, mutateWorkspaceState } from '../workspace/workspace-state.js';
@@ -32,7 +31,7 @@ import { loadFeatureConfig } from '../workspace/workspace.js';
 import { captureRepositorySnapshot } from '../workspace/verify.js';
 import { compareWithBase, headCommit, pushDestinations, pushRepo, remoteBranchHead, reviewedCommit } from '../../utils/multi-git.js';
 import { detectGh, createPrWithGh, findPrWithGh, parseRemoteUrl, buildCompareUrl } from '../../utils/pr.js';
-import type { FinishRecord, VerificationOverrideRecord } from '../../types.js';
+import type { FinishRecord } from '../../types.js';
 import type { FinishReport, RepoFinishReport } from '../../shared/delivery.js';
 export type { FinishReport, RepoFinishReport } from '../../shared/delivery.js';
 

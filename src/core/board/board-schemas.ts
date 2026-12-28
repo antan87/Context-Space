@@ -33,9 +33,9 @@ const COPY = '(?:#[0-9]{1,3})?';
 const CHECKPOINT = new RegExp(`^checkpoint:[\\p{L}\\p{N}][\\p{L}\\p{N}-]{0,89}${COPY}$`, 'u');
 const DOCUMENT = new RegExp(`^document:${UUID_SOURCE}${COPY}$`);
 // The repository comes first and may hold anything but separators; the hash after the last colon ends it.
-// eslint-disable-next-line no-control-regex
+ 
 const COMMIT_TARGET = /^commit:[^\\/\u0000-\u001f\u007f]{1,200}:[0-9a-f]{7,64}$/;
-// eslint-disable-next-line no-control-regex
+ 
 const COMMIT = new RegExp(`${COMMIT_TARGET.source.slice(0, -1)}${COPY}$`);
 
 /** A card id of the database: `k` and five base-32 characters. */

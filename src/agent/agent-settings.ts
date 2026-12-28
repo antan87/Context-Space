@@ -219,12 +219,13 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
-      if (!isSameSession()) return;
-      delete participant.pendingModel;
-      if (participant.status === 'changing-model') participant.status = 'ready';
-      this.chat.trySave(cwd, room);
-      this.chat.changed(cwd, room);
-      this.chat.goOn(cwd, room);
+      if (isSameSession()) {
+        delete participant.pendingModel;
+        if (participant.status === 'changing-model') participant.status = 'ready';
+        this.chat.trySave(cwd, room);
+        this.chat.changed(cwd, room);
+        this.chat.goOn(cwd, room);
+      }
     }
   }
 
@@ -260,12 +261,13 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
-      if (!isSameSession()) return;
-      delete participant.pendingModel;
-      if (participant.status === 'changing-model') participant.status = 'ready';
-      this.chat.trySave(cwd, room);
-      this.chat.changed(cwd, room);
-      this.chat.goOn(cwd, room);
+      if (isSameSession()) {
+        delete participant.pendingModel;
+        if (participant.status === 'changing-model') participant.status = 'ready';
+        this.chat.trySave(cwd, room);
+        this.chat.changed(cwd, room);
+        this.chat.goOn(cwd, room);
+      }
     }
   }
 
@@ -307,15 +309,16 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
-      if (!isSameSession()) return;
-      if (participant.status === 'changing-model') {
-        participant.status = 'ready';
-        // Only now: an agent that disconnected meanwhile gets the mode when it is back.
-        if (chosenEarlier) participant.nextMode = undefined;
+      if (isSameSession()) {
+        if (participant.status === 'changing-model') {
+          participant.status = 'ready';
+          // Only now: an agent that disconnected meanwhile gets the mode when it is back.
+          if (chosenEarlier) participant.nextMode = undefined;
+        }
+        this.chat.trySave(cwd, room);
+        this.chat.changed(cwd, room);
+        this.chat.goOn(cwd, room);
       }
-      this.chat.trySave(cwd, room);
-      this.chat.changed(cwd, room);
-      this.chat.goOn(cwd, room);
     }
   }
 
