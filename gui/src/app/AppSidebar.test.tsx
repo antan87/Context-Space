@@ -136,8 +136,16 @@ describe('workspace menu', () => {
     for (const label of ['New conversation', 'Connections', 'Pull requests']) expect(html).not.toContain(label);
   });
 
+  it('names its tools for a screen reader and draws only their icons', () => {
+    const html = renderSidebar();
+    const tools = /<div role="group" aria-label="Tools".*?<\/div>/.exec(html)![0];
+    expect([...tools.matchAll(/aria-label="([^"]+)"/g)].map(match => match[1])).toEqual(
+      ['Tools', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Connections']);
+    expect(tools.replace(/<[^>]*>/g, '')).toBe('');
+  });
+
   it('offers a new workspace, also from an archived one', () => {
-    expect(renderSidebar()).toMatch(/<a[^>]*href="\/new"[^>]*>.*?New workspace/);
+    expect(renderSidebar()).toMatch(/<a(?=[^>]*href="\/new")[^>]*aria-label="New workspace"/);
     expect(renderSidebar({ workspaces: [{ ...mockWorkspaces[0]!, archivedAt: '2026-10-10' }] })).toMatch(/href="\/new"/);
   });
 

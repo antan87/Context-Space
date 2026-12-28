@@ -59,8 +59,13 @@ test.beforeEach(async ({ page }) => {
 test('opens the current destinations and renders plan, artifact and connection counts', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByText('Keep the half-written message', { exact: true })).toBeVisible();
-  await expect(menu.getByText('Question', { exact: true })).toBeVisible();
+  // One conversation needs no list: its button says what it waits for, and names it in the tooltip.
+  const conversation = menu.getByRole('button', { name: 'Conversation', exact: true });
+  await expect(conversation).toContainText('Question');
+  await expect(conversation).toHaveAttribute('title', /^Keep the half-written message\n/);
+  await expect(menu.getByRole('list', { name: 'Conversations' })).toHaveCount(0);
+  await menu.getByRole('link', { name: 'Plan 1 of 2' }).hover();
+  await expect(page.locator('[data-slot="tooltip-popup"]')).toHaveText('Plan 1 of 2');
   await expect(menu.getByRole('link', { name: 'Plan 1 of 2' })).toBeVisible();
   await expect(menu.getByRole('link', { name: 'Artifacts 3' })).toBeVisible();
   await expect(menu.getByRole('link', { name: 'Skills', exact: true })).toBeVisible();
@@ -314,7 +319,7 @@ test("a question in an agent's last answer waits for you in the menu and at the 
     entries: [{ kind: 'user', text: 'Draw the export' }, { kind: 'agent', text: 'It is drawn.\n\n**Should I build it?**' }] });
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByRole('list', { name: 'Conversations' }).getByRole('button', { name: /Draw the export/ })).toContainText('Question');
+  await expect(menu.getByRole('button', { name: 'Conversation', exact: true })).toContainText('Question');
   await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minAsks to push, merge or release, 5 minutes ago$/);
   await expect(menu.getByRole('link', { name: beta.name })).toHaveAttribute('title', /\nShould I merge pull request #688\?\n/);
   await expect(page.getByRole('banner').getByRole('button', { name: /Waiting for you.*2 workspaces/ })).toBeVisible();
@@ -583,7 +588,7 @@ test('Waiting for you counts workspaces, keeps the draft and scroll position, an
   const list = menu.getByRole('region', { name: 'Workspaces' });
   await list.getByRole('button', { name: /Other workspaces/ }).click();
   await expect(list.getByRole('link')).toHaveCount(26);
-  await list.evaluate(node => { node.scrollTop = 470; });
+  expect(await list.evaluate(node => (node.scrollTop = 150, node.scrollTop))).toBe(150);
   await expect(menu.getByRole('button', { name: 'Review', exact: true })).toBeInViewport();
   await expect(menu.getByRole('link', { name: 'Pull requests' })).toBeInViewport();
   const waiting = page.getByRole('button', { name: /Waiting for you.*2 workspaces/ });
@@ -602,7 +607,7 @@ test('Waiting for you counts workspaces, keeps the draft and scroll position, an
   await page.keyboard.press('Escape');
   await expect(waiting).toBeFocused();
   await expect(draft).toHaveValue('Keep this draft');
-  expect(await list.evaluate(node => node.scrollTop)).toBe(470);
+  expect(await list.evaluate(node => node.scrollTop)).toBe(150);
   await expect(page).toHaveURL(/alpha\/chat$/);
 });
 
