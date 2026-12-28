@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -303,7 +303,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const tool = (entry: 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
+  const tool = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
     <MenuTool to={workspaceMenuPath(branch!, entry)} label={label} icon={icon} count={count}
       current={!codeOpen && section === (entry === 'plan' ? 'board' : entry)} onClick={closeSheet} />;
 
@@ -313,6 +313,13 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     setSheet(false);
     openCodeWindow(branch, { opener, locationKey: key });
   }
+
+  const goalShortcut = workspace && !archived && (
+    <Link to={workspaceMenuPath(workspace.branchName, 'goal')} aria-current={!codeOpen && section === 'goal' ? 'page' : undefined}
+      className="flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-accent aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary">
+      <Target size={14} /> Goal
+    </Link>
+  );
 
   const menuActions = <>
     <WaitingMenu items={waiting} title={id => {
@@ -360,6 +367,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli'} tab={openTabs.includes(workspace.branchName)}
         onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />}
       <div role="group" aria-label="Tools" className="mt-1 flex justify-between border-t border-[var(--divider)] pt-1">
+        {!archived && tool('goal', 'Goal', <Target size={16} />)}
         {tool('plan', 'Plan', <ListChecks size={16} />, !!progress?.total && `${progress.done} of ${progress.total}`)}
         {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
         {!archived && <MenuTool label="Review" icon={<FileDiff size={16} />} current={codeOpen} onClick={review} />}
@@ -398,8 +406,9 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
           className={cn('flex min-h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs hover:bg-accent',
             !narrow && 'mx-auto min-w-0 w-full max-w-sm shrink border border-border text-muted-foreground')} aria-label="Find">
           <Search size={14} /> <span className="max-sm:sr-only truncate">{narrow ? 'Find' : 'Find workspaces, files and conversations'}</span>
-          {!narrow && <kbd className="ml-auto">Ctrl K</kbd>}
+          {!narrow && <kbd className="ml-auto shrink-0 whitespace-nowrap">Ctrl K</kbd>}
         </button>}
+        {!narrow && !docked && !sheet && goalShortcut}
         {!narrow && workspace && !docked && <Button variant="ghost" size="sm" disabled={!previous}
           onClick={switchBack} aria-keyshortcuts="Alt+J" title={previous && titleOf(previous)}>
           <ArrowLeft size={14} /> Switch back <kbd>Alt J</kbd>
@@ -408,11 +417,14 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         {props.updateNotice && <div aria-label={props.updateFailed ? "Update needs attention" : "Update available"}>{props.updateNotice}</div>}
       </header>
       {workspace && !archived && narrow && <nav inert={sheet || undefined} aria-label="Workspace shortcuts"
-        className="flex shrink-0 justify-around border-b bg-muted/30 px-1 text-xs [&>*]:flex [&>*]:min-h-9 [&>*]:items-center [&>*]:gap-1 [&>*]:rounded-md [&>*]:px-1 [&>*:hover]:bg-accent [&>*[aria-current]]:bg-primary/10 [&>*[aria-current]]:text-primary">
+        className="flex shrink-0 justify-around border-b bg-muted/30 px-1 text-xs max-[380px]:[&_svg]:hidden [&>*]:flex [&>*]:min-h-9 [&>*]:items-center [&>*]:gap-1 [&>*]:rounded-md [&>*]:px-1 [&>*:hover]:bg-accent [&>*[aria-current]]:bg-primary/10 [&>*[aria-current]]:text-primary">
         <button type="button" onClick={() => openConversation(workspace.branchName)}
           aria-current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli' ? 'page' : undefined}>
           <MessageSquare size={14} /> Conversation
         </button>
+        <Link to={workspaceMenuPath(workspace.branchName, 'goal')} aria-current={!codeOpen && section === 'goal' ? 'page' : undefined}>
+          <Target size={14} /> Goal
+        </Link>
         <button type="button" onClick={review} aria-current={codeOpen ? 'page' : undefined}><FileDiff size={14} /> Review</button>
         <Link to={workspaceMenuPath(workspace.branchName, 'pulls')} aria-current={!codeOpen && section === 'pulls' ? 'page' : undefined}>
           <GitPullRequest size={14} /> Pull requests

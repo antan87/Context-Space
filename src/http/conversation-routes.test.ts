@@ -201,6 +201,15 @@ describe('the chat stream', () => {
 });
 
 describe('workspace conversation API', () => {
+  it('gives what the agents told each other to the local dashboard only', async () => {
+    const url = `${route}/agent-messages`;
+    expect((await app.request(url, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);
+    expect((await app.request(url.replace('demo', 'missing'), { headers: sessionHeaders })).status).toBe(404);
+    const response = await app.request(url, { headers: sessionHeaders });
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual({ items: [], waitingCount: 0, activeExchange: null });
+  });
+
   it('sums up a chat for a list without its messages, and only for the local dashboard', async () => {
     const summary = `${route}/summary`;
     expect((await app.request(summary, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);

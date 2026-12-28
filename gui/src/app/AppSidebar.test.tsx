@@ -121,9 +121,10 @@ function renderSidebar(
 describe('workspace menu', () => {
   it('shows the workspace, its live destinations, and its repository count', () => {
     const html = renderSidebar();
-    for (const label of ['All work', 'Conversation', 'New conversation', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
+    for (const label of ['All work', 'Conversation', 'New conversation', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
       expect(html).toContain(label);
     }
+    expect(html).toContain('href="/workspaces/feat%2Falpha/goal"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/board"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/documents"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/pulls"');
@@ -134,13 +135,14 @@ describe('workspace menu', () => {
     const html = renderSidebar({ workspaces: [{ ...mockWorkspaces[0]!, archivedAt: '2026-10-10' }] });
     for (const label of ['Record', 'Plan', 'Artifacts']) expect(html).toContain(label);
     for (const label of ['New conversation', 'Connections', 'Pull requests']) expect(html).not.toContain(label);
+    expect(html).not.toContain('href="/workspaces/feat%2Falpha/goal"');
   });
 
   it('names its tools for a screen reader and draws only their icons', () => {
     const html = renderSidebar();
     const tools = /<div role="group" aria-label="Tools".*?<\/div>/.exec(html)![0];
     expect([...tools.matchAll(/aria-label="([^"]+)"/g)].map(match => match[1])).toEqual(
-      ['Tools', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Connections']);
+      ['Tools', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Connections']);
     expect(tools.replace(/<[^>]*>/g, '')).toBe('');
   });
 
@@ -210,10 +212,13 @@ describe('workspace menu', () => {
 
   it('starts folded under 1040 px with the window bar, content and a route to All work', () => {
     matchesQuery = () => false;
-    const html = renderSidebar();
+    const html = renderSidebar({}, '/workspaces/feat%2Falpha/goal');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('Switch back');
     expect(html).toContain('Workspace content');
     expect(html).not.toContain('aria-label="This work"');
+    expect(html).toContain('href="/workspaces/feat%2Falpha/goal"');
+    expect(html).toMatch(/aria-current="page"[^>]*href="\/workspaces\/feat%2Falpha\/goal"|href="\/workspaces\/feat%2Falpha\/goal"[^>]*aria-current="page"/);
+    expect(html).toContain('aria-[current=page]:bg-primary/10');
   });
 });

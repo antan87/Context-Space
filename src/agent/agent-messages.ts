@@ -195,6 +195,7 @@ export class AgentMessages {
           message,
           reason: 'ask',
           status: 'waiting',
+          createdAt: Date.now(),
         });
       }
       prunePendingHops(room);
@@ -240,6 +241,7 @@ export class AgentMessages {
           message,
           reason: 'hop-limit',
           status: 'waiting',
+          createdAt: Date.now(),
         });
       }
       prunePendingHops(room);
@@ -341,6 +343,7 @@ export class AgentMessages {
             targetLabel: delivery.toLabel,
             targetParticipantIds: [recipient.id],
             turnModeLabel: 'agent-to-agent',
+            exchangeId: delivery.exchangeId,
           },
         );
         if (delivery.hopId) {
@@ -549,6 +552,7 @@ export class AgentMessages {
               message: delivery.message,
               reason: 'ask',
               status: 'waiting',
+              createdAt: Date.now(),
             });
           }
         }

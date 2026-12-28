@@ -130,7 +130,10 @@ export class LimitHandovers {
     });
     // Sending clears it. A queue that waits for another reason, such as Stop, keeps waiting for the person.
     const pausedByLimit = room.queuePausedByTurn !== undefined && room.queuePausedByTurn === from.turnId;
-    const notice = appendEntry(room, { kind: 'notice', text: `${from.alias} reached its ${this.limitOf(room, from)}. ${to.alias} takes over.` }, { authorLabel: 'ContextSpace' });
+    const limit = this.limitOf(room, from);
+    const notice = appendEntry(room, { kind: 'notice', text: `${from.alias} reached its ${limit}. ${to.alias} takes over.` }, {
+      authorLabel: 'ContextSpace', handover: { from: from.alias, fromHarness: from.agent, to: to.alias, toHarness: to.agent, limit },
+    });
     try {
       this.chat.send(cwd, room, message, { targetParticipantIds: [to.id], ...(files.length ? { files } : {}) });
     } catch (error) {

@@ -4,7 +4,7 @@ import { ARCHIVED_SECTIONS, DESTINATIONS, shownSection, OLD_WORKSPACE_ADDRESSES,
 describe('the layout migration', () => {
   it('enables the homes delivered by the workspace menu, All work and the chat with one destination', () => {
     expect(Object.entries(DESTINATIONS).filter(([, entry]) => entry.live).map(([id]) => id)).toEqual([
-      'chat', 'overview', 'documents', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
+      'chat', 'overview', 'goal', 'documents', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
       'archived', 'notifications', 'newConversation', 'steps', 'pulls',
     ]);
   });
@@ -26,12 +26,12 @@ describe('the layout migration', () => {
 
 describe('workspace sections', () => {
   it('name every section once', () => {
-    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'changes', 'chat', 'documents', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills', 'steps']);
+    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'changes', 'chat', 'documents', 'goal', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills', 'steps']);
     expect(SECTION_LABELS.changes).toBe('Review');
   });
 
   it('keep old tab URLs working, aliasing deprecated sections to board', () => {
-    for (const active of ['overview', 'board', 'documents', 'sessions', 'skills', 'steps']) {
+    for (const active of ['overview', 'board', 'goal', 'documents', 'sessions', 'skills', 'steps']) {
       expect(parseSection(active)).toBe(active);
     }
     // Plan, changes, and services tabs are deprecated and alias to board

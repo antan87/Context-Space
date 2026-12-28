@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Hono } from 'hono';
 
+import { registerPlanFileRoutes } from './plan-file-routes.js';
 import { registerRoadRoutes } from './road-routes.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
 import { migrateWorkspace } from '../core/database/plan-migrate.js';
@@ -61,6 +62,7 @@ beforeEach(async () => {
   await fs.writeFile(path.join(root, 'PLAN.md'), PLAN);
   app = new Hono();
   registerRoadRoutes(app, async (name) => (name === 'csv' ? root : null));
+  registerPlanFileRoutes(app, async (name) => (name === 'csv' ? root : null));
 });
 const move = () => migrateWorkspace(root, { by: 'user', findOlderWriters: async () => [], backup: false });
 
@@ -84,6 +86,33 @@ describe('what the routes refuse', () => {
     expect((await known('0000000000000000', ['1:dropped:a'])).status).toBe(409);
     expect((await back(dbId, '1:dropped:a')).status).toBe(409);
     expect((await known(dbId, ['1:dropped:a'])).status).toBe(200);
+  });
+});
+
+describe('who did each step', () => {
+  const actors = async () => (await call('GET', '/api/workspace/csv/plan/actors')).body as unknown as { steps: Record<string, unknown> };
+
+  it('a plan in a file does not say, and a workspace that is not there is not found', async () => {
+    expect(await actors()).toEqual({ steps: {} });
+    expect((await call('GET', '/api/workspace/other/plan/actors')).status).toBe(404);
+  });
+
+  it('names who ticked a step and who is on one, also after the app started again', async () => {
+    await move();
+    const [writer, ask, folders] = [await id('Write the CSV writer'), await id('Ask before a file is overwritten'), await id('Also for folders')];
+    expect(await actors()).toEqual({ steps: {} });
+    await claude({ op: 'tick', id: writer }, { op: 'now', id: folders });
+    const expected = { steps: { [writer]: { doneBy: 'claude', doneAt: expect.any(String) }, [folders]: { agents: ['claude'] } } };
+    expect(await actors()).toEqual(expected);
+    // Reading the roads goes on from the same history.
+    await roads();
+    expect(await actors()).toEqual(expected);
+    await closeAppDb();
+    expect(await actors()).toEqual(expected);
+
+    // A step that is opened again was not done by anyone, and a finished one is not worked on.
+    await claude({ op: 'untick', id: writer }, { op: 'tick', id: folders }, { op: 'tick', id: ask });
+    expect(await actors()).toEqual({ steps: { [ask]: { doneBy: 'claude', doneAt: expect.any(String) }, [folders]: { doneBy: 'claude', doneAt: expect.any(String) } } });
   });
 });
 

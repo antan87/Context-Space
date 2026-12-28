@@ -215,6 +215,11 @@ export function registerConversationRoutes(
     return cwd ? c.json(conversations.list(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
   });
 
+  app.get(`${route}/agent-messages`, requireDashboard, async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    return cwd ? c.json(conversations.agentMessages(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
+  });
+
   app.get(`${route}/steps/:entryId/output`, requireDashboard, async (c) => {
     const cwd = await resolveWorkspace(c.req.param('id'));
     const output = cwd ? conversations.stepOutput(cwd, c.req.param('entryId')) : null;
