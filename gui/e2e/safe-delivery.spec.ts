@@ -162,6 +162,51 @@ test('prepare for editing previews path, branch and base before creating anythin
   await expect(page.getByRole('button', { name: 'Prepare api for editing', exact: true })).toHaveCount(0);
 });
 
+/** Review is drawn, which takes a while when its code is loaded for the first time, and the frame after it, in which it takes the keyboard, is over. */
+async function reviewSettled(page: Page) {
+  await expect(page.locator('[data-code-window]')).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    let frames = 5;
+    const next = () => { frames -= 1; if (frames) requestAnimationFrame(next); else resolve(); };
+    requestAnimationFrame(next);
+  }));
+}
+const keyboardInRepoList = (page: Page) => page.evaluate(() => Boolean(document.activeElement?.closest('[data-slot="popover-popup"]')));
+
+test('a repo list opened while Review loads keeps the keyboard', async ({ page }) => {
+  await mockWorkspace(page);
+  let load = () => {};
+  const held = new Promise<void>((resolve) => { load = resolve; });
+  // The code of Review itself: CodeWindow.tsx from the dev server, CodeWindow-<hash>.js in a build.
+  await page.route(/\/CodeWindow(\.tsx|-[\w-]+\.js)/, async route => { await held; await route.continue(); });
+  await page.goto('/#/workspaces/deliver/changes');
+  await page.getByRole('button', { name: 'Show repos', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Prepare docs for editing', exact: true })).toBeVisible();
+  await expect(page.locator('[data-code-window]')).toHaveCount(0);
+
+  load();
+  await reviewSettled(page);
+  expect(await keyboardInRepoList(page)).toBe(true);
+});
+
+test('a repo list opened in the frame Review appears in stays open', async ({ page }) => {
+  await mockWorkspace(page);
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('[data-code-window]')) return;
+      observer.disconnect();
+      const toggle = document.querySelector<HTMLElement>('button[aria-label="Show repos"]');
+      toggle?.focus();
+      toggle?.click();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/#/workspaces/deliver/changes');
+  await reviewSettled(page);
+  await expect(page.getByRole('button', { name: 'Prepare docs for editing', exact: true })).toBeVisible();
+  expect(await keyboardInRepoList(page)).toBe(true);
+});
+
 test('a path collision is shown and cannot be confirmed', async ({ page }) => {
   await mockWorkspace(page);
   await page.route('**/api/workspace/deliver/isolate', route => route.fulfill({ json: {
