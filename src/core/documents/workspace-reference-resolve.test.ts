@@ -174,4 +174,17 @@ describe('explicit workspace reference origins', () => {
       },
     })).rejects.toThrow('unavailable');
   });
+
+  it('routes video files to the reader viewer', async () => {
+    await put(root, 'demos/onboarding.mp4');
+    await put(root, 'demos/repro.webm');
+    expect(await resolve('demos/onboarding.mp4')).toEqual({
+      status: 'found',
+      target: { origin: { kind: 'workspace', workspacePath: root }, file: 'demos/onboarding.mp4', viewer: 'reader' },
+    });
+    expect(await resolve('demos/repro.webm')).toEqual({
+      status: 'found',
+      target: { origin: { kind: 'workspace', workspacePath: root }, file: 'demos/repro.webm', viewer: 'reader' },
+    });
+  });
 });

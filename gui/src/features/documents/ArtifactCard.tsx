@@ -1,4 +1,4 @@
-import { FileImage, FileText } from 'lucide-react';
+import { FileImage, FileText, Film } from 'lucide-react';
 import { HtmlThumbnail } from '../../components/HtmlThumbnail.js';
 import { cn } from '../../lib/utils.js';
 import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from './artifactAuthor.js';
@@ -31,7 +31,7 @@ export function ArtifactCard({ item, section, unsaved, now, workspaceId, onOpen 
     const isSkill = isSkillCopy(item.path);
     const hasFooter = Boolean(isSkill || group || authorLabel);
     const showHtmlThumb = item.kind === 'html' && Boolean(workspaceId);
-    const Icon = item.kind === 'image' ? FileImage : FileText;
+    const Icon = item.kind === 'image' ? FileImage : item.kind === 'video' ? Film : FileText;
     return <button type="button" data-doc-path={item.path} data-doc-repo={item.repo}
       data-doc-card-section={section} title={[authorLabel, item.repo, item.path, item.claudePath].filter(Boolean).join(' · ')}
       className={cn(CARD_SURFACE, 'grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 px-3.5 py-2.5')}

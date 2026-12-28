@@ -4,6 +4,7 @@ import { classifyMarkdownLink } from '../../components/markdownLinks.js';
 import { Button, Spinner } from '../../design/index.js';
 import { documentFileUrl } from '../board/boardActions.js';
 import { ReaderPage } from '../board/ReaderPage.js';
+import { VideoReviewer } from '../video/VideoReviewer.js';
 import { agoText } from '../plan/whatsNew.js';
 import { DocumentViewer, type DocumentViewerNavigation, type DocumentViewerProps } from '../work-guidance/DocumentViewer.js';
 import type { ReaderDocumentDraftState } from './documentMutations.js';
@@ -66,6 +67,7 @@ export function OpenDocument({
     onOpenFile: (linkedPath, _line, opener) => onOpenFile(linkedPath, opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)),
   };
   const isHtml = reading.kind === 'html';
+  const isVideo = reading.kind === 'video';
   return (
     <div
       ref={overlayRef}
@@ -119,10 +121,18 @@ export function OpenDocument({
             pinned={pinned}
             onTogglePin={onTogglePin}
           />
+        ) : isVideo ? () => (
+          <VideoReviewer
+            workspaceId={workspaceId}
+            path={openPath}
+            repo={readerRepo}
+            onViewUrlReady={handleViewUrlReady}
+            onAskInCLI={onAskMessage}
+          />
         ) : undefined}
-        customBodyFramed={isHtml && !raw}
+        customBodyFramed={(isHtml && !raw) || isVideo}
         fileUrl={documentFileUrl(workspaceId, openPath, readerRepo)}
-        downloadHref={isHtml && activeViewUrl ? `${activeViewUrl}?download=1` : `${documentFileUrl(workspaceId, openPath, readerRepo)}&download=1`}
+        downloadHref={(isHtml || isVideo) && activeViewUrl ? `${activeViewUrl}?download=1` : `${documentFileUrl(workspaceId, openPath, readerRepo)}&download=1`}
         share={readerRepo ? undefined : {
           docPath: openPath,
           kind: reading.kind,

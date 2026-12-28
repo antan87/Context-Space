@@ -66,7 +66,7 @@ async function resolveWorkspaceArtifactAuthorship(
     repo?: string;
     repoRoot?: string;
     content?: string;
-    kind?: 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
+    kind?: 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'video' | 'download';
     currentFile?: CurrentFileStats;
     signal?: AbortSignal;
   },

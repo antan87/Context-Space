@@ -89,3 +89,19 @@ it('writes sizes and addresses a person and a browser can read', () => {
   expect([12, 1536, 1024 * 1023, 5 * 1024 * 1024].map(fileSizeText)).toEqual(['12 B', '2 KB', '1.0 MB', '5.0 MB']);
   expect(chatFileUrl('demo', { id: 'abc', name: 'a b#1?.png' })).toContain('/api/workspace/demo/conversation/files/abc/a%20b%231%3F.png');
 });
+
+it('recognizes generated and linked video files with kind video', () => {
+  const entries: ConversationEntry[] = [
+    step('v1', ['/ws/demos/onboarding.mp4', '/ws/recordings/clip.webm']),
+    { kind: 'agent', text: 'Also check [the walkthrough](demos/tour.mov).' },
+  ];
+  expect([...madeFiles(entries, '/ws')]).toEqual([
+    [0, [
+      { path: 'demos/onboarding.mp4', name: 'onboarding.mp4', kind: 'video', entry: 0 },
+      { path: 'recordings/clip.webm', name: 'clip.webm', kind: 'video', entry: 0 },
+    ]],
+    [1, [
+      { path: 'demos/tour.mov', name: 'tour.mov', kind: 'video', entry: 1, named: true },
+    ]],
+  ]);
+});

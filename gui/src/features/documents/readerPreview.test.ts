@@ -57,6 +57,13 @@ describe('readerAccess', () => {
     expect(readerAccess({ ...open, kind: 'image', item: { ...item, kind: 'image', editable: false } })).toEqual({ editable: false, movable: true });
   });
 
+  it('treats video as a binary read-only movable artifact', () => {
+    const videoItem = { ...item, path: 'demos/v2.mp4', kind: 'video' as const, editable: false };
+    expect(readerPreview({ path: 'demos/v2.mp4', kind: 'video', item: videoItem, answer: { updatedAt: 0 } }))
+      .toMatchObject({ name: 'demos/v2.mp4', kind: 'video', size: 5 });
+    expect(readerAccess({ ...open, path: 'demos/v2.mp4', kind: 'video', item: videoItem })).toEqual({ editable: false, movable: true });
+  });
+
   it('says why a file that ContextSpace looks after is read-only', () => {
     const readOnlyReason = 'Managed on the Board database — edit steps on the Board.';
     const plan = { ...item, path: 'PLAN.md', editable: false, readOnlyReason };
