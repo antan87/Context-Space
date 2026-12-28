@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -42,6 +42,7 @@ import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
 import { MENU_ROW } from './menuRow.js';
 import { MenuTool } from './MenuTool.js';
+import { useWorkedElsewhere } from './workedElsewhere.js';
 import { OtherWorkspaces } from './OtherWorkspaces.js';
 import { WaitingMenu } from './WaitingMenu.js';
 import { UsageMenu } from './UsageMenu.js';
@@ -225,6 +226,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     branch && view.known ? { branch, snapshot: view.snapshot } : undefined,
     // The open chat is live here, so an answer that was just given takes its question away at once.
     branch && view.known ? { ...summaries.data, [branch]: conversation } : summaries.data);
+  const workedIn = useWorkedElsewhere(workspaces, activeIds, workspace, attentive);
   // As text, so that a word in the open chat does not draw the list of workspaces again.
   const waitsAll = waitsText(waiting);
   const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);
@@ -350,6 +352,10 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         <Button variant="ghost" size="icon-xs" aria-label="New workspace" title="New workspace"
           render={<Link to="/new" onClick={() => { setSheet(false); leaveForGlobalDestination(); }} />}><Plus /></Button>
       </div>
+      {workedIn && <Link to={workspaceSwitchPath(workedIn, pathname, places)} state={dockNavigationState()} onClick={closeSheet}
+        title={`Back to ${titleOf(workedIn)}, where you last wrote to an AI`} className={cn(ROW, 'text-primary')}>
+        <CornerUpLeft size={15} className="shrink-0" /> <span className="min-w-0 flex-1 truncate">Back to {titleOf(workedIn)}</span>
+      </Link>}
       {!archived && <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
         current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli'} tab={openTabs.includes(workspace.branchName)}
         onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />}
@@ -365,7 +371,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
-        waits={waitsAll} needs={needs.data?.workspaces} liveCurrentSummary={branch && view.known ? conversation : undefined} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
+        waits={waitsAll} needs={needs.data?.workspaces} looking={Boolean(workedIn)} liveCurrentSummary={branch && view.known ? conversation : undefined} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
     </div>
     {!docked && <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
       <button type="button" className={ROW} onClick={() => find(true)} aria-keyshortcuts="Control+k Meta+k">

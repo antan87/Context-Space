@@ -214,7 +214,7 @@ describe('workspace conversation API', () => {
     expect((await post({ action: 'send', id, text: `Rename the first step\n${later}` })).status).toBe(202);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
     expect(JSON.stringify(conversations.get(cwd))).toContain(later);
-    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number), lastAt: expect.any(Number) });
+    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number), lastAt: expect.any(Number), saidAt: expect.any(Number) });
   });
 
   it('sums up the chats of many workspaces in one answer, and leaves out the ones without a chat', async () => {
@@ -236,13 +236,13 @@ describe('workspace conversation API', () => {
     expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready' } });
   });
 
-  it('says when a CLI last worked, with or without a chat', async () => {
+  it('says when a CLI last worked and was last given a prompt, with or without a chat', async () => {
     const api = new Hono();
     registerConversationRoutes(api, async (id) => id === 'demo' ? cwd : `${cwd}-${id}`, conversations, access, undefined, undefined,
-      () => new Map([[cwd, 5], [`${cwd}-cli`, 7]]));
+      () => new Map([[cwd, 5], [`${cwd}-cli`, 7]]), () => new Map([[`${cwd}-cli`, 6]]));
     const id = await start('claude');
     const response = await api.request('/api/conversations/summaries?workspace=demo&workspace=cli&workspace=empty', { headers: sessionHeaders });
-    expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready', cliAt: 5 }, cli: { cliAt: 7 } });
+    expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready', cliAt: 5 }, cli: { cliAt: 7, saidAt: 6 } });
   });
 
   it('keeps workedAt from another conversation when the shown conversation is blank', async () => {

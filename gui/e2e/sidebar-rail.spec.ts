@@ -311,6 +311,24 @@ test('the menu groups workspaces by real AI work, folds older work away, and nev
   await expect(visitedList.getByRole('link', { name: 'Never started' })).toHaveAttribute('aria-current', 'page');
 });
 
+test('a workspace that is only opened shows an eye and the way back to where the person last wrote', async ({ page }) => {
+  const said = (at: number, agentAt = at) => ({ agent: 'claude', agentName: 'Claude', status: 'ready',
+    entries: [{ kind: 'user', text: 'Go' }, { kind: 'agent', text: 'Done.' }], room: { entryMeta: [{ createdAt: at }, { createdAt: agentAt }] } });
+  // The agent of the open workspace said the newest words, and the person wrote to the other one last.
+  await chatIn(page, 'alpha', { id: 'alpha-chat', ...said(Date.now() - 3 * 3_600_000, Date.now()) });
+  await chatIn(page, 'beta', { id: 'beta-chat', ...said(Date.now() - 3_600_000) });
+  await page.goto('/#/workspaces/alpha/overview');
+  const menu = await openWorkspaceMenu(page);
+  const list = menu.getByRole('region', { name: 'Workspaces' });
+  await expect(list.getByRole('link', { name: alpha.name }).getByRole('img', { name: 'Only looking' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('img', { name: 'Only looking' })).toBeVisible();
+  await menu.getByRole('link', { name: `Back to ${beta.name}` }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/beta(\/|$)/);
+  await expect(list.getByRole('link', { name: beta.name })).toHaveAttribute('aria-current', 'page');
+  await expect(menu.getByRole('link', { name: /^Back to/ })).toHaveCount(0);
+  await expect(page.getByRole('img', { name: 'Only looking' })).toHaveCount(0);
+});
+
 test("a question in an agent's last answer waits for you in the menu and at the top, here and elsewhere", async ({ page }, testInfo) => {
   await chatIn(page, 'beta', { id: 'beta-chat', agent: 'claude', agentName: 'Claude', status: 'ready',
     entries: [{ kind: 'user', text: 'Release' }, { kind: 'agent', text: 'All checks pass. Should I merge pull request #688?' }],
@@ -320,8 +338,8 @@ test("a question in an agent's last answer waits for you in the menu and at the 
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
   await expect(menu.getByRole('button', { name: 'Conversation', exact: true })).toContainText('Question');
-  await expect(menu.getByRole('link', { name: beta.name })).toHaveText(/5 minAsks to push, merge or release, 5 minutes ago$/);
-  await expect(menu.getByRole('link', { name: beta.name })).toHaveAttribute('title', /\nShould I merge pull request #688\?\n/);
+  await expect(menu.getByRole('link', { name: beta.name, exact: true })).toHaveText(/5 minAsks to push, merge or release, 5 minutes ago$/);
+  await expect(menu.getByRole('link', { name: beta.name, exact: true })).toHaveAttribute('title', /\nShould I merge pull request #688\?\n/);
   await expect(page.getByRole('banner').getByRole('button', { name: /Waiting for you.*2 workspaces/ })).toBeVisible();
 
   await page.getByRole('banner').getByRole('button', { name: /^Waiting for you/ }).click();

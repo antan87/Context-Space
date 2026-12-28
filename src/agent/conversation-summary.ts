@@ -21,6 +21,8 @@ export interface ConversationSummary {
   startedAt?: number;
   /** When anything was last said in it (ms), so a list can say since when it is still. */
   lastAt?: number;
+  /** When the person last wrote in it (ms). What the agents write does not change it. */
+  saidAt?: number;
   /** Another conversation of the same workspace is at work, for a list with one line per workspace. */
   otherRunning?: true;
 }
@@ -55,6 +57,8 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
         return Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0);
       }, 0)
     : 0;
+  const saidAt = (snapshot.room?.entryMeta ?? []).reduce((latest, meta, index) =>
+    snapshot.entries[index]?.kind === 'user' ? Math.max(latest, meta?.createdAt ?? 0) : latest, 0);
   return {
     id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,
@@ -63,6 +67,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
     ...(waiting ? { waitingFor: waiting.kind, ...(waiting.kind === 'question' ? { asks: waiting.message } : {}) } : asks ? { waitingFor: 'reply' as const, asks } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(lastAt ? { lastAt } : {}),
+    ...(saidAt ? { saidAt } : {}),
   };
 }
 

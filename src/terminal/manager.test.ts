@@ -54,6 +54,7 @@ describe('backend-owned terminals', () => {
 
     // Submitting a prompt via keystrokes marks work, clears idleStart, and updates on exit/stop/dispose.
     const active = fixture(); const heardActive = vi.fn(); active.manager.onCliWork = heardActive;
+    const prompted = vi.fn(); active.manager.onCliPrompt = prompted;
     vi.setSystemTime(2_000);
     const first = await active.manager.create({ ...cli, cwd: '/workspace/repo', launchId: 'first' });
     active.manager.attach('alice', 'workspace', first.id, active.client);
@@ -65,6 +66,8 @@ describe('backend-owned terminals', () => {
     expect(active.manager.running('alice')[0]?.lastWorkAt).toBe(new Date(2_500).toISOString());
     vi.setSystemTime(3_000); active.output('working...'); vi.setSystemTime(9_000); active.exit(0);
     expect(heardActive).toHaveBeenLastCalledWith('/workspace', 3_000);
+    // What the CLI does by itself is not a word from the person.
+    expect(prompted.mock.calls).toEqual([['/workspace', 2_500]]);
 
     // Bracketed paste + Enter counts as a submitted prompt.
     vi.setSystemTime(9_500);

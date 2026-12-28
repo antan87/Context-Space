@@ -103,6 +103,8 @@ export class TerminalManager {
   private ownerActiveChecker?: OwnerActiveChecker;
   /** Hears when a CLI (not a shell) last worked in a workspace: after a prompt is submitted or output follows it, and as it ends. */
   onCliWork?: (root: string, at: number) => void;
+  /** Hears when the person gives a CLI (not a shell) a prompt. */
+  onCliPrompt?: (root: string, at: number) => void;
   constructor(private factory: PtyFactory = spawnNativePty, private terminate = terminatePty, private graceMs = 5 * 60_000, isOwnerActive?: OwnerActiveChecker) {
     this.ownerActiveChecker = isOwnerActive;
   }
@@ -113,6 +115,10 @@ export class TerminalManager {
     if (s.root && s.target !== 'shell' && s.engaged && s.lastWorkMs !== undefined) {
       this.onCliWork?.(s.root, s.lastWorkMs);
     }
+  }
+  private prompted(s: Session) {
+    this.worked(s);
+    if (s.root && s.lastWorkMs !== undefined) this.onCliPrompt?.(s.root, s.lastWorkMs);
   }
   private info(s: Session): TerminalInfo {
     const { id, workspace, target, label, cwd, sessionId, startedAt, state, exitCode, exitedAt } = s;
@@ -193,7 +199,7 @@ export class TerminalManager {
       const lastWorkMs = engaged ? Date.parse(startedAt) : undefined;
       const s: Session = { id: randomUUID(), workspace: input.workspace, root: input.root, owner: input.owner, cwd: input.cwd, target: input.target, sessionId: input.sessionId, startedAt, launchId: input.launchId, label: input.launch.label, pty, state: 'running', chunks: [], length: 0, truncated: false, typed: false, engaged, lastWorkMs, pendingLine: '', unacked: 0, paused: false };
       this.sessions.set(s.id, s);
-      if (s.engaged) this.worked(s);
+      if (s.engaged) this.prompted(s);
       pty.onData(data => this.output(s, data));
       pty.onExit(({ exitCode }) => { s.state = 'exited'; s.exitCode = exitCode; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode, exitedAt: s.exitedAt }); this.worked(s); this.expire(s); });
       this.expire(s);
@@ -283,7 +289,7 @@ export class TerminalManager {
         if (next.submitted) {
           s.engaged = true;
           s.lastWorkMs = Date.now();
-          this.worked(s);
+          this.prompted(s);
         }
       }
       return;

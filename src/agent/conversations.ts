@@ -320,24 +320,28 @@ export class Conversations {
     const summary = this.shownSummary(cwd, live);
     const otherRunning = this.rooms.of(cwd).some((room) => room !== live && isRoomBusy(room));
     let latestChatAt = summary?.lastAt ?? 0;
-    for (const room of this.rooms.of(cwd)) {
-      latestChatAt = Math.max(latestChatAt, summarizeConversation(room.snapshot).lastAt ?? 0);
-    }
+    let saidAt = summary?.saidAt ?? 0;
+    const add = (chat: ConversationSummary | null) => {
+      latestChatAt = Math.max(latestChatAt, chat?.lastAt ?? 0);
+      saidAt = Math.max(saidAt, chat?.saidAt ?? 0);
+    };
+    for (const room of this.rooms.of(cwd)) add(summarizeConversation(room.snapshot));
     for (const file of this.records.savedRoomFiles(cwd)) {
-      const saved = this.savedSummary(file, [file], () => this.records.snapshotIn(file));
-      latestChatAt = Math.max(latestChatAt, saved?.lastAt ?? 0);
+      add(this.savedSummary(file, [file], () => this.records.snapshotIn(file)));
     }
     if (summary) {
       return {
         ...summary,
         ...(otherRunning ? { otherRunning: true as const } : {}),
         ...(latestChatAt > (summary.lastAt ?? 0) ? { workedAt: latestChatAt } : {}),
+        ...(saidAt ? { saidAt } : {}),
       };
     }
     if (latestChatAt > 0 || otherRunning) {
       return {
         ...(otherRunning ? { otherRunning: true as const } : {}),
         ...(latestChatAt > 0 ? { workedAt: latestChatAt } : {}),
+        ...(saidAt ? { saidAt } : {}),
       };
     }
     return null;
