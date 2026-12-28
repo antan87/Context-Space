@@ -107,6 +107,8 @@ export interface ParticipantSession {
     rosterDigest: string | null;
     replyStart: number;
   };
+  /** When an exact quota reply last stopped this participant, so post-turn quota probes do not clear `status: 'reached'`. */
+  quotaReplyReachedAt?: number;
 }
 
 interface PendingTurnSequence {

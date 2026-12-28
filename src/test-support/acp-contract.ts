@@ -667,10 +667,17 @@ export const testAcpContract = (agent: ConversationAgent) => describe(`${agent} 
       { kind: 'user', text: 'Report quota' },
       { kind: 'notice', text: 'Antigravity reached its individual quota. Try again when the limit resets.' },
     ]);
+    expect(view().limits?.status).toBe('reached');
+    if (profile.reportsCliQuota) {
+      // Wait for the CLI quota probe to run and verify it does not clear the quota-reply reached state.
+      await expect.poll(() => view().limits?.windows.length ?? 0).toBeGreaterThan(0);
+      expect(view().limits?.status).toBe('reached');
+    }
     await say('Discuss quota');
     expect(view().entries.at(-1)).toMatchObject({
       kind: 'agent', text: `${profile.quotaReply} is a message the CLI can return.`,
     });
+    expect(view().limits?.status).not.toBe('reached');
   });
 
   it.runIf(agent === 'antigravity')('turns ACP authentication and missing-session errors into chat guidance', async () => {
