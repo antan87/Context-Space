@@ -334,6 +334,7 @@ function WorkspaceDocuments({
       >
         {showPageNav && <DocumentsNavRail {...navigation} reading={false} onHide={() => setShowPageNav(false)} />}
         <ArtifactList
+          workspaceId={workspaceId}
           listRef={listRef}
           crumbsRef={crumbsRef}
           catalogQuery={catalogQuery}
