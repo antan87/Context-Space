@@ -155,6 +155,24 @@ it('keeps what another tab saved in the meantime', async () => {
   expect(JSON.parse(localStorage.getItem(ACCOUNT_NOTES_KEY)!)).toEqual({ codex: { cost: '€10' }, claude: { renews: '2027-01-05', cost: '€20' } });
 });
 
+it('keeps a note on the page while the browser cannot save, and saves it with the next one', async () => {
+  localStorage.setItem(ACCOUNT_NOTES_KEY, JSON.stringify({ claude: { cost: '€10' } }));
+  visit();
+  await page.getByRole('tab', { name: 'Limits' }).click();
+  const claude = page.getByRole('region', { name: 'Claude limits' });
+  const cost = claude.getByRole('textbox', { name: 'Monthly cost, added by you' });
+  const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+  try {
+    await cost.fill('€20');
+    await claude.getByLabelText('Renewal date, added by you').fill('2027-01-05');
+    await expect.element(cost).toHaveValue('€20');
+  } finally {
+    full.mockRestore();
+  }
+  await claude.getByLabelText('Renewal date, added by you').fill('2027-01-06');
+  expect(JSON.parse(localStorage.getItem(ACCOUNT_NOTES_KEY)!)).toEqual({ claude: { cost: '€20', renews: '2027-01-06' } });
+});
+
 it('keeps the picked day when new counts come, and lets go of one that is no longer there', async () => {
   let first = 0;
   visit((range) => {

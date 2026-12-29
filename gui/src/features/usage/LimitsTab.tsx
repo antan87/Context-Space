@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Input } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { AgentSign } from '../chat/AgentSign.js';
@@ -24,12 +24,18 @@ function readNotes(): Record<string, Note> {
 /** One card for each tool. No tool tells its price or renewal date, so a person can write them down; they stay in this browser. */
 export function LimitsTab({ rows, now, checking }: { rows: readonly ToolRow[]; now: number; checking: boolean }) {
   const [notes, setNotes] = useState(readNotes);
+  /** What the browser refused to store. It stays until the page closes, or until a later save takes it along. */
+  const unsaved = useRef<Record<string, Note>>({});
   function write(id: string, note: Note) {
+    unsaved.current = { ...unsaved.current, [id]: { ...unsaved.current[id], ...note } };
     // Another tab may have saved since this one was opened.
-    const saved = readNotes();
-    const next = { ...notes, ...saved, [id]: { ...notes[id], ...saved[id], ...note } };
+    const next = readNotes();
+    for (const [tool, own] of Object.entries(unsaved.current)) next[tool] = { ...next[tool], ...own };
     setNotes(next);
-    try { localStorage.setItem(ACCOUNT_NOTES_KEY, JSON.stringify(next)); } catch { /* It stays until the page closes. */ }
+    try {
+      localStorage.setItem(ACCOUNT_NOTES_KEY, JSON.stringify(next));
+      unsaved.current = {};
+    } catch { /* Kept in `unsaved`. */ }
   }
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

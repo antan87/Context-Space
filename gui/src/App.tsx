@@ -24,7 +24,6 @@ import { ChatHome } from './features/chat/ChatHome.js';
 import { parseWorkspacePath } from './features/chat/chatRoute.js';
 import { floatingChatStore } from './features/chat/floatingChatStore.js';
 import { workspaceTitle } from './features/overview/workspaceTitle.js';
-import { SetupPage } from './features/setup/SetupPage.js';
 import { HOME_LABEL } from './features/workspace-shell/destinations.js';
 import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlaces.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
@@ -52,6 +51,8 @@ const SkillsPage = page(() => import('./pages/SkillsPage.js').then((m) => m.Skil
 const AgentsPage = page(() => import('./pages/AgentsPage.js').then((m) => m.AgentsPage));
 const WorkroomsPage = page(() => import('./pages/WorkroomsPage.js').then((m) => m.WorkroomsPage));
 const UsagePage = page(() => import('./pages/UsagePage.js').then((m) => m.UsagePage));
+// Seen once, on a new computer. It takes the whole window, outside the pages' Suspense.
+const SetupPage = loadWhenShown(() => import('./features/setup/SetupPage.js').then((m) => m.SetupPage), { loading: pageSpinner });
 const StartWorkPage = page(() => import('./pages/StartWorkPage.js').then((m) => m.StartWorkPage));
 // The design page: every piece and card in each state. Hidden: nothing links to it.
 const DesignPage = page(() => import('./pages/DesignPage.js').then((m) => m.DesignPage));

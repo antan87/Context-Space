@@ -1,47 +1,27 @@
 import { useRef, useState } from 'react';
-import { ChevronRight, Gauge, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import type { AccountUsage } from '../../../src/agent/conversation-types.js';
-import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
-import { limitsWithoutWindows, usageHeadline } from '../features/chat/chatLimits.js';
-import { LimitRow } from '../features/chat/UsagePanel.js';
-import { agoText } from '../features/plan/whatsNew.js';
+import { Gauge, X } from 'lucide-react';
+import { IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { useAccountUsage } from '../features/usage/accountUsage.js';
+import { loadWhenShown } from '../lib/loadWhenShown.js';
 import { cn } from '../lib/utils.js';
 import { usageButton } from './usageButton.js';
 
-function Account({ account, now }: { account: AccountUsage; now: number }) {
-  const { name, plan, reported, limits, problem } = account;
-  return (
-    <section aria-label={`${name} usage`} className="space-y-2 border-t border-border pt-3">
-      <h3 className="text-xs font-semibold">{name}{plan && <span className="ml-2 font-normal text-muted-foreground">{plan}</span>}</h3>
-      {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
-      {limits?.windows.map((window, index) => (
-        <LimitRow key={`${window.label}-${index}`} window={window} now={now} resetNote="Check again for new numbers." />
-      ))}
-      {!problem && !limits?.windows.length && (
-        <p className="text-xs text-muted-foreground">
-          {!reported ? `${name} doesn't report its usage limits.`
-            : limits ? limitsWithoutWindows(name, limits, now, 'Check again for new numbers.')
-              : `${name} has not reported its usage yet.`}
-        </p>
-      )}
-    </section>
-  );
-}
+/** Most people open the app without opening this, so its contents are not among what the window loads at its start. */
+const UsageMenuContents = loadWhenShown(() => import('./UsageMenuContents.js').then((m) => m.UsageMenuContents), {
+  loading: <p role="status" className="py-3 text-xs text-muted-foreground">Loading…</p>,
+});
 
 /** Usage without a chat, in the top bar. The agents are asked for their limits only when this is opened. */
 export function UsageMenu({ onNavigate }: { onNavigate: () => void }) {
   const headingRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const { accounts, now, checkedAt, checking, failed, check, checkIfOld } = useAccountUsage();
-  const button = usageButton(accounts, now);
-  const headline = usageHeadline(accounts, now);
+  const usage = useAccountUsage();
+  const button = usageButton(usage.accounts, usage.now);
 
   return (
     <Popover open={open} onOpenChange={(next) => {
       setOpen(next);
-      if (next) checkIfOld();
+      if (next) usage.checkIfOld();
     }}>
       <PopoverTrigger
         data-usage-button={button.tone}
@@ -59,30 +39,7 @@ export function UsageMenu({ onNavigate }: { onNavigate: () => void }) {
           <PopoverTitle className="text-base">Usage</PopoverTitle>
           <PopoverClose render={<IconButton label="Close usage" icon={<X />} />} />
         </div>
-        <div className="space-y-3 py-3">
-          {headline && (
-            <div data-usage-headline="">
-              <p className="text-xs text-muted-foreground">{headline.title}</p>
-              <p className={cn('text-xl font-semibold tabular-nums', headline.reached && 'text-destructive')}>{headline.when}</p>
-              <p className="text-xs text-muted-foreground">{headline.detail}</p>
-            </div>
-          )}
-          {accounts.map((account) => <Account key={account.agent} account={account} now={now} />)}
-          {!accounts.length && !checking && !failed && (
-            <p className="text-xs text-muted-foreground">No AI tools were found on this computer.</p>
-          )}
-          <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
-            <p role="status">
-              {checking ? 'Checking your limits…'
-                : failed ? 'Could not check usage.'
-                  : checkedAt ? `Checked ${agoText(new Date(checkedAt).toISOString(), new Date(now))}` : ''}
-            </p>
-            <Button size="sm" variant="ghost" disabled={checking} onClick={check}>Check again</Button>
-          </div>
-          <Link to="/usage" className="flex min-h-8 items-center justify-between rounded-md px-1 text-sm hover:bg-accent" onClick={() => { setOpen(false); onNavigate(); }}>
-            All accounts & usage <ChevronRight size={15} aria-hidden="true" className="text-muted-foreground" />
-          </Link>
-        </div>
+        <UsageMenuContents usage={usage} onLeave={() => { setOpen(false); onNavigate(); }} />
       </PopoverPopup>
     </Popover>
   );
