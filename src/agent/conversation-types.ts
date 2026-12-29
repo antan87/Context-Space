@@ -259,6 +259,8 @@ export interface ConversationActivity {
   tool?: string;
   /** What the agent says the step is for, in a few words. A command's `title` is the command itself. */
   description?: string;
+  /** Where a command runs, when its agent tells that beside the command. */
+  folder?: string;
   /** When it began and ended, in milliseconds since 1970. Absent for steps replayed from a saved session or kept by an older version. */
   startedAt?: number;
   endedAt?: number;
