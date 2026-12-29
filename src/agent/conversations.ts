@@ -313,7 +313,9 @@ export class Conversations {
     const participants = [...room.participants.values()].map((p) => `${p.id}:${p.status}`).join(',');
     const waiting = prompts.map((p) => `${p.requestId}:${p.kind}`).join(',');
     const summary = summarizeConversation(room.snapshot);
-    const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${waiting}|${participants}`;
+    const agentFeed = agentMessagesOf(room.snapshot);
+    const agentMsgTag = `${agentFeed.items.length}:${agentFeed.items.at(-1)?.id ?? ''}:${agentFeed.exchange ? '1' : '0'}`;
+    const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${waiting}|${participants}|${agentMsgTag}`;
     if (this.roomEventFingerprints.get(key) === fingerprint) return;
     this.roomEventFingerprints.set(key, fingerprint);
     serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);

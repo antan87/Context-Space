@@ -1,11 +1,16 @@
 /**
  * Multiplexed client for the server EventBus SSE stream (`GET /api/events`).
  *
- * One connection per browser tab replaces high-frequency polling timers across
- * conversations, terminals, services, line notes, test turns, workspaces,
- * workrooms, and attention state. When disconnected (for example in mocked
- * tests or during a server restart), `connected` flips to `false` so hooks fall
- * back smoothly to polling; on reconnect, active queries refresh once.
+ * One connection shared across all same-origin browser tabs (via `navigator.locks`
+ * leader election + `BroadcastChannel`) replaces high-frequency polling timers
+ * across conversations, terminals, services, line notes, test turns, workspaces,
+ * workrooms, and attention state without exhausting the browser's per-origin
+ * HTTP/1.1 connection pool.
+ *
+ * When disconnected (for example in mocked tests or during a server restart),
+ * `connected` flips to `false` so reactive hooks fall back smoothly to polling;
+ * on reconnect (including after a failed initial connection attempt), active
+ * queries refresh once.
  *
  * Respects `document.hidden`: while hidden, non-alert invalidations mark
  * queries stale (`refetchType: 'none'`) and flush when the tab becomes visible,
@@ -22,9 +27,28 @@ export interface EventSourceLike {
   close(): void;
 }
 
+export type BusWireMessage =
+  | { kind: 'hello' }
+  | { kind: 'status'; connected: boolean; reconnected?: boolean }
+  | { kind: 'event'; event: AppEvent };
+
+export interface BroadcastChannelLike {
+  postMessage(message: BusWireMessage): void;
+  addEventListener(type: 'message', listener: (event: MessageEvent<BusWireMessage>) => void): void;
+  close(): void;
+}
+
+export type LeaderLockRequester = (
+  name: string,
+  options: { signal: AbortSignal },
+  callback: () => Promise<void>,
+) => Promise<void>;
+
 const CLOSED = 2;
 const DEFAULT_COALESCE_MS = 150;
 const DEFAULT_RETRY_MS = 2_000;
+const BUS_CHANNEL_NAME = 'contextspace:app-event-bus:v1';
+const BUS_LOCK_NAME = 'contextspace:app-event-bus:leader';
 
 export type AppEventListener = (event: AppEvent) => void;
 
@@ -106,18 +130,29 @@ export function queryKeysForAppEvent(event: AppEvent): readonly (readonly unknow
   }
 }
 
-const RECONNECT_KEYS: readonly (readonly unknown[])[] = [
+export const RECONNECT_KEYS: readonly (readonly unknown[])[] = [
   ['waiting-conversations'],
   ['workspace-summaries'],
   ['workspace-conversations'],
+  ['workspace-menu-conversation'],
+  ['agent-messages'],
   ['running-terminals'],
   ['terminal-status'],
+  ['workspaces'],
+  ['workspaces-status'],
+  ['input-requests'],
   ['needs-you'],
+  ['workspace-waiting-questions'],
   ['workspace-services'],
-  ['workspace-files'],
-  ['workspace-questions'],
   ['line-notes'],
   ['test-turn'],
+  ['plan-file'],
+  ['workspace-work'],
+  ['board'],
+  ['workspace-files'],
+  ['workspace-questions'],
+  ['recent-commits'],
+  ['workspace-lifecycle'],
 ];
 
 export interface AppEventBusOptions {
@@ -126,6 +161,10 @@ export interface AppEventBusOptions {
   retryMs?: number;
   coalesceMs?: number;
   isHidden?: () => boolean;
+  /** Inject a BroadcastChannel factory in tests; pass `null` to disable cross-tab sharing. */
+  createChannel?: ((name: string) => BroadcastChannelLike) | null;
+  /** Inject a `navigator.locks.request`-compatible leader lock in tests. */
+  requestLeaderLock?: LeaderLockRequester;
 }
 
 export interface AppEventBus {
@@ -143,10 +182,14 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
   const isHidden = options.isHidden ?? (() => typeof document !== 'undefined' && document.hidden);
 
   let connected = false;
-  let hasConnectedOnce = false;
+  let needsCatchup = false;
+  let isLeader = false;
   let activeClients = 0;
   let currentQueryClient: QueryClient | null = null;
   let source: EventSourceLike | null = null;
+  let channel: BroadcastChannelLike | null = null;
+  let lockAbort: AbortController | null = null;
+  let releaseLeader: (() => void) | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let visibilityCleanup: (() => void) | undefined;
   const connectedListeners = new Set<() => void>();
@@ -167,6 +210,13 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
       return;
     }
     void queryClient.invalidateQueries({ queryKey, refetchType: 'active' });
+  };
+
+  const refreshReconnectKeys = () => {
+    if (!currentQueryClient) return;
+    for (const queryKey of RECONNECT_KEYS) {
+      invalidateKey(currentQueryClient, queryKey);
+    }
   };
 
   const flushDeferred = () => {
@@ -206,13 +256,19 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     pendingCoalesce.set(key, { timer, event });
   };
 
+  const broadcast = (message: BusWireMessage) => {
+    try { channel?.postMessage(message); } catch { /* Channel closed or unavailable. */ }
+  };
+
   const open = () => {
-    if (activeClients === 0 || typeof EventSource === 'undefined' && !options.createSource) return;
+    if (activeClients === 0 || (typeof EventSource === 'undefined' && !options.createSource)) return;
     let current: EventSourceLike;
     try {
       current = createSource(url);
     } catch {
+      needsCatchup = true;
       setConnected(false);
+      if (isLeader) broadcast({ kind: 'status', connected: false });
       return;
     }
     source = current;
@@ -220,14 +276,11 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
 
     current.addEventListener('ready', () => {
       if (!live()) return;
-      const reconnecting = hasConnectedOnce && !connected;
-      hasConnectedOnce = true;
+      const shouldCatchup = needsCatchup;
+      needsCatchup = false;
       setConnected(true);
-      if (reconnecting && currentQueryClient) {
-        for (const queryKey of RECONNECT_KEYS) {
-          invalidateKey(currentQueryClient, queryKey);
-        }
-      }
+      if (isLeader) broadcast({ kind: 'status', connected: true, reconnected: shouldCatchup });
+      if (shouldCatchup) refreshReconnectKeys();
     });
 
     for (const kind of APP_EVENT_KINDS) {
@@ -235,13 +288,16 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
         if (!live()) return;
         const parsed = parseAppEvent(message.data);
         if (!parsed) return;
+        if (isLeader) broadcast({ kind: 'event', event: parsed });
         scheduleEvent(parsed);
       });
     }
 
     current.addEventListener('error', () => {
       if (!live()) return;
+      needsCatchup = true;
       setConnected(false);
+      if (isLeader) broadcast({ kind: 'status', connected: false });
       if (current.readyState === CLOSED) {
         current.close();
         source = null;
@@ -251,17 +307,92 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     });
   };
 
+  const startCrossTabOrDirect = () => {
+    const useSharing = options.createChannel !== null && (
+      Boolean(options.createChannel && options.requestLeaderLock)
+      || (!options.createSource && typeof BroadcastChannel !== 'undefined' && typeof navigator !== 'undefined' && Boolean(navigator.locks))
+    );
+    if (!useSharing) {
+      isLeader = false;
+      open();
+      return;
+    }
+
+    const makeChannel = options.createChannel ?? ((name: string) => new BroadcastChannel(name) as BroadcastChannelLike);
+    const requestLock: LeaderLockRequester = options.requestLeaderLock ?? ((name, opts, cb) =>
+      navigator.locks.request(name, opts, cb).then(() => undefined));
+
+    const ch = makeChannel(BUS_CHANNEL_NAME);
+    channel = ch;
+    ch.addEventListener('message', (msg) => {
+      if (activeClients === 0 || channel !== ch) return;
+      const data = msg.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.kind === 'hello') {
+        if (isLeader) broadcast({ kind: 'status', connected });
+        return;
+      }
+      if (isLeader) return;
+      if (data.kind === 'status') {
+        if (data.connected) {
+          const shouldCatchup = needsCatchup || Boolean(data.reconnected);
+          needsCatchup = false;
+          setConnected(true);
+          if (shouldCatchup) refreshReconnectKeys();
+        } else {
+          needsCatchup = true;
+          setConnected(false);
+        }
+        return;
+      }
+      if (data.kind === 'event') {
+        scheduleEvent(data.event);
+      }
+    });
+
+    // Ask any active leader for its current status immediately.
+    broadcast({ kind: 'hello' });
+
+    const abort = new AbortController();
+    lockAbort = abort;
+    void requestLock(BUS_LOCK_NAME, { signal: abort.signal }, () => {
+      if (activeClients === 0 || abort.signal.aborted) return Promise.resolve();
+      const wasFollower = connected;
+      isLeader = true;
+      if (wasFollower) needsCatchup = true;
+      open();
+      return new Promise<void>((resolve) => {
+        releaseLeader = resolve;
+      });
+    }).catch((error: unknown) => {
+      if (activeClients === 0 || abort.signal.aborted) return;
+      if ((error as { name?: string })?.name === 'AbortError') return;
+      // If navigator.locks is blocked in this environment, fall back to a direct connection.
+      isLeader = false;
+      open();
+    });
+  };
+
   const stopConnection = () => {
     clearTimeout(retryTimer);
     retryTimer = undefined;
     for (const entry of pendingCoalesce.values()) clearTimeout(entry.timer);
     pendingCoalesce.clear();
     deferredKeys.clear();
+    if (isLeader) broadcast({ kind: 'status', connected: false });
+    isLeader = false;
+    lockAbort?.abort();
+    lockAbort = null;
+    const release = releaseLeader;
+    releaseLeader = null;
+    release?.();
+    channel?.close();
+    channel = null;
     source?.close();
     source = null;
     visibilityCleanup?.();
     visibilityCleanup = undefined;
-    hasConnectedOnce = false;
+    needsCatchup = false;
     setConnected(false);
   };
 
@@ -276,7 +407,7 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
           document.addEventListener('visibilitychange', onVisibility);
           visibilityCleanup = () => document.removeEventListener('visibilitychange', onVisibility);
         }
-        open();
+        startCrossTabOrDirect();
       }
       let stopped = false;
       return () => {

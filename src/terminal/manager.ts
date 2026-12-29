@@ -234,6 +234,7 @@ export class TerminalManager {
     const now = Date.now();
     s.lastOutputMs = now;
     if (s.engaged && now >= (s.quietUntilMs ?? 0)) s.lastWorkMs = now;
+    if (s.state === 'running') serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 2_000);
     // Split large native events to bound WebSocket frame size and replay chunks.
     for (let at = 0; at < data.length; at += 16_384) {
       const chunk = data.slice(at, at + 16_384);

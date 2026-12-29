@@ -431,10 +431,12 @@ export async function dbPollToken(workspaceRoot: string, last: string | null | u
   try {
     const signature = `${state.revision}/${await exportDiskSignature(workspaceRoot)}`;
     if (lastExportScan.get(workspaceRoot) === signature) return state.token;
-    if (!await runDbWrite(workspaceRoot, { type: 'draft-refresh' })) return state.token;
-    // Cache the pre-scan inputs. A save that races the scan still changes the next signature.
+    const refreshed = await runDbWrite(workspaceRoot, { type: 'draft-refresh' });
+    // Cache the pre-scan inputs even when draft-refresh returns false (archived workspaces),
+    // so repeated wakeups never re-run draft-refresh and spin on lock-file churn.
     if (lastExportScan.size >= 256) lastExportScan.delete(lastExportScan.keys().next().value!);
     lastExportScan.set(workspaceRoot, signature);
+    if (!refreshed) return state.token;
     return (await read()).token;
   } catch {
     return state.token;
@@ -495,22 +497,35 @@ export async function* watchLiveEvents(
   };
   let wakePause: (() => void) | null = null;
   let wakePending = false;
-  let wokeByEvent = false;
-  const requestWake = () => {
+  let wokeByFs = false;
+  let wokeByFilesEvent = false;
+  let nestedDocDirs: string[] = [];
+  const MAX_NESTED_DOC_WATCHES = 64;
+  const requestWake = (source: 'fs' | 'files' | 'other') => {
     wakePending = true;
-    wokeByEvent = true;
+    if (source === 'fs') wokeByFs = true;
+    else if (source === 'files') wokeByFilesEvent = true;
     wakePause?.();
   };
-  const unsubscribeBus = serverEventBus.subscribeWorkspace(workspaceRoot, () => {
-    requestWake();
+  const unsubscribeBus = serverEventBus.subscribeWorkspace(workspaceRoot, (kind) => {
+    requestWake(kind === 'files' ? 'files' : 'other');
   });
   const fsWatcher = createWorkspaceFsWatcher(() => {
-    requestWake();
+    requestWake('fs');
   }, { debounceMs: explicitPollMs !== undefined ? Math.min(50, Math.max(5, explicitPollMs)) : 50 });
   const unsubscribePrs = subscribePullRequestsSettled((repoPath) => {
     pendingPrRepos.add(path.resolve(repoPath));
-    requestWake();
+    requestWake('other');
   });
+  // Attach initial watches BEFORE the first scan so edits arriving during startup wake immediately.
+  fsWatcher.update([
+    workspaceRoot,
+    path.join(workspaceRoot, '.contextspace'),
+    path.join(workspaceRoot, 'explain'),
+    path.join(workspaceRoot, 'design'),
+    path.join(workspaceRoot, 'plans'),
+    path.join(workspaceRoot, 'docs'),
+  ]);
 
   const drainSettledCommitsEvent = async (now: number): Promise<LiveEvent | null> => {
     if (pendingPrRepos.size === 0) return null;
@@ -530,8 +545,9 @@ export async function* watchLiveEvents(
   try {
     while (!options.signal?.aborted) {
       wakePending = false;
-      const triggeredByEvent = wokeByEvent;
-      wokeByEvent = false;
+      const shouldScanFiles = wokeByFs || wokeByFilesEvent;
+      wokeByFs = false;
+      wokeByFilesEvent = false;
       const now = clock();
       const wallNow = Date.now();
       const commitsEvent = await drainSettledCommitsEvent(now);
@@ -559,9 +575,13 @@ export async function* watchLiveEvents(
           yield { type: 'commits', timestamp: new Date(now).toISOString() };
         }
         commitsLast = commitsNow;
-        if (first || triggeredByEvent || wallNow - lastFilesCheckMs >= filesPollMs) {
+        if (first || shouldScanFiles || wallNow - lastFilesCheckMs >= filesPollMs) {
           lastFilesCheckMs = wallNow;
-          const filesNow = await workspaceFilesSignature(workspaceRoot, workspaceScope);
+          const discovered: string[] = [];
+          const filesNow = await workspaceFilesSignature(workspaceRoot, workspaceScope, (dir) => {
+            if (discovered.length < MAX_NESTED_DOC_WATCHES) discovered.push(dir);
+          });
+          nestedDocDirs = discovered;
           if (filesLast !== undefined && filesNow !== filesLast) {
             serverEventBus.emitAppEventCoalesced('files', workspaceId, 75);
             yield { type: 'files', timestamp: new Date(now).toISOString() };
@@ -582,7 +602,7 @@ export async function* watchLiveEvents(
       dbLast = token;
       // Re-read which files exist every time: a ledger that appears after the feed started must still be seen.
       const files = await liveFiles(workspaceRoot);
-      // Keep OS directory watches aligned with the workspace root, ledger dirs, doc dirs, and git dirs.
+      // Keep OS directory watches aligned with the workspace root, ledger dirs, nested doc dirs, and git dirs.
       fsWatcher.update([
         workspaceRoot,
         path.dirname(files.screen),
@@ -591,6 +611,7 @@ export async function* watchLiveEvents(
         path.join(workspaceRoot, 'design'),
         path.join(workspaceRoot, 'plans'),
         path.join(workspaceRoot, 'docs'),
+        ...nestedDocDirs,
         ...commitWatcher.watchedDirs(repoPaths),
       ]);
       const current = await signature([files.screen, files.board, ...files.chat]);

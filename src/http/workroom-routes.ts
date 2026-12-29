@@ -139,6 +139,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       if (!workroomManager.hasActiveRoom()) return c.json({ error: 'No active Workroom can be reconnected.' }, 409);
       const token = await workroomManager.reclaimHostHumanSession(String(body.password ?? ''));
       establishWorkroomHumanSession(c, token);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -198,6 +199,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         return c.json({ error: 'Confirm the exact quarantined Workroom ID before discarding it.' }, 400);
       }
       await workroomManager.discardQuarantined(roomId);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -209,6 +211,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       const body = await c.req.json<Record<string, unknown>>();
       const status = await workroomManager.resumeHost(c.req.param('roomId'), String(body.password ?? ''));
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status });
     } catch (error) {
       return errorResponse(c, error);
@@ -302,6 +305,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         localWorkspaceId,
       );
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status }, 202);
     } catch (error) {
       return errorResponse(c, error);
@@ -344,7 +348,9 @@ export function registerWorkroomRoutes(app: Hono): void {
       const config = await loadConfig();
       const workspacePath = await resolveExactWorkspaceById(config.workspacesDir, workspaceId);
       if (!workspacePath) return c.json({ error: 'Select a local workspace before publishing a handoff.' }, 404);
-      return c.json({ document: await workroomManager.publishHandoff(workspacePath) });
+      const document = await workroomManager.publishHandoff(workspacePath);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
+      return c.json({ document });
     } catch (error) {
       return errorResponse(c, error);
     }

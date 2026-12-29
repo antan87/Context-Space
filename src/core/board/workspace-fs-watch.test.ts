@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PLAN_FILE } from '../plan/plan-file.js';
 import { serverEventBus } from '../app/event-bus.js';
-import { appendScreenEvent, watchLiveEvents, type LiveEvent } from './screen-events.js';
+import { createWorkspaceDb } from '../workspace-db/index.js';
+import { switchPath } from '../workspace-db-switch.js';
+import { appendScreenEvent, dbPollToken, watchLiveEvents, type LiveEvent } from './screen-events.js';
 import { createWorkspaceFsWatcher } from './workspace-fs-watch.js';
 
 let root: string;
@@ -26,9 +28,9 @@ class FakeFsWatcher extends EventEmitter {
 }
 
 describe('createWorkspaceFsWatcher', () => {
-  it('reconciles watched directories, coalesces bursts, and closes cleanly', async () => {
+  it('reconciles watched directories, coalesces bursts, ignores lock/tmp files, detects ENOSPC, and closes cleanly', async () => {
     vi.useFakeTimers();
-    const created = new Map<string, { watcher: FakeFsWatcher; trigger: () => void }>();
+    const created = new Map<string, { watcher: FakeFsWatcher; trigger: (eventType?: string, filename?: string) => void }>();
     let changes = 0;
     const manager = createWorkspaceFsWatcher(() => { changes += 1; }, {
       debounceMs: 40,
@@ -47,10 +49,16 @@ describe('createWorkspaceFsWatcher', () => {
     expect(manager.active).toBe(true);
     expect(manager.watchedCount).toBe(2);
 
-    // Rapid burst collapses into one callback.
-    created.get(path.resolve(a))!.trigger();
-    created.get(path.resolve(b))!.trigger();
-    created.get(path.resolve(a))!.trigger();
+    // Transient lock/tmp filenames are ignored so lock acquisition never self-wakes the feed.
+    created.get(path.resolve(a))!.trigger('rename', 'workspace.db.lock');
+    created.get(path.resolve(a))!.trigger('rename', 'plan.md.tmp');
+    vi.advanceTimersByTime(100);
+    expect(changes).toBe(0);
+
+    // Rapid burst of real file events collapses into one callback.
+    created.get(path.resolve(a))!.trigger('change', 'PLAN.md');
+    created.get(path.resolve(b))!.trigger('change', 'note.md');
+    created.get(path.resolve(a))!.trigger('change', 'PLAN.md');
     expect(changes).toBe(0);
     vi.advanceTimersByTime(40);
     expect(changes).toBe(1);
@@ -66,7 +74,7 @@ describe('createWorkspaceFsWatcher', () => {
     expect(manager.active).toBe(true);
 
     // Closing suppresses pending debounced callbacks and closes remaining watchers.
-    created.get(path.resolve(a))!.trigger();
+    created.get(path.resolve(a))!.trigger('change', 'PLAN.md');
     manager.close();
     vi.advanceTimersByTime(100);
     expect(changes).toBe(1);
@@ -75,12 +83,64 @@ describe('createWorkspaceFsWatcher', () => {
     vi.useRealTimers();
   });
 
-  it('wakes watchLiveEvents immediately on in-process EventBus writes and out-of-process fs writes without waiting for pollMs', async () => {
+  it('marks watcher inactive (degraded) when a secondary watch hits ENOSPC so watchLiveEvents falls back to polling', () => {
+    const a = path.join(root, 'a');
+    const b = path.join(root, 'b');
+    const manager = createWorkspaceFsWatcher(() => {}, {
+      watchDir: (dir) => {
+        if (dir === path.resolve(b)) {
+          const err = new Error('System limit for number of file watchers reached') as NodeJS.ErrnoException;
+          err.code = 'ENOSPC';
+          throw err;
+        }
+        return new FakeFsWatcher() as unknown as FSWatcher;
+      },
+    });
+    manager.update([a, b]);
+    expect(manager.watchedCount).toBe(1);
+    expect(manager.active).toBe(false);
+    manager.close();
+  });
+
+  it('re-attaches a fresh watch when a watched folder is deleted and re-created', async () => {
+    const docsDir = path.join(root, 'docs');
+    await fs.mkdir(docsDir, { recursive: true });
+    let hits = 0;
+    const manager = createWorkspaceFsWatcher(() => { hits += 1; }, { debounceMs: 25 });
+    try {
+      manager.update([root, docsDir]);
+      expect(manager.active).toBe(true);
+      expect(manager.watchedCount).toBe(2);
+
+      // Delete and re-create `docs/` -> new inode!
+      await fs.rm(docsDir, { recursive: true, force: true });
+      await fs.mkdir(docsDir, { recursive: true });
+      manager.update([root, docsDir]);
+      const before = hits;
+
+      await fs.writeFile(path.join(docsDir, 'after-recreate.md'), '# hello\n');
+      const deadline = Date.now() + 2_000;
+      while (hits === before && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+      expect(hits).toBeGreaterThan(before);
+    } finally {
+      manager.close();
+    }
+  });
+
+  it('wakes watchLiveEvents immediately on EventBus writes, PLAN.md, line-notes.json, and nested docs/api files without waiting for pollMs', async () => {
+    await fs.writeFile(path.join(root, 'contextspace.json'), JSON.stringify({
+      id: 'ws-test',
+      branchName: 'ws-test',
+      mode: 'worktree',
+      repos: [],
+      createdAt: new Date().toISOString(),
+    }));
     await fs.writeFile(path.join(root, PLAN_FILE), '# Plan\n');
+    await fs.mkdir(path.join(root, 'docs', 'api'), { recursive: true });
     const controller = new AbortController();
     const events: LiveEvent[] = [];
     const running = (async () => {
-      // Deliberately set a 60 s fallback poll to prove both EventBus and fs.watch wake immediately.
+      // Deliberately set a 60 s fallback poll to prove EventBus and fs.watch wake immediately.
       for await (const ev of watchLiveEvents(root, { signal: controller.signal, pollMs: 60_000 })) {
         events.push(ev);
       }
@@ -92,20 +152,15 @@ describe('createWorkspaceFsWatcher', () => {
       expect(pred()).toBe(true);
     };
 
-    // Give the initial pass a moment to attach watchers.
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 150));
 
     // 1. In-process write via appendScreenEvent -> instant EventBus wake.
-    const startedBus = Date.now();
     await appendScreenEvent(root, { event: 'show', payload: { view: 'document', path: 'PLAN.md' } });
     await waitFor(() => events.some((e) => e.type === 'screen' && e.event.event === 'show'));
-    expect(Date.now() - startedBus).toBeLessThan(2_000);
 
     // 2. Out-of-process-style write directly to PLAN.md -> instant fs.watch wake.
-    const startedFs = Date.now();
     await fs.writeFile(path.join(root, PLAN_FILE), '# Plan\n\n- [x] External edit\n');
     await waitFor(() => events.some((e) => e.type === 'plan'));
-    expect(Date.now() - startedFs).toBeLessThan(2_000);
 
     // 3. Out-of-process-style write to .contextspace/line-notes.json -> instant EventBus line-notes event.
     const busEvents: string[] = [];
@@ -115,11 +170,56 @@ describe('createWorkspaceFsWatcher', () => {
     try {
       await fs.writeFile(path.join(root, '.contextspace', 'line-notes.json'), '{"version":1,"notes":[]}\n');
       await waitFor(() => busEvents.includes('line-notes'));
+
+      // 4. Nested document edit under docs/api/ -> instant fs.watch wake (< 2 s, not 15 s).
+      await fs.writeFile(path.join(root, 'docs', 'api', 'endpoints.md'), '# API\n');
+      await waitFor(() => events.some((e) => e.type === 'files'));
     } finally {
       unsub();
     }
 
     controller.abort();
     await running;
+  });
+
+  it('does not spin in a self-waking loop on an archived workspace backed by workspace.db', async () => {
+    await fs.mkdir(path.join(root, '.contextspace'), { recursive: true });
+    await fs.writeFile(path.join(root, 'contextspace.json'), JSON.stringify({
+      id: 'archived-ws',
+      branchName: 'archived-ws',
+      mode: 'worktree',
+      repos: [],
+      createdAt: new Date().toISOString(),
+      archivedAt: new Date().toISOString(),
+    }));
+    const db = createWorkspaceDb(root, { busy: 'cli' });
+    db.close();
+    await fs.writeFile(switchPath(root), JSON.stringify({ state: 'on', at: new Date().toISOString(), by: 'test' }));
+    await fs.writeFile(path.join(root, PLAN_FILE), '# Archived plan\n');
+
+    // Calling dbPollToken on an archived workspace caches the export signature so a second call does not re-run draft-refresh.
+    const firstToken = await dbPollToken(root);
+    expect(firstToken).toBeTruthy();
+
+    let readCount = 0;
+    const controller = new AbortController();
+    const running = (async () => {
+      for await (const _ev of watchLiveEvents(root, {
+        signal: controller.signal,
+        pollMs: 60_000,
+        onRead: () => { readCount += 1; },
+      })) {
+        // drain
+      }
+    })();
+
+    await new Promise((r) => setTimeout(r, 150));
+    await fs.writeFile(path.join(root, PLAN_FILE), '# Archived plan updated\n');
+    await new Promise((r) => setTimeout(r, 600));
+    controller.abort();
+    await running;
+
+    // Must not spin: at most the initial pass plus a single wake pass.
+    expect(readCount).toBeLessThanOrEqual(3);
   });
 });

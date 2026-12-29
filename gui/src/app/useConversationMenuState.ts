@@ -14,7 +14,7 @@ export const SHIP = 'Asks to push, merge or release';
 export type ConversationState = typeof WAITING[keyof typeof WAITING] | typeof SHIP | 'Running' | 'Unsent';
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
-export const conversationSummaryQuery = (branchName: string) => ({
+export const conversationSummaryQuery = (branchName: string, busConnected = isEventBusConnected()) => ({
   queryKey: ['workspace-menu-conversation', branchName],
   queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ConversationSummary | null> => {
     const response = await dashboardSessionFetch(`${conversationPath(branchName)}/summary`, { signal });
@@ -22,7 +22,7 @@ export const conversationSummaryQuery = (branchName: string) => ({
     return response.json();
   },
   staleTime: 20_000,
-  refetchInterval: () => (isEventBusConnected() ? false : 20_000),
+  refetchInterval: busConnected ? (false as const) : 20_000,
   retry: false,
 });
 

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect } from 'react';
 import { waitingKey } from '../../app/waitingWork.js';
 import { isEventBusConnected } from '../../lib/api/eventBus.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { postConversationAction } from './conversationAction.js';
@@ -9,7 +10,7 @@ import { conversationPath } from './useConversationView.js';
 import type { ConversationListItem } from '../../../../src/agent/conversation-summary.js';
 
 /** Every conversation of a workspace. The menu and the conversation share one read. */
-export const conversationListQuery = (branchName: string) => ({
+export const conversationListQuery = (branchName: string, busConnected = isEventBusConnected()) => ({
   queryKey: ['workspace-conversations', branchName],
   queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ConversationListItem[]> => {
     const response = await dashboardSessionFetch(`${conversationPath(branchName)}/list`, { signal });
@@ -18,7 +19,7 @@ export const conversationListQuery = (branchName: string) => ({
     if (!Array.isArray(list)) throw new Error('Conversations unavailable.');
     return list;
   },
-  refetchInterval: () => (isEventBusConnected() ? false : 5_000),
+  refetchInterval: busConnected ? (false as const) : 5_000,
   retry: false,
 });
 
@@ -53,7 +54,8 @@ export function useShowConversation(branchName: string, onError: (message: strin
 /** Whether a conversation is in the menu. The list is read again when another one is shown: it may have taken the place of an unused one. */
 export function useIsListed(branchName: string, active: boolean, shownId: string | null): (id: string) => boolean {
   const client = useQueryClient();
-  const { data } = useQuery({ ...conversationListQuery(branchName), enabled: active, ...readWhileShown(active) });
+  const busConnected = useEventBusConnected();
+  const { data } = useQuery({ ...conversationListQuery(branchName, busConnected), enabled: active, ...readWhileShown(active) });
   useLayoutEffect(() => {
     if (active) void client.invalidateQueries({ queryKey: conversationListQuery(branchName).queryKey });
   }, [client, branchName, active, shownId]);

@@ -6,7 +6,6 @@
 import { useMemo } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
-import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { useChatAttention } from '../chat/useChatAttention.js';
 import type { PlanObservation } from '../plan/planFile.js';
 import { heldTitle } from '../plan/heldChange.js';
@@ -130,7 +129,6 @@ export const needsYouKey = (ids: readonly string[], asked = '') => ['needs-you',
  */
 export function useNeedsYou(ids: readonly string[], { enabled = true }: { enabled?: boolean } = {}) {
   const { open } = useChatAttention();
-  const busConnected = useEventBusConnected();
   const asked = useMemo(() => open.map((request) => request.id).sort().join(','), [open]);
   return useQuery({
     queryKey: needsYouKey(ids, asked),
@@ -145,7 +143,9 @@ export function useNeedsYou(ids: readonly string[], { enabled = true }: { enable
       return { workspaces };
     },
     enabled: enabled && ids.length > 0,
-    refetchInterval: busConnected ? false : 30_000,
+    // Keep a 30 s safety poll so off-screen CLI/MCP decisions and goal-reached writes
+    // are still noticed while EventBus pushes instant updates for in-process/watched changes.
+    refetchInterval: 30_000,
     // No grace period: a key that comes back (a question asked, then answered) holds an older answer, so it is read again.
     staleTime: 0,
     // A new chat question changes the key: keep the last answer on screen until the new one arrives.

@@ -19,7 +19,7 @@ export function useWaitingQuestions(workspace: string) {
       if (!Array.isArray(result.openQuestions)) throw new Error('Could not read the waiting questions');
       return result.openQuestions;
     },
-    refetchInterval: busConnected ? false : 10_000,
+    refetchInterval: busConnected ? 30_000 : 10_000,
     retry: false,
   });
 }

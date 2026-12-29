@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { TerminalManager, TerminalNotFoundError, applyTerminalInput, type PtyProcess, type TerminalClient } from './manager.js';
 
 function fixture(grace = 5000) {
@@ -347,5 +348,28 @@ describe('backend-owned terminals', () => {
     f.exit(7); expect(f.messages.at(-1)).toMatchObject({ type: 'exit', exitCode: 7 });
     expect(() => f.manager.control('alice', 'workspace', id, f.client, { type: 'input', data: 'lost' })).toThrow('exited');
     f.manager.dispose(); expect(f.terminate).not.toHaveBeenCalled();
+  });
+  it('emits a coalesced terminals event when a running terminal produces output', async () => {
+    serverEventBus.dispose();
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.manager.create(f.input);
+    vi.advanceTimersByTime(300);
+    const events: string[] = [];
+    const unsub = serverEventBus.subscribeAppEvents((ev) => {
+      if (ev.type === 'terminals' && ev.workspace === 'workspace') events.push(ev.type);
+    });
+    try {
+      f.output('chunk 1');
+      f.output('chunk 2');
+      f.output('chunk 3');
+      expect(events).toEqual([]);
+      vi.advanceTimersByTime(2_000);
+      expect(events).toEqual(['terminals']);
+    } finally {
+      unsub();
+      serverEventBus.dispose();
+      f.manager.dispose();
+    }
   });
 });

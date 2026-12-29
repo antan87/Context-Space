@@ -50,7 +50,7 @@ export function AgentMessages({ workspace }: { workspace: string }) {
       if (!response.ok) throw new Error('Could not read agent messages.');
       return response.json();
     },
-    refetchInterval: busConnected ? false : 30_000,
+    refetchInterval: busConnected ? 60_000 : 30_000,
     retry: 1,
   });
   const [all, setAll] = useState(false);

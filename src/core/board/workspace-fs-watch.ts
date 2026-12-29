@@ -6,11 +6,11 @@
  * fallback poll interval if the OS cannot attach a watcher.
  */
 
-import { watch, type FSWatcher } from 'node:fs';
+import { statSync, watch, type FSWatcher } from 'node:fs';
 import * as path from 'node:path';
 
 export interface WorkspaceFsWatcher {
-  /** True when at least the primary directory is actively watched by the OS. */
+  /** True when the primary directory is watched and no existing target failed to attach. */
   readonly active: boolean;
   /** Number of currently open `FSWatcher` handles (for diagnostics and tests). */
   readonly watchedCount: number;
@@ -24,7 +24,35 @@ export interface WorkspaceFsWatcherOptions {
   /** Coalesce bursts of OS file events before waking the feed. */
   debounceMs?: number;
   /** Override `fs.watch` in unit tests. */
-  watchDir?: (dir: string, listener: () => void) => FSWatcher;
+  watchDir?: (dir: string, listener: (eventType?: string, filename?: string | Buffer | null) => void) => FSWatcher;
+  /** Override directory identity lookup (`dev`/`ino`) in unit tests. */
+  statIdentity?: (dir: string) => { dev: bigint; ino: bigint } | null;
+}
+
+function isTransientLockOrTempFile(filename: string | Buffer | null | undefined): boolean {
+  if (!filename) return false;
+  const name = typeof filename === 'string' ? filename : filename.toString('utf8');
+  return name.endsWith('.lock') || name.endsWith('.tmp') || name.includes('.lock.');
+}
+
+function defaultStatIdentity(dir: string): { dev: bigint; ino: bigint } | null {
+  try {
+    const stat = statSync(dir, { bigint: true });
+    if (!stat.isDirectory()) return null;
+    return { dev: stat.dev, ino: stat.ino };
+  } catch {
+    return null;
+  }
+}
+
+function isMissingDirError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+interface WatchedEntry {
+  watcher: FSWatcher;
+  identity: { dev: bigint; ino: bigint } | null;
 }
 
 export function createWorkspaceFsWatcher(
@@ -33,13 +61,15 @@ export function createWorkspaceFsWatcher(
 ): WorkspaceFsWatcher {
   const debounceMs = options.debounceMs ?? 50;
   const watchDir = options.watchDir ?? ((dir, listener) => watch(dir, { persistent: false }, listener));
-  const watchers = new Map<string, FSWatcher>();
+  const statIdentity = options.statIdentity ?? (options.watchDir ? () => null : defaultStatIdentity);
+  const watchers = new Map<string, WatchedEntry>();
   let primaryDir: string | null = null;
+  let degraded = false;
   let closed = false;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const scheduleChange = () => {
-    if (closed || debounceTimer) return;
+  const scheduleChange = (_eventType?: string, filename?: string | Buffer | null) => {
+    if (closed || debounceTimer || isTransientLockOrTempFile(filename)) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
       if (!closed) onChange();
@@ -51,12 +81,15 @@ export function createWorkspaceFsWatcher(
     const existing = watchers.get(dir);
     if (!existing) return;
     watchers.delete(dir);
-    try { existing.close(); } catch { /* Already closed or inaccessible. */ }
+    try { existing.watcher.close(); } catch { /* Already closed or inaccessible. */ }
   };
+
+  const sameIdentity = (a: { dev: bigint; ino: bigint } | null, b: { dev: bigint; ino: bigint } | null): boolean =>
+    a === null && b === null ? true : Boolean(a && b && a.dev === b.dev && a.ino === b.ino);
 
   return {
     get active() {
-      return !closed && primaryDir !== null && watchers.has(primaryDir);
+      return !closed && !degraded && primaryDir !== null && watchers.has(primaryDir);
     },
     get watchedCount() {
       return watchers.size;
@@ -65,20 +98,30 @@ export function createWorkspaceFsWatcher(
       if (closed) return;
       const normalized = [...new Set(dirs.map((d) => path.resolve(d)))];
       primaryDir = normalized[0] ?? null;
+      degraded = false;
       const wanted = new Set(normalized);
       for (const existing of [...watchers.keys()]) {
         if (!wanted.has(existing)) dropWatcher(existing);
       }
       for (const dir of normalized) {
-        if (watchers.has(dir)) continue;
+        const identity = statIdentity(dir);
+        const existing = watchers.get(dir);
+        if (existing) {
+          // If a watched folder was deleted and re-created, its inode changes: drop the stale handle and re-attach.
+          if (sameIdentity(existing.identity, identity)) continue;
+          dropWatcher(dir);
+        }
+        // Skip directories that do not exist yet (when statIdentity is active).
+        if (!options.watchDir && identity === null) continue;
         try {
           const watcher = watchDir(dir, scheduleChange);
           watcher.on('error', () => {
             dropWatcher(dir);
+            if (statIdentity(dir) !== null) degraded = true;
           });
-          watchers.set(dir, watcher);
-        } catch {
-          // Directory may not exist yet or OS watch limit reached; fallback polling covers it.
+          watchers.set(dir, { watcher, identity });
+        } catch (error) {
+          if (!isMissingDirError(error)) degraded = true;
         }
       }
     },

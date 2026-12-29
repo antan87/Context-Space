@@ -51,7 +51,7 @@ export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show
     // Passive cards observe the shared cache and only fetch a missing plan on their first show.
     enabled: query => Boolean(workspace) && (mode === 'live' || (mode === 'first-show' && query.state.status === 'pending')),
     staleTime: 5000,
-    refetchInterval: mode === 'live' && !busConnected ? 30_000 : false,
+    refetchInterval: mode === 'live' ? (busConnected ? 60_000 : 30_000) : false,
     refetchOnWindowFocus: mode === 'live',
     refetchOnReconnect: mode === 'live',
   });

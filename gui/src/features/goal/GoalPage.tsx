@@ -43,7 +43,7 @@ function GoalPlan({ workspace, plan }: { workspace: string; plan: PlanFileView }
     // The same invalidation as the live plan, including changes to who is working now.
     queryKey: [...planFileKey(workspace), 'actors'],
     queryFn: ({ signal }) => apiFetch<PlanStepActorsResponse>(`/api/workspace/${encodeURIComponent(workspace)}/plan/actors`, { signal }),
-    refetchInterval: busConnected ? false : 30_000,
+    refetchInterval: busConnected ? 60_000 : 30_000,
     retry: 1,
   });
   const goals = [...plan.checkpoints];
