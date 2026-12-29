@@ -1,6 +1,5 @@
 /** Shared contract for the CLI's plan view and batch and their MCP tools. */
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
 import { assertWorkspaceActive } from '../workspace/archive-guard.js';
 import { planDbParts } from './plan-db-app.js';
 import { PlanFileError, openDecisionWarnings } from './plan-file.js';
@@ -9,7 +8,7 @@ import { loadFeatureConfig } from '../workspace/workspace.js';
 import { readAppDb, storeOf } from '../database/workspace-db-app.js';
 import { pendingDraftInfo } from '../database/workspace-db-drafts.js';
 import { runDbWrite } from '../database/workspace-db-write.js';
-import { OP_FIELDS, askFirstNote, planView, type Op, type PlanViewOptions } from '../workspace-db/index.js';
+import { askFirstNote, planView, type Op, type PlanViewOptions } from '../workspace-db/index.js';
 import { planBatchSchema } from './plan-batch-schema.js';
 export { planBatchSchema };
 

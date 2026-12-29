@@ -4,9 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 2.5.x   | :white_check_mark: |
-| 2.4.x   | :x:                |
-| < 2.4   | :x:                |
+| Latest release | :white_check_mark: |
+| Older releases | :x: |
 
 ## Reporting a Vulnerability
 
@@ -16,9 +15,7 @@ The ContextSpace team takes the security of our application and its users seriou
 
 Please **do not** report security vulnerabilities through public GitHub issues.
 
-Instead, please report security issues through one of the following methods:
-1. **GitHub Security Advisory:** Submit a private vulnerability report via the [ContextSpace Security Advisories](https://github.com/antan87/Context-Space/security/advisories/new) page.
-2. **Email:** Send details to the project maintainers at `patronant@gmail.com` with the subject line `[SECURITY] ContextSpace Vulnerability Report`.
+Instead, email `hello@context-space.com` with the subject line `[SECURITY] ContextSpace Vulnerability Report`.
 
 Please include:
 - A description of the issue and its potential impact.
@@ -41,4 +38,4 @@ ContextSpace implements multiple layers of defense-in-depth:
 - **Release Verification:** Update installers are cryptographically verified against SHA-256 hashes before execution.
 - **Subprocess Isolation:** AI agent sessions and PM2 services run under strict, dedicated process namespaces with isolated working directories.
 
-The Workroom browser boundary prevents unrelated loopback ports, cross-origin web pages, and DNS-rebinding requests from reading Workroom data or acquiring human authority. It does not defend against malicious code already running as the same operating-system user, which can access that user's loopback services and local NexusFlow files; endpoint protection and OS account isolation remain required for that threat.
+The Workroom browser boundary prevents unrelated loopback ports, cross-origin web pages, and DNS-rebinding requests from reading Workroom data or acquiring human authority. It does not defend against malicious code already running as the same operating-system user, which can access that user's loopback services and local ContextSpace files; endpoint protection and OS account isolation remain required for that threat.

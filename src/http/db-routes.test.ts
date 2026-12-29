@@ -1339,7 +1339,7 @@ describe('hand edits on a moved workspace', () => {
     const text = await read('PLAN.md');
     const anchor = idOf(plan, 'Add the Export button');
     await aiApplies([{ op: 'move', id: anchor, under: idOf(plan, 'Docs') }]);
-    await write('PLAN.md', text.replace(/(  - \[ \] Add the Export button[^\n]*\n)/, '$1  - [ ] Keep this with CSV export\n'));
+    await write('PLAN.md', text.replace(/( {2}- \[ \] Add the Export button[^\n]*\n)/, '$1  - [ ] Keep this with CSV export\n'));
     const [draft] = await pending();
     const url = draftUrl(draft.digest);
     const preview = await call('GET', url);

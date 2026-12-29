@@ -5,7 +5,7 @@
  * the MCP tools. The rules, limits and the file itself are core/board/board.
  */
 
-import type { Hono, Context, Handler } from 'hono';
+import type { Hono, Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { ArchivedWorkspaceError } from '../core/workspace/archive-guard.js';
@@ -16,6 +16,7 @@ import { storeOf } from '../core/database/workspace-db-app.js';
 import { planErrorAnswer } from './plan-file-routes.js';
 import { WorkspaceMovedError } from '../core/workspace-db-switch.js';
 import { WorkspaceDbError } from '../core/workspace-db/index.js';
+import { parseJsonBody, workspaceRoute, type WorkspaceResolver } from './workspace-middleware.js';
 
 /** A request is at most this many changes of a few thousand characters each. */
 const BODY_LIMIT = 1_000_000;
@@ -44,24 +45,20 @@ function statusOf(error: unknown): 400 | 404 | 409 | 500 {
 }
 
 /** Mounted behind the server's existing local-origin boundary. */
-export function registerBoardRoutes(app: Hono, resolveWorkspace: (id: string) => Promise<string | null>) {
-  const handle = (action: (workspacePath: string, c: Context) => Promise<object>): Handler => async (c) => {
-    try {
-      const root = await resolveWorkspace(z.string().min(1).parse(c.req.param('id')));
-      if (!root) return c.json({ error: 'Workspace not found.' }, 404);
-      return c.json(await action(root, c));
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        const issue = error.issues[0];
-        return c.json({ error: issue ? `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}` : 'Invalid request.' }, 400);
-      }
-      if (error instanceof PlanDbChangeError || error instanceof WorkspaceDbError || error instanceof WorkspaceMovedError) {
-        const answer = planErrorAnswer(error);
-        return c.json(answer.body, answer.status as 400);
-      }
-      return c.json({ error: error instanceof Error ? error.message : String(error) }, statusOf(error));
-    }
-  };
+export function registerBoardRoutes(app: Hono, resolveWorkspace: WorkspaceResolver) {
+  const handle = (action: (workspacePath: string, c: Context) => Promise<object>) => workspaceRoute(
+    resolveWorkspace,
+    action,
+    {
+      onError: (c, error) => {
+        if (error instanceof PlanDbChangeError || error instanceof WorkspaceDbError || error instanceof WorkspaceMovedError) {
+          const answer = planErrorAnswer(error);
+          return c.json(answer.body, answer.status as 400);
+        }
+        return c.json({ error: error instanceof Error ? error.message : String(error) }, statusOf(error));
+      },
+    },
+  );
 
   // A workspace moved to its database reads and writes the board there; any other reads and writes the board file.
   app.get('/api/workspace/:id/board', handle((root) => (storeOf(root) === 'database' ? boardDbForApp(root) : readBoard(root))));
@@ -75,18 +72,12 @@ export function registerBoardRoutes(app: Hono, resolveWorkspace: (id: string) =>
 
   app.post('/api/workspace/:id/board/history/undo',
     bodyLimit({ maxSize: 4096 }),
-    handle(async (root, c) => {
-      let body: unknown;
-      try { body = await c.req.json(); } catch { throw new BoardInputError('The request must be JSON.'); }
-      return undoBoardChange(root, { ...undoRequest.parse(body), by: 'user' });
-    }));
+    handle(async (root, c) => undoBoardChange(root, { ...(await parseJsonBody(c, undoRequest)), by: 'user' })));
 
   app.post('/api/workspace/:id/board/changes',
     bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => c.json({ error: 'That request is too large. Send fewer changes at once.' }, 413) }),
     handle(async (root, c) => {
-      let body: unknown;
-      try { body = await c.req.json(); } catch { throw new BoardInputError('The request must be JSON.'); }
-      const input = request.parse(body);
+      const input = await parseJsonBody(c, request);
       if (storeOf(root) === 'database') {
         const { board, results, requestId } = await changeBoardDb(root, input.changes, { by: 'user', revision: input.revision, dbId: input.dbId, requestId: input.requestId });
         return { ...board, results, ...(results.some((result) => result.op === 'add_card') ? { requestId } : {}) };

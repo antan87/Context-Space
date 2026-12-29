@@ -5,7 +5,6 @@
  */
 
 import type { Hono } from 'hono';
-import { z } from 'zod';
 import {
   incomingCommits,
   type IncomingClock,
@@ -13,6 +12,7 @@ import {
   type IncomingRepo,
   type IncomingState,
 } from '../core/commits/incoming-commits.js';
+import { workspaceRoute, type WorkspaceResolver } from './workspace-middleware.js';
 
 export type { IncomingCommitsReport, IncomingRepo, IncomingState };
 
@@ -26,28 +26,23 @@ export interface IncomingRoutesOptions {
 /** Mounted behind the server's existing local-origin boundary. */
 export function registerIncomingRoutes(
   app: Hono,
-  resolveWorkspace: (id: string) => Promise<string | null>,
+  resolveWorkspace: WorkspaceResolver,
   options: IncomingRoutesOptions = {},
 ) {
-  app.get('/api/workspace/:id/incoming', async (c) => {
-    try {
-      const id = z.string().trim().min(1).parse(c.req.param('id'));
-      const root = await resolveWorkspace(id);
-      if (!root) return c.json({ error: 'Workspace not found.' }, 404);
-      const refreshParam = c.req.query('refresh');
-      const refresh = refreshParam === '1' || refreshParam === 'true';
-      const report: IncomingCommitsReport = await incomingCommits(root, {
-        refresh,
-        now: options.now,
-        fetchTimeoutMs: options.fetchTimeoutMs,
-      });
-      return c.json(report);
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        return c.json({ error: error.issues[0]?.message ?? 'Invalid request.' }, 400);
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      return c.json({ error: message }, 400);
-    }
-  });
+  app.get(
+    '/api/workspace/:id/incoming',
+    workspaceRoute(
+      resolveWorkspace,
+      async (root, c): Promise<IncomingCommitsReport> => {
+        const refreshParam = c.req.query('refresh');
+        const refresh = refreshParam === '1' || refreshParam === 'true';
+        return incomingCommits(root, {
+          refresh,
+          now: options.now,
+          fetchTimeoutMs: options.fetchTimeoutMs,
+        });
+      },
+      { fallbackStatus: 400 },
+    ),
+  );
 }

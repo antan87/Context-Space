@@ -1,6 +1,6 @@
 {
   "name": "@mrpatronz/nexusflow",
-  "version": "2.74.0",
+  "version": "2.75.0",
   "description": "Combine multiple repos into a workspace with rich AI assistant context",
   "type": "module",
   "repository": {
@@ -45,6 +45,8 @@
     "check:startup": "node perf/startup.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:ci-health": "node scripts/check-ci-health.mjs",
+    "lint:backend": "eslint src",
+    "typecheck:desktop": "tsc -p desktop/tsconfig.json",
     "clean": "rimraf dist",
     "prepublishOnly": "npm run build"
   },
@@ -98,14 +100,18 @@
     }
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.1",
     "@vitest/browser-playwright": "^5.1.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "playwright": "^1.66.1",
     "rimraf": "^6.1.6",
     "rolldown": "~1.5.1",
     "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"
   },
   "optionalDependencies": {

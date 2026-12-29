@@ -23,7 +23,7 @@ import { parse as parseToml } from 'smol-toml';
 import { hasExplicitPathEnv, resolveInstalledAgent } from '../../harnesses/cliAvailability.js';
 import { BRAND_CONFIG, CLI_NAME, ENGINE_NPM_PACKAGE } from '../../utils/constants.js';
 import { lastingLauncherPath } from './lasting-runtime.js';
-import { HARNESSES, type McpHarnessId } from '../../harnesses/registry.js';
+import { HARNESSES } from '../../harnesses/registry.js';
 import { atomicWriteJson } from '../../utils/fs-safety.js';
 import { findExecutable, getAugmentedPath } from '../../utils/user-paths.js';
 import type { AgentMcpOutcome, AgentMcpResult, AgentMcpStatus, McpAgentId } from '../../shared/setup.js';

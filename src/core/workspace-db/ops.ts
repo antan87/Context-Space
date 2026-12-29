@@ -89,7 +89,7 @@ const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n 
 
 function oneLine(value: unknown, what = 'text', max: number = LIMITS.line): string {
   if (typeof value !== 'string') throw bad(`"${what}" must be a string.`);
-  // eslint-disable-next-line no-control-regex
+   
   const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) throw bad(`"${what}" is empty. Say it in words.`);
   if (cleaned.length > max) throw bad(`"${what}" is ${cleaned.length} characters; keep it to ${max} or fewer.`);
@@ -364,7 +364,7 @@ function cardStep(ctx: OpContext, step: unknown): string | null {
   return b.id;
 }
 
-// eslint-disable-next-line no-control-regex
+ 
 const COMMIT_NODE = /^commit:[^\\/\u0000-\u001f\u007f]{1,200}:[0-9a-f]{7,64}(?:#[0-9]{1,3})?$/;
 const DOCUMENT_NODE = /^document:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:#[0-9]{1,3})?$/;
 
@@ -807,7 +807,7 @@ export const OPS: Record<string, OpFn> = {
  */
 export function cardPathProblem(path: string): string | null {
   const p = path.trim();
-  // eslint-disable-next-line no-control-regex
+   
   const why = !p ? 'it is empty' : /[\u0000-\u001f\u007f]/.test(p) ? 'it has a control character' : p.includes('\\') ? 'it has a backslash' : p.startsWith('/') || /^[a-zA-Z]:/.test(p) ? 'it is an absolute path' : p.split('/').some((part) => part === '') ? 'it has an empty part or a trailing "/"' : p.split('/').some((part) => part === '.' || part === '..') ? 'it has a "." or ".." part' : null;
   return why ? `"path" ${JSON.stringify(clip(path, 80))} is not a file inside the workspace (${why}), and the Board would not show the card. Send a path such as board-pictures/x.png: relative, with "/" between parts.` : null;
 }

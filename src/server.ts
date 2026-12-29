@@ -166,7 +166,7 @@ app.get('/', async (c) => {
   try {
     const html = await fs.readFile(path.join(guiPath, 'index.html'), 'utf-8');
     return c.html(html);
-  } catch (error) {
+  } catch {
     return c.text('GUI dashboard built assets not found. Run "npm run build" first.', 404);
   }
 });

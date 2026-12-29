@@ -39,7 +39,7 @@ export async function extractReadmeSummary(
 
   // 2. Scrub ClientIDs/Secrets/Credentials
   // Match standard secret/ID patterns: GUIDs, client_id/secret variables, hex keys
-  const clientSecretsRegex = /(client_id|client_secret|appid|secret|password|key|token|credential)\s*[:=]\s*["']?[a-zA-Z0-9-_\/\+\.]{16,}["']?/gi;
+  const clientSecretsRegex = /(client_id|client_secret|appid|secret|password|key|token|credential)\s*[:=]\s*["']?[a-zA-Z0-9-_/+.]{16,}["']?/gi;
   const guidRegex = /[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}/g;
   
   content = content

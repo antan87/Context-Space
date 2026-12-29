@@ -5,7 +5,7 @@
  * shows its cards.
  */
 
-import type { Hono, Context, Handler } from 'hono';
+import type { Hono, Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { storeOf } from '../core/database/workspace-db-app.js';
@@ -13,6 +13,7 @@ import { answerChange, askFirst, knowSurprises, putBack, roadsForApp, unknowSurp
 import { PlanDbChangeError } from '../core/plan/plan-db-app.js';
 import { ASK_FIRST } from '../core/workspace-db/index.js';
 import { planErrorAnswer } from './plan-file-routes.js';
+import { workspaceRoute, type WorkspaceResolver } from './workspace-middleware.js';
 
 const dbId = z.string().min(1).max(64);
 const surpriseId = z.string().min(1).max(120);
@@ -22,18 +23,17 @@ const answerRequest = z.object({ dbId, id: z.string().min(1).max(64), yes: z.boo
 const askFirstRequest = z.object({ dbId, kinds: z.array(z.enum(ASK_FIRST)).max(ASK_FIRST.length) }).strict();
 
 /** Mounted behind the server's existing local-origin boundary. */
-export function registerRoadRoutes(app: Hono, resolveWorkspace: (id: string) => Promise<string | null>) {
-  const handle = (action: (root: string, c: Context) => Promise<object>): Handler => async (c) => {
-    try {
-      const root = await resolveWorkspace(z.string().min(1).parse(c.req.param('id')));
-      if (!root) return c.json({ error: 'Workspace not found.' }, 404);
-      return c.json(await action(root, c));
-    } catch (error) {
-      if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: 'Invalid request.' }, 400);
-      const answer = planErrorAnswer(error);
-      return c.json(answer.body, answer.status as 400);
-    }
-  };
+export function registerRoadRoutes(app: Hono, resolveWorkspace: WorkspaceResolver) {
+  const handle = (action: (root: string, c: Context) => Promise<object>) => workspaceRoute(
+    resolveWorkspace,
+    action,
+    {
+      onError: (c, error) => {
+        const answer = planErrorAnswer(error);
+        return c.json(answer.body, answer.status as 400);
+      },
+    },
+  );
   const inDatabase = (root: string) => {
     if (storeOf(root) !== 'database') throw new PlanDbChangeError('This plan has no history to draw roads from.', 409, 'db_changed');
   };

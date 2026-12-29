@@ -31,7 +31,7 @@ export const SCREEN_REFERENCE_LIMIT = 1000;
 export function cleanRelativePath(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const raw = value.trim().replace(/\\/g, '/');
-  // eslint-disable-next-line no-control-regex
+   
   if (!raw || raw.length > SCREEN_REFERENCE_LIMIT || /[\u0000-\u001f\u007f]/.test(raw)) return undefined;
   if (raw.startsWith('/') || /^[a-zA-Z]:/.test(raw)) return undefined;
   const parts = raw.split('/').filter((part) => part !== '' && part !== '.');

@@ -423,9 +423,9 @@ function actorName(actor: PlanActor): string {
   return actor.by === 'user' ? 'user' : (actor.harness?.trim().toLowerCase() || 'agent');
 }
 
-// eslint-disable-next-line no-control-regex
+ 
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
-// eslint-disable-next-line no-control-regex
+ 
 const CONTROL_CHARACTERS_KEEP_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 /** A note typed by a person or an AI, on one line, made safe to store and print. */
@@ -455,7 +455,7 @@ export function findItem(plan: PlanDocument, query: string): PlanItem | undefine
   if (caseInsensitiveId) return caseInsensitiveId;
 
   // 3. Leading ID code (e.g. "M2 CSV export endpoint", "M2: ...", "[M2] ...")
-  const leadingMatch = /^\[?([A-Za-z]\d+)\]?(?:[:\s–—\-]|$)/.exec(raw);
+  const leadingMatch = /^\[?([A-Za-z]\d+)\]?(?:[:\s–—-]|$)/.exec(raw);
   if (leadingMatch) {
     const candidate = plan.items.find((c) => c.id.toLowerCase() === leadingMatch[1].toLowerCase());
     if (candidate) return candidate;

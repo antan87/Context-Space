@@ -778,7 +778,7 @@ function classifyClaudeAuthStatus(
 
   return {
     usable: false,
-    message: 'NexusFlow could not verify Claude Code login. Check it in a terminal, then recheck.',
+    message: 'ContextSpace could not verify Claude Code login. Check it in a terminal, then recheck.',
     setupIssue: 'probe-failed',
     recoveryCommand: 'claude auth status --json',
     recoveryLabel: 'Copy status command',
@@ -823,10 +823,13 @@ export function detectAntigravityCliStatus(options: DetectOptions = {}): CliStat
     ? { usable: true }
     : {
       usable: false,
-      message: 'The Antigravity CLI (`agy`) was not found on PATH.',
+      message: 'Antigravity was not found on PATH. Install its command-line tool, then try again.',
       setupIssue: 'missing-cli',
-      recoveryCommand: 'agy',
-      recoveryLabel: 'Copy CLI command',
+      // From https://antigravity.google/docs/cli. The Windows command is for PowerShell.
+      recoveryCommand: (options.platform ?? process.platform) === 'win32'
+        ? 'irm https://antigravity.google/cli/install.ps1 | iex'
+        : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      recoveryLabel: 'Copy install command',
     };
 }
 
@@ -851,7 +854,7 @@ function classifyCodexLoginStatus(
 
   return {
     usable: false,
-    message: 'NexusFlow could not verify Codex login. Check it in a terminal, then recheck.',
+    message: 'ContextSpace could not verify Codex login. Check it in a terminal, then recheck.',
     setupIssue: 'probe-failed',
     recoveryCommand: 'codex login status',
     recoveryLabel: 'Copy status command',
@@ -895,7 +898,7 @@ function classifyCopilotHelpStatus(
   return {
     usable: false,
     message: helpStatus.error
-      ? `NexusFlow could not inspect GitHub Copilot CLI ACP support (${helpStatus.error}). Update Copilot CLI and try again.`
+      ? `ContextSpace could not inspect GitHub Copilot CLI ACP support (${helpStatus.error}). Update Copilot CLI and try again.`
       : 'The installed GitHub Copilot CLI does not expose ACP. Update it, then run `copilot login`.',
     setupIssue: 'probe-failed',
     recoveryCommand: helpStatus.error ? 'copilot help' : 'copilot login',

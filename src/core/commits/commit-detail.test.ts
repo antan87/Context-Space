@@ -482,7 +482,7 @@ describe('readCommitFileDiff', () => {
       path.join(repoDir, 'src', 'greeter.ts'),
       'export function hello(): string {\n  return "parent";\n}\n',
     );
-    const parentSha = await commit('Initial parent commit');
+    await commit('Initial parent commit');
 
     await fs.writeFile(
       path.join(repoDir, 'src', 'greeter.ts'),

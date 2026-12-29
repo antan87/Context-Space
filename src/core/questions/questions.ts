@@ -69,7 +69,7 @@ export function parseArea(markdown: string): string | null {
 
 /** Parses one answer file. Pure: no file is read. */
 export function parseAnswer(markdown: string, fileName: string): RawAnswer {
-  const lines = skipFrontMatter(markdown.replace(/^﻿/, '').split(/\r\n|\r|\n/));
+  const lines = skipFrontMatter(markdown.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/));
   let question: string | null = null;
   const parts: RawPart[] = [{ title: 'In short', heading: null, cards: [] }];
   let text: string[] = [];
@@ -189,7 +189,7 @@ async function readLines(base: string, target: string): Promise<string[] | 'gone
 
 function placeOf(where: string, ctx: Context): { repo?: Repo; file: string; base: string } | null {
   const clean = where.replace(/\\/g, '/').replace(/^\.\//, '');
-  // eslint-disable-next-line no-control-regex
+   
   if (!clean || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || /[\u0000-\u001f\u007f]/.test(clean)) return null;
   const segments = clean.split('/');
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || segment.toLowerCase() === '.git')) return null;
@@ -245,7 +245,7 @@ async function resolvePicture(raw: string, answerPath: string, ctx: Context): Pr
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return null;
   let decoded = raw.replace(/[?#].*$/, '');
   try { decoded = decodeURIComponent(decoded); } catch { /* keep as written */ }
-  // eslint-disable-next-line no-control-regex
+   
   if (!decoded || decoded.startsWith('/') || decoded.includes('\\') || /[\u0000-\u001f\u007f]/.test(decoded)) return null;
   const joined = path.posix.normalize(path.posix.join(path.posix.dirname(answerPath), decoded));
   if (joined === '..' || joined.startsWith('../') || path.posix.isAbsolute(joined) || joined.split('/').some((segment) => segment.toLowerCase() === '.git')) return null;
