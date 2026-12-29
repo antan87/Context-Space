@@ -666,6 +666,7 @@ export class AcpCliAdapter extends EventEmitter {
 
   private stopTransport(kill: boolean): void {
     this.requests.cancelAll();
+    this.updates.closeOwnTurn();
     const child = this.transport?.process ?? null;
     child?.stdin?.end();
     if (kill) killTree(child, { detached: process.platform !== 'win32' });

@@ -16,7 +16,7 @@ import { isConversationAgent, type ConversationAgent } from './acp/catalogue.js'
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import {
   ConversationError, appendEntry, applyInitialConfig, clearLimitResume, createParticipant, dropLimitResume,
-  finishEntries, finishSubagents, focusedParticipant, isAnswering, isRoomBusy, resumedMode, seedDeliveredIds, stopPermissions,
+  finishEntries, finishSubagents, focusedParticipant, isAnswering, isRoomBusy, resumedMode, seedDeliveredIds, statusAfterTurn, stopPermissions,
   syncSnapshot,
 } from './conversation-room.js';
 import type {
@@ -909,6 +909,8 @@ export class Conversations {
         if (activeSeqId) this.turns.finishStep(cwd, room, activeSeqId, participant.id, disconnectedTurnId);
         this.queue.advance(cwd, room);
       });
+      // Nothing else may happen in this chat by then, and it is the wait's end that makes the agent idle.
+      adapter.on('background_ended', () => { setTimeout(() => this.closeIdleSoon(cwd), FOLLOW_UP_WAIT_MS).unref(); });
       adapter.on('own_turn_started', () => this.turns.startOwn(cwd, room, participant));
       adapter.on('own_turn_ended', () => this.turns.endOwn(cwd, room, participant));
       listenToAgent({
@@ -1238,7 +1240,7 @@ export class Conversations {
         }),
       ]);
       if (this.rooms.has(cwd, room) && isSameSession() && participant.status === 'stopping') {
-        participant.status = 'ready';
+        participant.status = statusAfterTurn(participant);
       }
     } catch {
       if (this.rooms.has(cwd, room) && isSameSession()) {

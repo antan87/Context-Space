@@ -2501,7 +2501,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
       const says = (text: string, messageId: string | undefined = 'msg_1') => send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
       const cost = () => send({ sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 1, currency: 'USD' } });
-      return { seen, send, says, cost, adapter: fixture.harness };
+      return { seen, send, says, cost, adapter: fixture.harness, child: fixture.child };
     };
 
     it('lasts from its first words to its cost, and a notice begins none', async () => {
@@ -2519,6 +2519,22 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       const codex = await open('codex');
       await codex.says('late');
       expect(codex.seen).toEqual(['late']);
+    });
+
+    it('leaves no timer behind when the connection breaks in the middle of a step', async () => {
+      vi.useFakeTimers();
+      try {
+        const { send, adapter, child } = await open();
+        adapter.on('error', () => undefined);
+        const before = vi.getTimerCount();
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        expect(vi.getTimerCount()).toBe(before + 1);
+        child.emit('error', new Error('broken'));
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('is over after a long silence, but not while a step runs', async () => {

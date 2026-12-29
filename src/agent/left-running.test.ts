@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
 import type { ConversationActivity, ConversationEntry, RoomEntryMeta } from './conversation-types.js';
 import { Conversations } from './conversations.js';
+import type { ConversationPermission } from './conversation-types.js';
 
 const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
 
@@ -13,11 +14,17 @@ describe('commands an agent leaves running', () => {
   let cwd: string;
   let records: string;
   let conversations: Conversations;
-  const open = () => new Conversations((agent) => new AcpCliAdapter({
+  let adapters: AcpCliAdapter[];
+  const adapterFor = (agent: string) => new AcpCliAdapter({
     executable: process.execPath,
     args: [fake, '--own-session', '--profile', join(dirname(fake), 'acp-profiles', `${agent}.json`)],
     label: agent, harness: agent, contextSpaceMcp: false,
-  }), undefined, () => records);
+  });
+  const open = () => new Conversations((agent) => {
+    const adapter = adapterFor(agent);
+    adapters.push(adapter);
+    return adapter;
+  }, undefined, () => records);
   const command = (id: string, room?: string) => conversations.get(cwd, room)!.entries
     .find((entry): entry is ConversationActivity => entry.kind === 'activity' && entry.id === id)!;
   const ready = (room?: string) => vi.waitFor(() => expect(conversations.get(cwd, room)?.status).toBe('ready'), { timeout: 10_000 });
@@ -36,9 +43,12 @@ describe('commands an agent leaves running', () => {
   beforeEach(async () => {
     cwd = await mkdtemp(join(tmpdir(), 'ctxspace-left-'));
     records = await mkdtemp(join(tmpdir(), 'ctxspace-left-records-'));
+    adapters = [];
     conversations = open();
   });
   afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     await conversations.dispose();
     for (const dir of [cwd, records]) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
@@ -74,6 +84,10 @@ describe('commands an agent leaves running', () => {
     expect(conversations.get(cwd, room)!.status).toBe('working');
     // Written meanwhile, it waits for the end like in any other turn.
     conversations.enqueue(cwd, room, 'queued-1', 'Look around');
+    const asked = () => conversations.get(cwd, room)!.entries.find((entry): entry is ConversationPermission => entry.kind === 'permission');
+    await vi.waitFor(() => expect(asked()?.status).toBe('waiting'), { timeout: 10_000 });
+    expect(texts(room)).not.toContain('It looks right.');
+    conversations.answerPermission(cwd, room, asked()!.requestId, 'allow');
     await vi.waitFor(() => expect(texts(room).at(-1)).toContain('One test fails.'), { timeout: 10_000 });
     await ready(room);
     expect(texts(room).slice(0, 3)).toEqual(['The build is started.', 'The build is done.', 'It looks right.']);
@@ -93,6 +107,80 @@ describe('commands an agent leaves running', () => {
     expect(conversations.get(cwd, room)!.status).toBe('ready');
     await say(room, 'Look around', 'One test fails.');
   });
+
+  describe('while a setting changes', () => {
+    const changing = async (change: 'setMode' | 'setConfigOption') => {
+      const room = conversations.start(cwd, 'claude', null);
+      await ready();
+      const adapter = adapters[0]!;
+      const confirmed = Promise.withResolvers<void>();
+      const original = adapter[change].bind(adapter) as (...args: unknown[]) => Promise<void>;
+      vi.spyOn(adapter, change).mockImplementationOnce(async (...args: unknown[]) => { await confirmed.promise; await original(...args); });
+      const chat = conversations.get(cwd, room)!;
+      const other = (choices: { current: string; options: { value: string }[] }) => choices.options.find(({ value }) => value !== choices.current)!.value;
+      const wanted = other(change === 'setMode' ? chat.mode! : chat.model!);
+      const changed = change === 'setMode' ? conversations.changeMode(cwd, room, wanted) : conversations.changeModel(cwd, room, wanted);
+      expect(conversations.get(cwd, room)!.status).toBe('changing-model');
+      adapter.emit('own_turn_started');
+      adapter.emit('message', 'The build ');
+      expect(conversations.get(cwd, room)!.status).toBe('working');
+      const current = () => conversations.get(cwd, room)![change === 'setMode' ? 'mode' : 'model']!.current;
+      return { room, adapter, wanted, changed, current, confirm: () => { confirmed.resolve(); return changed; } };
+    };
+
+    it.each(['setMode', 'setConfigOption'] as const)('%s: what the agent says by itself stays, also after the change', async (change) => {
+      const { room, adapter, wanted, current, confirm } = await changing(change);
+      await confirm();
+      expect(conversations.get(cwd, room)!.status).toBe('working');
+      expect(current()).toBe(wanted);
+      adapter.emit('message', 'is done.');
+      adapter.emit('own_turn_ended');
+      expect(texts(room)).toEqual(['The build is done.']);
+      expect(conversations.get(cwd, room)!.status).toBe('ready');
+    });
+
+    it.each(['setMode', 'setConfigOption'] as const)('%s: a queued message waits for the change when the turn ends first', async (change) => {
+      const { room, adapter, wanted, current, confirm } = await changing(change);
+      conversations.enqueue(cwd, room, 'queued-1', 'Look around');
+      adapter.emit('own_turn_ended');
+      expect(conversations.get(cwd, room)!.status).toBe('changing-model');
+      expect(conversations.get(cwd, room)!.queue).toHaveLength(1);
+      await confirm();
+      await vi.waitFor(() => expect(texts(room).at(-1)).toContain('One test fails.'), { timeout: 10_000 });
+      await ready(room);
+      expect(current()).toBe(wanted);
+    });
+
+    it('a mode chosen during the turn is set after both are over', async () => {
+      const { room, adapter, confirm } = await changing('setConfigOption');
+      const mode = conversations.get(cwd, room)!.mode!;
+      const wanted = mode.options.find(({ value }) => value !== mode.current)!.value;
+      await conversations.changeMode(cwd, room, wanted);
+      adapter.emit('own_turn_ended');
+      expect(conversations.get(cwd, room)!.mode!.current).toBe(mode.current);
+      await confirm();
+      await vi.waitFor(() => expect(conversations.get(cwd, room)).toMatchObject({ status: 'ready', mode: { current: wanted } }), { timeout: 10_000 });
+    });
+  });
+
+  it('let their agent be closed a minute after they ended, also when nothing else happens', async () => {
+    const rooms: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const room = conversations.start(cwd, 'claude', conversations.get(cwd)?.id ?? null);
+      await ready(room);
+      await say(room, 'Leave commands running', 'Both are started.');
+      rooms.push(room);
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    for (const adapter of adapters) for (const id of ['serve', 'watch']) adapter.emit('background_ended', { id, status: 'completed' });
+    const ended = () => rooms.filter((room) => conversations.get(cwd, room)?.status === 'ended').length;
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(ended()).toBe(0);
+    await vi.advanceTimersByTimeAsync(3_000);
+    vi.useRealTimers();
+    // Of the three in the background, two stay open.
+    await vi.waitFor(() => expect(ended()).toBe(1), { timeout: 10_000 });
+  }, 30_000);
 
   it('are stopped with their agent', async () => {
     await startAndLeave();

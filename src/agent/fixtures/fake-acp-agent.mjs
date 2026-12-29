@@ -1080,7 +1080,12 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           await say('is done.');
           if (prompt === 'Build and hang') return;
           await update(client, { sessionUpdate: 'tool_call', toolCallId: 'own-look', kind: 'read', title: 'Read dist/index.js', status: 'in_progress', locations: [{ path: 'dist/index.js' }] });
-          await wait(400);
+          // It goes on when it is allowed to, so a test sees the turn for as long as it needs.
+          await client.request(acp.methods.client.session.requestPermission, {
+            sessionId: activeSession,
+            toolCall: { toolCallId: 'own-go-on', kind: 'execute', rawInput: { command: 'go on' } },
+            options: [{ kind: 'allow_once', optionId: 'allow', name: 'Allow' }, { kind: 'reject_once', optionId: 'deny', name: 'No' }],
+          });
           await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'own-look', status: 'completed' });
           await say('It looks right.');
           await update(client, { sessionUpdate: 'usage_update', used: 10, size: 100, cost: { amount: 0.01, currency: 'USD' }, _meta: { '_claude/origin': { kind: 'task-notification' } } });
