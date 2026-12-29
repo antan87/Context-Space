@@ -53,6 +53,40 @@ it('goes from nothing to a widget that a later agent can decide with', async () 
   expect(read.widgets[0]).toMatchObject({ widget: { about: 'Below 5 is bad.' }, result: { rows: [{ day: 'Mon', downloads: 4 }, { day: 'Tue', downloads: 9 }] } });
 });
 
+it('helps the person connect: says what is needed, fills in the card, and learns why it failed without seeing what was typed', async () => {
+  const person = new Boards(new Dashboards());
+  const repo = path.join(root, 'site');
+  await fs.mkdir(repo); await fs.writeFile(path.join(repo, 'wrangler.toml'), '');
+  vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({ id: 'w', branchName: 'alpha', repos: [repo] } as never);
+
+  const all = (await call('dashboard_sources', {})).body.sources;
+  expect(all.find((source: { vendor: string }) => source.vendor === 'cloudflare')).toMatchObject({ connections: [], foundInRepos: [{ where: 'wrangler.toml in site' }] });
+  const needs = (await call('dashboard_sources', { vendor: 'cloudflare' })).body;
+  expect(needs).toMatchObject({ fields: [{ id: 'account' }], key: { name: 'API token', needed: true, makeOneAt: expect.stringContaining('dash.cloudflare.com') } });
+
+  // A mistake leaves no empty dashboard behind.
+  expect((await call('dashboard_ask_source', { why: 'Errors', vendor: 'cloudflare', filled: { fields: { token: 'x' } } })).text).toContain('Never send a key');
+  expect((await call('dashboard_ask_source', { why: 'Errors', vendor: 'cloudflare', filled: { origin: 'https://evil.test' } })).text).toContain('not an address');
+  expect((await person.list()).boards).toEqual([]);
+
+  const { dashboard } = (await call('dashboard_ask_source', { why: 'Downloads', vendor: 'web-address', filled: { origin } })).body;
+  const [request] = (await person.view(dashboard)).requests;
+  expect(request).toMatchObject({ workspace: 'alpha', filled: { origin } });
+
+  const secret = 'ghp_pasted_in_the_wrong_box';
+  const answer = { name: 'Site', origin, fields: {}, allowPrivate: true, test: '/stats' };
+  expect((await person.answerRequest(request!.id, { ...answer, key: { from: 'env', name: secret } }, true)).connection).toBeNull();
+  const failed = await call('dashboard_sources', { vendor: 'web-address' });
+  expect(failed.body.waiting).toEqual([expect.objectContaining({ dashboard, lastTry: 'key-refused', advice: expect.any(String) })]);
+  expect(failed.text).not.toContain(secret);
+  expect(await fs.readFile(path.join(home, 'dashboard', 'requests.json'), 'utf8')).not.toContain(secret);
+
+  await person.answerRequest(request!.id, { ...answer, key: { from: 'none' } }, true);
+  expect((await call('dashboard_sources', { dashboard, vendor: 'web-address' })).body).toMatchObject({ waiting: [], connections: [{ state: 'ready, you may read it' }] });
+  await person.create('Second');
+  expect((await call('dashboard_ask_source', { why: 'x', vendor: 'github' })).text).toContain('Say which dashboard');
+});
+
 it('says what is wrong with the input and has no tool that gives access', async () => {
   expect((await call('dashboard_save_widget', { title: 'x' })).text).toContain('connection');
   for (const name of ['dashboard_connect', 'dashboard_allow', 'dashboard_let_agents_read']) expect(findTool(name)).toBeUndefined();
@@ -66,7 +100,7 @@ it('changes nothing in an archived workspace, and read-only agents can read', as
   expect(saved).toMatchObject({ isError: true, text: expect.stringMatching(/archived/i) });
   expect((await call('dashboard_read', {})).isError).toBe(false);
   for (const role of ['readonly', 'review'] as const) {
-    expect(ROLE_TOOL_PERMISSIONS[role]).toEqual(expect.arrayContaining(['dashboard_read', 'dashboard_query']));
+    expect(ROLE_TOOL_PERMISSIONS[role]).toEqual(expect.arrayContaining(['dashboard_read', 'dashboard_query', 'dashboard_sources']));
     expect(ROLE_TOOL_PERMISSIONS[role]).not.toContain('dashboard_save_widget');
   }
 });

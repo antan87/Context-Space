@@ -50,7 +50,9 @@ for the agents of all workspaces, under Dashboards, Sources.
 While the app runs, it reads each allowed number on those dashboards once a day,
 also when no dashboard is open, and keeps that one number in
 `<brand-home>/dashboard/boards/`. To suggest sources it looks at file names in the
-main folder of your projects and at their Git addresses. That stays on this computer.
+main folder of your projects and at their Git addresses. It does this on this computer.
+An agent that helps you connect a source can ask for this about the repositories of its own workspace,
+and for the names and states of your connections. What it gets goes to the AI company behind it.
 
 When you export a dashboard as a file (`dashboard: 1`), the file holds widget
 definitions, layout, and stripped descriptions of non-built-in vendors (never keys,

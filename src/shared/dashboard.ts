@@ -232,6 +232,15 @@ export interface SourceRequest {
   proposed: boolean;
   /** No agent asked. The dashboard came from a file that needs this source. */
   from?: 'file';
+  /** What the agent filled in for the person to check. Never a key or the name of an environment variable. */
+  filled?: SourceFilled;
+  /** Why the person's last try did not work. Only the kind: the message could hold what they typed. */
+  problem?: DashboardProblem;
+}
+
+export interface SourceFilled {
+  origin?: string;
+  fields?: Record<string, string>;
 }
 
 /** A dashboard as a file. It holds what the widgets ask and how they are drawn, never a connection, a key or a number that was read. */

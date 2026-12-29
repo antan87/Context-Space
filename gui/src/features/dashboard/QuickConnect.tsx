@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { Connection, ConnectionInput, Vendor } from '../../../../src/shared/dashboard.js';
+import type { Connection, ConnectionInput, SourceFilled, Vendor } from '../../../../src/shared/dashboard.js';
 import { Button, Input, Switch } from '../../design/index.js';
 import type { Connected } from './boardData.js';
 import { fieldClass, selectClass } from './widget.js';
@@ -9,6 +9,8 @@ interface Props {
   title: string;
   /** Filled in already, such as the repository of a project. */
   fields?: Record<string, string>;
+  /** What an agent filled in, for the person to check. */
+  filled?: SourceFilled;
   /** An agent wrote this source's description, so the person must check the address. */
   proposed?: boolean;
   fromFile?: boolean;
@@ -23,10 +25,10 @@ interface Props {
 }
 
 /** One small card with everything that only a person may give: the address, the key, and whether agents may read. */
-export function QuickConnect({ vendor, title, fields = {}, proposed, fromFile, hideAgentSwitch, problem, forAgents, connect, onConnected, onCancel }: Props) {
+export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fromFile, hideAgentSwitch, problem, forAgents, connect, onConnected, onCancel }: Props) {
   const { addresses, signIn } = vendor;
   const heading = useId(), agentsLabel = useId();
-  const [origin, setOrigin] = useState(addresses[0]?.origin ?? '');
+  const [origin, setOrigin] = useState(filled?.origin ?? addresses[0]?.origin ?? '');
   const [fromEnv, setFromEnv] = useState(false);
   const [agents, setAgents] = useState(forAgents && vendor.agentsMayRead);
   const [busy, setBusy] = useState(false);
@@ -68,6 +70,11 @@ export function QuickConnect({ vendor, title, fields = {}, proposed, fromFile, h
             {proposed ? '' : '. It cannot change anything there.'}
           </p>
         )}
+        {!proposed && (filled?.origin || Object.keys(filled?.fields ?? {}).length > 0) && (
+          <p className="text-xs text-muted-foreground">
+            {typed && filled?.origin ? 'An agent filled in the address and what it knew. Check that it is right, because your key goes there.' : 'An agent filled in what it knew. Check it before you connect.'}
+          </p>
+        )}
       </div>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         {addresses.length > 1 && (
@@ -93,7 +100,7 @@ export function QuickConnect({ vendor, title, fields = {}, proposed, fromFile, h
         {vendor.fields.map((field) => (
           <label key={field.id} className={fieldClass}>
             {field.label}
-            <Input required name={'field-' + field.id} defaultValue={fields[field.id]} inputMode={field.as === 'number' ? 'numeric' : 'text'} />
+            <Input required name={'field-' + field.id} defaultValue={filled?.fields?.[field.id] ?? fields[field.id]} inputMode={field.as === 'number' ? 'numeric' : 'text'} />
             {field.help && <span className="text-xs font-normal text-muted-foreground">{field.help}</span>}
           </label>
         ))}

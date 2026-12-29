@@ -10,12 +10,12 @@ import { z } from 'zod';
 import { chartValues, followsRange } from '../../shared/dashboard-reading.js';
 import {
   WIDGET_SIZES, type Board, type BoardExample, type BoardExport, type BoardFile, type BoardFilePreview, type BoardFileSource, type BoardItem, type BoardView, type Connection, type ConnectionInput, type DashboardRange, type DayReading, type QueryPreview,
-  type SourceRequest, type Vendor, type Widget, type WidgetResult,
+  type DashboardProblem, type SourceFilled, type SourceRequest, type Vendor, type Widget, type WidgetResult,
 } from '../../shared/dashboard.js';
 import { atomicWriteJson } from '../../utils/fs-safety.js';
 import { DashboardError, type Dashboards } from './index.js';
 import { boardNameSchema as nameSchema, loadExamples, MAX_BOARD_FILE, plainDescription, readBoardFile } from './share.js';
-import { idSchema, readJsonFile, readVendor, sha256, whatIsWrong, type LoadedVendor } from './vendors.js';
+import { cleanOrigin, idSchema, readJsonFile, readVendor, sha256, whatIsWrong, type LoadedVendor } from './vendors.js';
 
 /** About three years. */
 const MAX_DAYS = 1100;
@@ -37,6 +37,8 @@ const requestSchema = z.object({
   /** The agent's own description of the vendor, when this computer has none. */
   description: z.unknown().optional(),
   from: z.literal('file').optional(),
+  filled: z.object({ origin: z.string().optional(), fields: z.record(z.string(), z.string()).optional() }).optional(),
+  problem: z.string().optional(),
 });
 type SavedRequest = z.infer<typeof requestSchema>;
 const requestsFile = z.object({ version: z.literal(1), requests: z.array(requestSchema) });
@@ -275,7 +277,7 @@ export class Boards {
   // ---- What agents ask for
 
   /** An agent asks the person for a source. It saves only the question. */
-  async askForSource(board: string, workspace: string | null, ask: { why: string; vendor: string } | { why: string; description: unknown }): Promise<SourceRequest> {
+  async askForSource(board: string, workspace: string | null, ask: ({ why: string; vendor: string } | { why: string; description: unknown }) & { filled?: SourceFilled }): Promise<SourceRequest> {
     await this.need(board);
     const known = new Map((await this.dashboards.vendors()).vendors.map((vendor) => [vendor.id, vendor]));
     let saved: Omit<SavedRequest, 'id'>, vendor: Vendor;
@@ -288,13 +290,15 @@ export class Boards {
       if (known.has(vendor.id)) throw new DashboardError(`"${vendor.id}" is already known. Ask for it with "vendor".`);
       saved = { board, workspace, why: ask.why, vendor: vendor.id, description: plainDescription(ask.description) };
     }
+    const filled = ask.filled && this.checkFilled(vendor, ask.filled);
+    if (filled) saved.filled = filled;
     const id = `r-${randomUUID()}`;
     await this.changeRequests((requests) => {
       const others = requests.filter((request) => !(request.board === board && request.vendor === saved.vendor));
       if (others.length >= MAX_REQUESTS) throw new DashboardError('The person has many open questions already. Wait for their answers.');
       return [...others, { ...saved, id }];
     });
-    return { id, board, workspace, why: ask.why, vendor, proposed: !('vendor' in ask) };
+    return { id, board, workspace, why: ask.why, vendor, proposed: !('vendor' in ask), ...(filled ? { filled } : {}) };
   }
 
   /** The person agrees: the vendor is saved only after the connection works, and agents may read with it if they said so. */
@@ -303,7 +307,11 @@ export class Boards {
     if (!request) throw new DashboardError('That question is gone.', 'missing');
     const candidate = request.description !== undefined ? plainDescription(request.description) : undefined;
     const saved = await this.dashboards.saveConnection({ ...input, vendor: request.vendor }, candidate);
-    if (!saved.connection) return saved;
+    if (!saved.connection) {
+      const problem = saved.test.problem?.kind;
+      if (problem) await this.changeRequests((requests) => requests.map((entry) => (entry.id === id ? { ...entry, problem } : entry)));
+      return saved;
+    }
     if (agentsMayRead) await this.dashboards.letAgentsRead(path.join(this.folder, request.board), saved.connection.id, true);
     await this.dropRequest(id);
     return saved;
@@ -311,6 +319,32 @@ export class Boards {
 
   async dropRequest(id: string): Promise<void> {
     await this.changeRequests((requests) => requests.filter((request) => request.id !== id));
+  }
+
+  /** The questions of a dashboard that wait for the person. */
+  async openRequests(board: string): Promise<SourceRequest[]> {
+    await this.need(board);
+    return this.requests(board);
+  }
+
+  /** What an agent filled in must fit the vendor, so that the person only has to check it and give the key. */
+  private checkFilled(vendor: Vendor, { origin, fields = {} }: SourceFilled): SourceFilled {
+    const filled: SourceFilled = {};
+    if (origin !== undefined) {
+      const clean = cleanOrigin(origin);
+      if (!clean) throw new DashboardError('Write only the start of the address, such as https://api.example.com.');
+      if (vendor.addresses.length && !vendor.addresses.some((address) => address.origin === clean)) {
+        throw new DashboardError(`That is not an address of ${vendor.name}. It has: ${vendor.addresses.map((address) => address.origin).join(', ')}.`);
+      }
+      filled.origin = clean;
+    }
+    for (const [id, value] of Object.entries(fields)) {
+      const field = vendor.fields.find((entry) => entry.id === id);
+      if (!field) throw new DashboardError(`${vendor.name} has no field "${id}". It has: ${vendor.fields.map((entry) => entry.id).join(', ') || 'none'}. Never send a key.`);
+      if (field.as === 'number' && !/^\d{1,15}$/.test(value)) throw new DashboardError(`${field.label} is a number.`);
+      filled.fields = { ...filled.fields, [id]: value };
+    }
+    return filled;
   }
 
   /** The agent's description, checked. Its links and advice are left out: a person would trust them as the app's own. */
@@ -323,9 +357,9 @@ export class Boards {
 
   private async requests(board: string): Promise<SourceRequest[]> {
     const [requests, { vendors }] = await Promise.all([this.readRequests(), this.dashboards.vendors()]);
-    return requests.filter((request) => request.board === board).flatMap(({ id, workspace, why, vendor: wanted, description, from }) => {
+    return requests.filter((request) => request.board === board).flatMap(({ id, workspace, why, vendor: wanted, description, from, filled, problem }) => {
       const known = vendors.find((vendor) => vendor.id === wanted);
-      try { return [{ id, board, workspace, why, vendor: known ?? this.proposal(description), proposed: !known, ...(from ? { from } : {}) }]; } catch { return []; }
+      try { return [{ id, board, workspace, why, vendor: known ?? this.proposal(description), proposed: !known, ...(from ? { from } : {}), ...(filled ? { filled } : {}), ...(problem ? { problem: problem as DashboardProblem } : {}) }]; } catch { return []; }
     });
   }
 
