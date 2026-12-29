@@ -15,6 +15,8 @@ export interface AcpActivity {
   paths: string[];
   /** The agent's own few words for a command (Claude's `description`). */
   description?: string;
+  /** The agent went on while this command still runs. Its status is then `in_progress`, whatever the agent said. */
+  background?: true;
   /** Pictures in this update, base64. They are handed on once and not kept here. */
   pictures?: string[];
 }
@@ -83,6 +85,38 @@ export function stepOutput(update: { toolCallId?: unknown; _meta?: unknown }): A
   const whole = meta.terminal_output?.data;
   const text = typeof whole === 'string' ? whole : meta.terminal_output_delta?.data;
   return typeof text === 'string' && text ? { id: update.toolCallId, text, replaces: text === whole } : undefined;
+}
+
+/** How a command that ran in the background came to its end. Without a result it is only known that it is over. */
+export interface AcpBackgroundEnd {
+  id: string;
+  status: 'completed' | 'failed' | 'stopped';
+}
+
+/** Claude calls a command completed once it is in the background, and names the task it became beside that. */
+export function wentToBackground(update: { _meta?: unknown }): boolean {
+  const meta = update._meta as { claudeCode?: { toolResponse?: { backgroundTaskId?: unknown } | null } | null } | null | undefined;
+  const task = meta?.claudeCode?.toolResponse?.backgroundTaskId;
+  return typeof task === 'string' && task !== '';
+}
+
+/** Claude's words about the background, in the place of the command's output. */
+export const isBackgroundNotice = (text: string) => /^\s*Command running in background with ID: /.test(text);
+
+/** Claude gives no exit code for a command in the background, but writes it under the output. */
+export function writtenExitCode(text: string): number | undefined {
+  const code = /\[exited with code (\d+)\]\s*$/.exec(text)?.[1];
+  return code === undefined ? undefined : Number(code);
+}
+
+/** The bridges open a terminal for a command, and close it when the command itself ends. */
+export function terminalState(update: { _meta?: unknown }): { opened: boolean; exit?: { code?: number } } {
+  const meta = update._meta as { terminal_info?: unknown; terminal_exit?: { exit_code?: unknown } | null } | null | undefined;
+  const code = meta?.terminal_exit?.exit_code;
+  return {
+    opened: Boolean(meta?.terminal_info),
+    ...(meta?.terminal_exit ? { exit: typeof code === 'number' ? { code } : {} } : {}),
+  };
 }
 
 /** An update that says nothing about the step itself, such as more output of a command, also one that ended turns ago. */

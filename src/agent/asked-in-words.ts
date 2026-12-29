@@ -4,7 +4,7 @@
  * marked as waiting, but the work stands still until the person replies. This finds that question.
  */
 
-import type { ConversationSnapshot } from './conversation-types.js';
+import { hasNextInQueue, type ConversationSnapshot } from './conversation-types.js';
 
 /** A question further from the end has more after it, so it is rarely what the agent waits for. */
 const LAST_LINES = 8;
@@ -28,7 +28,7 @@ export function lastQuestion(text: string): string | undefined {
 
 /** What the agent asked in its last answer, when the chat stands still and the person has not replied. */
 export function askedInWords(chat: ConversationSnapshot): string | undefined {
-  if ((chat.status !== 'ready' && chat.status !== 'ended') || chat.queue?.length) return undefined;
+  if ((chat.status !== 'ready' && chat.status !== 'ended') || hasNextInQueue(chat.queue ?? [])) return undefined;
   const last = chat.entries.filter(({ kind }) => kind === 'user' || kind === 'agent').at(-1);
   return last?.kind === 'agent' ? lastQuestion(last.text) : undefined;
 }

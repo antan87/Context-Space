@@ -110,7 +110,7 @@ export interface IncomingHost {
 
 export interface NewsDocument {
   name: string;
-  kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'download';
+  kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'video' | 'download';
   /** `added` when the reader's record does not list it; `changed` when it does or when that cannot be told. */
   change: 'added' | 'changed';
   at: string;

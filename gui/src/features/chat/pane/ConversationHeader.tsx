@@ -1,5 +1,4 @@
 import { Ellipsis, Terminal } from 'lucide-react';
-import type { ReactNode } from 'react';
 import {
   IconButton, Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger,
 } from '../../../design/index.js';
@@ -10,7 +9,7 @@ import { WhereAreWeSummary } from '../../progress/WhereAreWeStrip.js';
 import type { useWhereAreWe } from '../../progress/useWhereAreWe.js';
 
 /** Two slim lines, so the messages keep the room: whose chat this is, and where the work stands. */
-export function ConversationHeader({ workspace, active, title, newConversation, onTerminal, strip, children }: {
+export function ConversationHeader({ workspace, active, title, newConversation, onTerminal, strip }: {
   workspace: Feature;
   active: boolean;
   /** Nothing while an agent is chosen for a new chat. */
@@ -19,15 +18,12 @@ export function ConversationHeader({ workspace, active, title, newConversation, 
   newConversation?: { disabled: boolean; onStart: () => void };
   onTerminal: () => void;
   strip: ReturnType<typeof useWhereAreWe>;
-  /** The agents of the chat. */
-  children: ReactNode;
 }) {
   const repos = useWorkspaceRepositories(active ? workspace.branchName : null).data;
   return (
     <header className="@container shrink-0 border-b border-border px-4 py-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>{title ?? 'New conversation'}</h2>
-        {children}
         <div className="flex shrink-0 items-center gap-1.5">
           <Menu>
             <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />

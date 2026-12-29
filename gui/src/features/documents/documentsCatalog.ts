@@ -10,7 +10,7 @@ export type {
 export const documentCatalogKey = (workspaceId: string | null) => ['workspace-files', workspaceId, 'catalog'] as const;
 export const documentPreviewKey = (workspaceId: string, path: string) => ['documents-page-preview', workspaceId, path] as const;
 
-const VALID_KINDS = new Set<DocumentCatalogKind>(['markdown', 'text', 'html', 'pdf', 'image', 'download']);
+const VALID_KINDS = new Set<DocumentCatalogKind>(['markdown', 'text', 'html', 'pdf', 'image', 'video', 'download']);
 
 export function normalizeCatalogPath(rawPath: string): string {
   return rawPath.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -132,6 +132,7 @@ export function inferKindFromPath(filePath: string): DocumentCatalogKind {
   if (ext === '.html' || ext === '.htm') return 'html';
   if (ext === '.pdf') return 'pdf';
   if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(ext)) return 'image';
+  if (['.mp4', '.webm', '.mov', '.m4v', '.ogv'].includes(ext)) return 'video';
   if (['.doc', '.docx', '.odt', '.rtf', '.xls', '.xlsx', '.ods', '.ppt', '.pptx', '.odp'].includes(ext)) return 'download';
   return 'text';
 }

@@ -553,3 +553,22 @@ it('reports consistent documentEditability for writable, binary, AGENTS.md, and 
   });
 });
 
+it('treats video files as read-only binary metadata previews', async () => {
+  const data = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+  await fs.writeFile(path.join(root, 'demo.mp4'), data);
+  await fs.writeFile(path.join(root, 'clip.webm'), data);
+  const preview = await previewRootDocument(root, 'demo.mp4');
+  expect(preview).toMatchObject({
+    name: 'demo.mp4',
+    kind: 'video',
+    mime: 'video/mp4',
+    size: data.length,
+    content: undefined,
+    editable: false,
+  });
+  expect(documentEditability(root, 'clip.webm')).toEqual({
+    editable: false,
+    readOnlyReason: 'Only text, markdown, and HTML documents can be edited directly.',
+  });
+});
+

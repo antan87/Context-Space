@@ -28,6 +28,8 @@ interface WorkspaceHeaderProps {
   showVerificationLabel?: boolean;
   /** Whether this workspace can warn (an archived one cannot). */
   warns?: boolean;
+  /** Optional middle slot (used by Option 1 pinned items) inside the existing 44 px header row. */
+  middle?: ReactNode;
   /** The icons that matter most, such as opening in an editor. */
   actions?: ReactNode;
   /** The workspace's own items in the menu, after the facts. */
@@ -44,7 +46,7 @@ interface WorkspaceHeaderProps {
  * workspace lives, the next checkpoint, the changes, warnings that need action) is one press away in the menu, so the
  * board and the other panes start high. A warning puts a dot on the menu and a line in it.
  */
-export function WorkspaceHeader({ workspaceId, className, title, titleMark, branchName, mode, repoCount, changedFiles, verification, warns = true, actions, menuItems, compact = false, nowLine = false, showProgressInCompact = false, showVerificationLabel = false }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ workspaceId, className, title, titleMark, branchName, mode, repoCount, changedFiles, verification, warns = true, middle, actions, menuItems, compact = false, nowLine = false, showProgressInCompact = false, showVerificationLabel = false }: WorkspaceHeaderProps) {
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<WorkspaceWarning | null>(null);
   const navigate = useNavigate();
@@ -120,6 +122,7 @@ export function WorkspaceHeader({ workspaceId, className, title, titleMark, bran
             )}
           </div>}
         </div>
+        {middle}
         <div className="flex shrink-0 items-center gap-1.5">
           {(!compact || showVerificationLabel) && status !== 'loading' && (
             <Link

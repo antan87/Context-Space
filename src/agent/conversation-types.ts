@@ -256,11 +256,17 @@ export interface ConversationActivity {
   /** When it began and ended, in milliseconds since 1970. Absent for steps replayed from a saved session or kept by an older version. */
   startedAt?: number;
   endedAt?: number;
+  /** A command the agent left running, or did: it went on with something else, and the command ends by itself. */
+  background?: true;
   /** Counts what the step wrote, so it changes when there is more to read. Absent without output; the text is asked for by itself. */
   output?: number;
   /** Pictures the tool made, such as a screenshot or a generated image. */
   files?: ConversationFile[];
 }
+
+/** The command runs on, also when the agent that started it is done. */
+export const isLeftRunning = (entry: ConversationEntry): entry is ConversationActivity =>
+  entry.kind === 'activity' && entry.background === true && entry.status === 'in_progress';
 
 /** What a step wrote, as text to read. */
 export interface StepOutput {
@@ -411,6 +417,8 @@ export interface RoomEntryMeta {
   targetParticipantIds?: string[];
   /** When a reply last got more words, if it was written in parts. */
   updatedAt?: number;
+  /** Here the agent began a turn by itself, such as when a command it left running ended. */
+  ownTurn?: true;
   /** The exchange a message between agents belongs to. */
   exchangeId?: string;
   /** On the notice that one agent took over from another that a usage limit stopped. */
@@ -528,6 +536,13 @@ export interface ConversationQueued {
   files?: ConversationFile[];
   targetParticipantIds?: string[];
   turnMode?: RoomTurnMode;
+  /** It waits for the limit of the agent it is for, which resets then. The other messages go past it. */
+  waitsUntil?: number;
+}
+
+/** Whether anything waits for its turn. A message that waits for a limit to reset holds nothing up. */
+export function hasNextInQueue(queue: readonly ConversationQueued[]): boolean {
+  return queue.some(({ waitsUntil }) => waitsUntil === undefined);
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';

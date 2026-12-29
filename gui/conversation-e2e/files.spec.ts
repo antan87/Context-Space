@@ -140,7 +140,7 @@ test('a page an agent made runs in the chat, and nothing gets out of it', async 
   await sendButton(page).click();
   await expect(conversation(page).getByText('Two pages are ready.')).toBeVisible();
 
-  const card = (name: string) => conversation(page).getByRole('button', { name: `Open ${name}` }).last();
+  const card = (name: string) => conversation(page).locator('[data-live-page]').filter({ has: page.getByRole('button', { name: `Open ${name}` }) }).last();
   const curious = card('curious.html').frameLocator('iframe').frameLocator('iframe');
   for (const tried of ['no file', 'not sent', 'no picture', 'own picture', 'no app picture', 'no app', 'no window']) {
     await expect(curious.getByText(tried, { exact: true })).toBeVisible();

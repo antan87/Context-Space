@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, PanelsTopLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, Globe, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, PanelsTopLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, Tooltip, TooltipPopup, TooltipTrigger, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -303,7 +303,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const tool = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls' | 'insights', label: string, icon: ReactNode, count?: ReactNode) =>
+  const tool = (entry: 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'pulls' | 'insights', label: string, icon: ReactNode, count?: ReactNode) =>
     <MenuTool to={workspaceMenuPath(branch!, entry)} label={label} icon={icon} count={count}
       current={!codeOpen && section === (entry === 'plan' ? 'board' : entry)} onClick={closeSheet} />;
 
@@ -372,17 +372,19 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       {!archived && <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
         current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli'} tab={openTabs.includes(workspace.branchName)}
         onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />}
-      <div role="group" aria-label="Tools" className="mt-1 flex justify-between border-t border-[var(--divider)] pt-1">
+      {/* Leave 2 px on each side. Ten 24 px targets need 240 px; a narrower menu shows them in two rows of five. */}
+      <div className="@container -mx-2.5 mt-1 border-t border-[var(--divider)] pt-1"><div role="group" aria-label="Tools" className="grid grid-cols-5 justify-items-center gap-y-1 @min-[240px]:flex @min-[240px]:justify-between">
         {!archived && tool('goal', 'Goal', <Target size={16} />)}
         {tool('plan', 'Plan', <ListChecks size={16} />, !!progress?.total && `${progress.done} of ${progress.total}`)}
         {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
+        {!archived && tool('browser', 'Browser', <Globe size={16} />)}
         {!archived && <MenuTool label="Review" icon={<FileDiff size={16} />} current={codeOpen} onClick={review} />}
         {!archived && tool('pulls', 'Pull requests', <GitPullRequest size={16} />)}
         {!archived && tool('insights', 'Insights', <ChartSpline size={16} />)}
         {tool('overview', archived ? 'Record' : 'Overview', <House size={16} />)}
         {!archived && tool('skills', 'Skills', <Zap size={16} />)}
         {!archived && <MenuTool label="Connections" icon={<Cable size={16} />} count={connected} current={false} onClick={showConnections} />}
-      </div>
+      </div></div>
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
@@ -405,8 +407,10 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         </Link>}
         {!allWork && <button type="button" ref={menuButton} data-testid="workspace-menu-toggle" data-workspace-navigation-opener="" onClick={toggleMenu} aria-label={workspace ? 'Menu' : 'All work'}
           aria-expanded={workspace ? docked || sheet : undefined} aria-keyshortcuts="z ["
+          title={docked ? 'Hide menu' : undefined}
           className="flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-accent">
-          <PanelLeft size={15} /> <span className="max-[380px]:sr-only">{workspace ? 'Menu' : 'All work'}</span>
+          <PanelLeft size={15} />
+          {!docked && <span className="max-[380px]:sr-only">{workspace ? 'Menu' : 'All work'}</span>}
         </button>}
         {narrow && <span className="min-w-0 flex-1 truncate text-sm font-semibold max-[540px]:invisible" title={title}>{title ?? BRAND_NAME}</span>}
         {(!sheet || docked) && <button type="button" ref={findButton} onClick={() => find()} aria-keyshortcuts="Control+k Meta+k"

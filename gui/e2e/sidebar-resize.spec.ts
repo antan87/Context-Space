@@ -42,6 +42,22 @@ async function drag(page: Page, dx: number) {
 }
 
 test.describe('the sidebar width', () => {
+  test('labels the menu toggle when folded and uses just the icon when docked', async ({ page }) => {
+    await page.goto('/#/workspaces/alpha/board');
+    const toggle = page.getByRole('button', { name: 'Menu', exact: true });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle).toHaveAttribute('title', 'Hide menu');
+    await expect(toggle).toHaveText('');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toHaveText('Menu');
+    await toggle.click();
+    await expect(sidebar(page)).toBeVisible();
+    await expect(toggle).toHaveText('');
+    await page.setViewportSize({ width: 540, height: 800 });
+    await expect(toggle).toHaveText('Menu');
+  });
+
   test('starts at the usual width, with an edge that can be grabbed', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/board');
     await expect(handle(page)).toBeVisible();
@@ -77,6 +93,11 @@ test.describe('the sidebar width', () => {
     await expect.poll(() => widthOf(sidebar(page))).toBe(MAX);
     await drag(page, -2000);
     await expect.poll(() => widthOf(sidebar(page))).toBe(MIN);
+    const tools = sidebar(page).getByRole('group', { name: 'Tools' });
+    const targets = tools.locator('a, button');
+    await expect(targets).toHaveCount(10);
+    expect(await targets.evaluateAll(items => Math.min(...items.map(item => item.getBoundingClientRect().width)))).toBeGreaterThanOrEqual(24);
+    expect(await tools.evaluate(row => row.scrollWidth <= row.clientWidth && row.parentElement!.scrollWidth <= row.parentElement!.clientWidth)).toBe(true);
   });
 
   test('is moved by the keys once the edge has focus, and reset with Enter or a double click', async ({ page }) => {

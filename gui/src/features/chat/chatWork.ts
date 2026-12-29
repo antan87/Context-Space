@@ -1,6 +1,7 @@
 import type {
   ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta,
 } from '../../../../src/agent/conversation-types.js';
+import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
 import { plainText } from '../../lib/plainText.js';
 
 /** A conversation as the chat draws it: the agent's words and cards, with each run of tool calls folded into one item. */
@@ -81,6 +82,11 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
       // A message from one agent to another is also among the sender's own words.
       if (entry.kind === 'user') return;
     }
+    if (about?.ownTurn && about.participantId) {
+      // It went on by itself, maybe hours later: that wait is no part of its work.
+      close(false, [about.participantId]);
+      messages.push({ at: about.createdAt, to: [about.participantId], inTurns: false });
+    }
     let turn = open.get(about?.participantId ?? '');
     if (entry.kind === 'activity') {
       turn = turnOf(index, { key: about?.entryId ?? entry.id, startedAt: entry.startedAt, participantId: about?.participantId, agentLabel: about?.authorLabel });
@@ -88,8 +94,9 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
       turn.parts.push(entry);
       if (entry.startedAt !== undefined) {
         turn.timed = true;
-        turn.to = Math.max(turn.to, entry.endedAt ?? entry.startedAt);
-        if (entry.status === 'stopped' && entry.endedAt === undefined) turn.cutOff = true;
+        // A command left running can end hours after the turn it was started in.
+        turn.to = Math.max(turn.to, (entry.background ? undefined : entry.endedAt) ?? entry.startedAt);
+        if (!entry.background && entry.status === 'stopped' && entry.endedAt === undefined) turn.cutOff = true;
       }
     } else if (!turn || entry.kind !== 'agent') return;
     turn.lastIndex = index;
@@ -180,9 +187,9 @@ export function summarizeWork(steps: ConversationActivity[]): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The step that names a run while it works: the one running now, else one waiting its turn (queued). */
+/** The step that names a run while it works: the one running now, else one waiting its turn (queued). The agent does not wait for a command it left running. */
 export function currentStep(steps: ConversationActivity[]): { step: ConversationActivity; queued: boolean } | undefined {
-  const running = steps.findLast((step) => step.status === 'in_progress');
+  const running = steps.findLast((step) => step.status === 'in_progress' && !isLeftRunning(step));
   if (running) return { step: running, queued: false };
   const next = steps.findLast((step) => step.status === 'pending');
   return next && { step: next, queued: true };
@@ -262,11 +269,15 @@ export function rowLabel({ steps }: StepRow): string {
 /** The helper is still busy, or waits for the person to go on. */
 export const isAtWork = ({ status }: ConversationSubagent) => status === 'running' || status === 'needs-input';
 
-/** Claude can answer while its helpers go on in the background: what they are at then, when the agent itself is done. */
-export function helpersStillAtWork({ helpers }: Pick<TurnWork, 'helpers'>): string | undefined {
+/** An agent can answer while its helpers and commands go on in the background: what they are at then, when the agent itself is done. */
+export function stillAtWork({ helpers, steps }: Pick<TurnWork, 'helpers' | 'steps'>): string | undefined {
   const busy = helpers.filter(isAtWork);
   if (busy.some(({ status }) => status === 'needs-input')) return 'A helper is waiting for your answer';
-  return busy.length ? `${plural(busy.length, 'helper is', 'helpers are')} still working` : undefined;
+  const commands = steps.filter(isLeftRunning).length;
+  if (!busy.length) return commands ? `${plural(commands, 'command is', 'commands are')} still running` : undefined;
+  return commands
+    ? `${plural(busy.length, 'helper', 'helpers')} and ${plural(commands, 'command', 'commands')} still running`
+    : `${plural(busy.length, 'helper is', 'helpers are')} still working`;
 }
 
 export const helperName = ({ title }: ConversationSubagent) => title.trim() || 'Helper';

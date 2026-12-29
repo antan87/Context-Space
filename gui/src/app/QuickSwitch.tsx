@@ -121,6 +121,8 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     { title: 'New workspace', detail: 'Start a task, with or without repos', route: '/new' },
     { title: HOME_LABEL, detail: 'Pick up where you left off', route: '/overview' },
     ...(workspace && !workspace.archivedAt ? [{
+      title: 'Browser', detail: 'Preview localhost apps, wireframes and web pages beside chat', route: workspaceMenuPath(workspaceId, 'browser'),
+    }, {
       title: 'Session history', detail: 'Browse transcripts, usage and CLI resume', route: workspaceMenuPath(workspaceId, 'sessions'),
     }] : []),
     ...exactFirst(targets, query),

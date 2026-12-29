@@ -28,6 +28,7 @@ const textExtensions = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.ad
  */
 const dataExtensions = new Set(['.json', '.yaml', '.yml', '.toml', '.xml']);
 const images: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+const videos: Record<string, string> = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.ogv': 'video/ogg' };
 const officeExtensions = new Set(['.doc', '.docx', '.odt', '.rtf', '.xls', '.xlsx', '.ods', '.ppt', '.pptx', '.odp']);
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_BYTES = 1024 * 1024;
@@ -48,6 +49,7 @@ function format(name: string) {
   if (dataExtensions.has(extension)) return { kind: 'text', mime: 'text/plain; charset=utf-8' } as const;
   if (extension === '.pdf') return { kind: 'pdf', mime: 'application/pdf' } as const;
   if (images[extension]) return { kind: 'image', mime: images[extension] } as const;
+  if (videos[extension]) return { kind: 'video', mime: videos[extension] } as const;
   if (officeExtensions.has(extension)) return { kind: 'download', mime: 'application/octet-stream' } as const;
   return null;
 }
@@ -351,7 +353,7 @@ export async function listRootDocuments(root: string, folder = '', recursive = f
   }
   await assertNoLinkedPathComponents(root, targetDir);
 
-  const documents: Array<{ name: string; size: number; modifiedAt: string; kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'download'; mime: string }> = [];
+  const documents: Array<{ name: string; size: number; modifiedAt: string; kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'video' | 'download'; mime: string }> = [];
   const folders: string[] = [];
 
   async function scan(dir: string, currentPrefix: string, depth = 0) {

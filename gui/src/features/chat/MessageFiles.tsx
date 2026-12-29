@@ -4,6 +4,7 @@ import type { ConversationFile } from '../../../../src/agent/conversation-types.
 import { Dialog, DialogHeader, DialogPopup, DialogTitle, IconButton, Spinner } from '../../design/index.js';
 import { documentFileUrl } from '../board/boardActions.js';
 import { LivePage } from './LivePage.js';
+import { LiveVideo } from './LiveVideo.js';
 import { chatFileUrl, fileSizeText, type FileUpload, type MadeFile } from './chatFiles.js';
 
 const CARD = 'inline-flex min-h-9 min-w-0 max-w-full items-center gap-2 rounded-card border border-border bg-card px-2.5 py-1.5 text-left text-xs text-foreground hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -60,7 +61,12 @@ export function MessageFiles({ workspaceId, files }: { workspaceId: string; file
 }
 
 /** Pages, pictures and documents an agent made in the workspace: they open in the reader beside the chat. */
-export function MadeFiles({ workspaceId, files, onOpen }: { workspaceId: string; files: readonly MadeFile[]; onOpen: (path: string) => void }) {
+export function MadeFiles({ workspaceId, files, onOpen, onOpenInBrowser }: {
+  workspaceId: string;
+  files: readonly MadeFile[];
+  onOpen: (path: string) => void;
+  onOpenInBrowser?: (url: string, title?: string) => void;
+}) {
   // By the entry that wrote it too: a file that is written again gets a new try.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   return (
@@ -77,7 +83,8 @@ export function MadeFiles({ workspaceId, files, onOpen }: { workspaceId: string;
               onError={breaks} />
           </button>
         );
-        if (file.live && !isBroken) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} />;
+        if (file.live && !isBroken) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} onOpenInBrowser={onOpenInBrowser} />;
+        if (kind === 'video' && !isBroken) return <LiveVideo key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} />;
         return (
           <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={CARD} onClick={() => onOpen(path)}>
             <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />

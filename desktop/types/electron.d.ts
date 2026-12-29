@@ -40,7 +40,22 @@ declare module 'electron' {
     createFromPath(path: string): NativeImage;
   };
 
-  export interface WebContents {
+  interface NavigationHistory {
+    canGoBack(): boolean;
+    canGoForward(): boolean;
+    goBack(): void;
+    goForward(): void;
+  }
+
+  export interface WebContents extends NavigationHistory {
+    navigationHistory?: NavigationHistory;
+    getTitle(): string;
+    isLoading(): boolean;
+    setZoomFactor(factor: number): void;
+    close(options?: { waitForBeforeUnload?: boolean }): void;
+    stop(): void;
+    isDevToolsOpened(): boolean;
+    closeDevTools(): void;
     id: number;
     session: ElectronSession;
     send(channel: string, ...args: any[]): void;
@@ -63,16 +78,33 @@ declare module 'electron' {
     once(event: string, listener: (...args: any[]) => void): this;
   }
 
+  export class WebContentsView {
+    constructor(options?: { webPreferences?: Record<string, unknown> });
+    readonly webContents: WebContents;
+    setBounds(bounds: { x: number; y: number; width: number; height: number }): void;
+    setVisible(visible: boolean): void;
+  }
+
+  export const session: { fromPartition(partition: string): ElectronSession };
+
   export interface ElectronSession {
+    setPermissionRequestHandler(handler: (contents: WebContents, permission: string, callback: (allowed: boolean) => void) => void): void;
     setSpellCheckerEnabled?(enable: boolean): void;
     setSpellCheckerLanguages?(languages: string[]): void;
     setSpellCheckerDictionaryDownloadURL?(url: string): void;
     addWordToSpellCheckerDictionary?(word: string): boolean;
   }
 
+  export interface View {
+    addChildView(view: WebContentsView): void;
+    removeChildView(view: WebContentsView): void;
+  }
+
   export class BrowserWindow {
     static getAllWindows(): BrowserWindow[];
     webContents: WebContents;
+    contentView: View;
+    getContentSize(): [number, number];
     constructor(options?: Record<string, unknown>);
     loadURL(url: string): Promise<void>;
     loadFile(filePath: string): Promise<void>;

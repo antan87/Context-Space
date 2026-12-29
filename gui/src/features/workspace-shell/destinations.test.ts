@@ -4,7 +4,7 @@ import { ARCHIVED_SECTIONS, DESTINATIONS, shownSection, OLD_WORKSPACE_ADDRESSES,
 describe('the layout migration', () => {
   it('enables the homes delivered by the workspace menu, All work and the chat with one destination', () => {
     expect(Object.entries(DESTINATIONS).filter(([, entry]) => entry.live).map(([id]) => id)).toEqual([
-      'chat', 'overview', 'goal', 'documents', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
+      'chat', 'overview', 'goal', 'documents', 'browser', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
       'archived', 'notifications', 'newConversation', 'steps', 'pulls', 'insights',
     ]);
   });
@@ -26,7 +26,7 @@ describe('the layout migration', () => {
 
 describe('workspace sections', () => {
   it('name every section once', () => {
-    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'changes', 'chat', 'documents', 'goal', 'insights', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills', 'steps']);
+    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'browser', 'changes', 'chat', 'documents', 'goal', 'insights', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills', 'steps']);
     expect(SECTION_LABELS.changes).toBe('Review');
   });
 
@@ -60,6 +60,8 @@ describe('workspace sections', () => {
     expect(visibleSection(parseSection('knowledge'), true)).toBe('board');
     expect(visibleSection('board', true)).toBe('board');
     expect(visibleSection('documents', true)).toBe('documents');
+    expect(visibleSection('browser', true)).toBe('overview');
+    expect(visibleSection('browser', false)).toBe('browser');
     expect(visibleSection('changes', false)).toBe('changes');
   });
 });

@@ -109,6 +109,7 @@ describe('documentsCatalog helpers', () => {
         { path: 'PLAN.md', kind: 'markdown', size: 100, modifiedAt: '', editable: false, readOnlyReason: 'Managed on the Board database — edit steps on the Board.' },
         { path: 'notes.md', kind: 'markdown', size: 100, modifiedAt: '' },
         { path: 'shot.png', kind: 'image', size: 100, modifiedAt: '' },
+        { path: 'demo.mp4', kind: 'video', size: 100, modifiedAt: '' },
       ],
       folders: [],
       recent: [],
@@ -117,5 +118,6 @@ describe('documentsCatalog helpers', () => {
     expect(cleaned.items[1]).toMatchObject({ path: 'PLAN.md', editable: false, readOnlyReason: 'Managed on the Board database — edit steps on the Board.' });
     expect(cleaned.items[2]).toMatchObject({ path: 'notes.md', editable: true });
     expect(cleaned.items[3]).toMatchObject({ path: 'shot.png', editable: false });
+    expect(cleaned.items[4]).toMatchObject({ path: 'demo.mp4', kind: 'video', editable: false });
   });
 });

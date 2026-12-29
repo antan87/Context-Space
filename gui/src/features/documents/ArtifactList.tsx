@@ -13,10 +13,11 @@ import type { ArtifactFilter } from './useArtifactFilter.js';
 
 /** Every artifact as a card: what was written for this work, documents in its repositories, and files for the AI. */
 export function ArtifactList({
-  listRef, crumbsRef, catalogQuery, filter, folders, folderCounts, repoCounts, written, recent, ai, skillResults, found, evidenceCount,
+  workspaceId, listRef, crumbsRef, catalogQuery, filter, folders, folderCounts, repoCounts, written, recent, ai, skillResults, found, evidenceCount,
   aiExpanded, drafts, hasUnsavedDraft, dragging, now, skillsHref, repoRecentIncomplete, repoSearchStatus, repoSearchTruncated,
   onOpen, onShowAll, onFolder, onRepo, onClearSearch,
 }: {
+  workspaceId?: string;
   listRef: RefObject<HTMLElement | null>;
   crumbsRef: RefObject<HTMLElement | null>;
   catalogQuery: UseQueryResult<DocumentCatalog, Error>;
@@ -49,7 +50,7 @@ export function ArtifactList({
   const { folder, repoFilter, isSearching, showEvidence, setShowEvidence, setShowAi } = filter;
   const catalog = catalogQuery.data;
   const card = (item: ArtifactRow, section: string) => (
-    <ArtifactCard key={documentRowKey(item)} item={item} section={section} now={now} onOpen={onOpen}
+    <ArtifactCard key={documentRowKey(item)} item={item} section={section} now={now} workspaceId={workspaceId} onOpen={onOpen}
       unsaved={section === 'drafts' || (!item.repo && hasUnsavedDraft(item.path))} />
   );
   return (
