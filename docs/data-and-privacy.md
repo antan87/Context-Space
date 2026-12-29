@@ -31,8 +31,11 @@ This is a limited support report, not the full `doctor` analysis.
 
 Code, diffs, authored documents, workspace databases (`workspace.db`) and backups,
 `contextspace-data.json` exports, local document drafts (`<brand-home>/document-drafts/`),
-dashboard widgets (`dashboard/widgets/`), dashboard connections, saved keys, approvals,
-and custom vendor descriptions (`<brand-home>/dashboard/`), cached vendor answers,
+dashboard widgets (`dashboard/widgets/`), dashboard connections, saved keys
+(stored unencrypted in `<brand-home>/dashboard/connections.json` with `0700`/`0600`
+OS file permissions; choose an environment-variable reference to keep keys off
+disk), approvals, and custom vendor descriptions (`<brand-home>/dashboard/`),
+cached vendor answers,
 knowledge, transcripts, attachments, raw logs, arbitrary error text, full
 configuration/environment, credentials and Workroom databases are excluded. There is
 no raw-log option. This avoids relying on a pattern scanner to recognize every
