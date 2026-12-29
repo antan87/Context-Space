@@ -28,6 +28,7 @@ import { Button } from '../components/ui/button.js';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
+import { useAppEventSubscription, useEventBusConnected } from '../lib/api/useAppEventBus.js';
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '../components/ui/select.js';
 import { Spinner } from '../components/ui/spinner.js';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../components/ui/tabs.js';
@@ -226,6 +227,9 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
     setQuarantinedRooms(quarantined.rooms);
   }, []);
 
+  const busConnected = useEventBusConnected();
+  useAppEventSubscription('workrooms', () => { void refreshStatus(); });
+
   useEffect(() => {
     void Promise.all([
       refreshStatus(),
@@ -235,9 +239,14 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
       }),
       refreshStoredRooms(),
     ]);
+  }, [refreshStatus, refreshStoredRooms]);
+
+  const workroomActive = status.mode === 'host' || status.mode === 'guest';
+  useEffect(() => {
+    if (busConnected && !workroomActive) return;
     const timer = window.setInterval(() => void refreshStatus(), 3_000);
     return () => window.clearInterval(timer);
-  }, [refreshStatus, refreshStoredRooms]);
+  }, [busConnected, workroomActive, refreshStatus]);
 
   useEffect(() => {
     if (!workspaceId) {

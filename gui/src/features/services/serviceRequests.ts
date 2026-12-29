@@ -1,6 +1,7 @@
 /** The services of a workspace: what runs, and starting and stopping it. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import type {
   OrchestrationDetection,
   ProcfileSuggestion,
@@ -21,13 +22,19 @@ export interface WorkspaceServicesResponse {
   suggestions?: ProcfileSuggestion[];
 }
 
-/** Detected services + running state for a workspace, polled while displayed. */
+/** Detected services + running state for a workspace. EventBus pushes start/stop; light safety poll only while services run. */
 export function useWorkspaceServices(wsId: string | null) {
+  const busConnected = useEventBusConnected();
   return useQuery({
     queryKey: ['workspace-services', wsId],
     queryFn: ({ signal }) => apiFetch<WorkspaceServicesResponse>(`/api/workspace/${encodeURIComponent(wsId!)}/services`, { signal }),
     enabled: !!wsId,
-    refetchInterval: 3000,
+    refetchInterval: (query) => {
+      if (!busConnected) return 3000;
+      const data = query.state.data;
+      const hasRunning = (data?.runningState.length ?? 0) > 0 || (data?.runningOrchestrators.length ?? 0) > 0;
+      return hasRunning ? 15_000 : false;
+    },
     retry: 1,
   });
 }

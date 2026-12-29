@@ -6,6 +6,7 @@ import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js'
 import { IconButton } from '../../components/ui/icon-button.js';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../components/ui/menu.js';
 import { loadWhenShown } from '../../lib/loadWhenShown.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { cn } from '../../lib/utils.js';
 import { LiveDot } from '../chat/LiveMarker.js';
 import { WORKING_WINDOW_MS } from '../chat/liveSessions.js';
@@ -56,11 +57,12 @@ export function SessionDeck({ workspace, active, launch, consumeLaunch, fillProm
   useEffect(() => { deckRef.current = deck; }, [deck]);
 
   // The server's list of this workspace's terminals. Read once when the chat mounts, even off screen, so a terminal
-  // that is already running gets its tab and stays connected; then every few seconds while the chat is on screen.
+  // that is already running gets its tab and stays connected; pushed via EventBus while connected, 5 s fallback otherwise.
+  const busConnected = useEventBusConnected();
   const status = useQuery({
     queryKey: ['terminal-status', workspace],
     queryFn: () => terminalRequest<TerminalStatus>(workspace, 'status'),
-    refetchInterval: active ? 5000 : false,
+    refetchInterval: active && !busConnected ? 5000 : false,
     staleTime: 2000,
     retry: 1,
   });

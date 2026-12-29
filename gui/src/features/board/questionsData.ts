@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { cleanAnswers, type QuestionAnswerDto } from './questionsArea.js';
 
 export const questionsKey = (workspace: string | null) => ['workspace-questions', workspace] as const;
@@ -15,6 +16,7 @@ export const QUESTIONS_REFETCH_MS = 3 * 60_000;
  */
 export function useQuestions(workspace: string | null, options: { active?: boolean } = {}) {
   const queryClient = useQueryClient();
+  const busConnected = useEventBusConnected();
   const active = Boolean(workspace) && (options.active ?? true);
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
@@ -30,7 +32,7 @@ export function useQuestions(workspace: string | null, options: { active?: boole
     staleTime: QUESTIONS_REFETCH_MS,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
-    refetchInterval: options.active ? QUESTIONS_REFETCH_MS : false,
+    refetchInterval: options.active && !busConnected ? QUESTIONS_REFETCH_MS : false,
     retry: false,
   });
 }

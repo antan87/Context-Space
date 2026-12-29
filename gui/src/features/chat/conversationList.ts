@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect } from 'react';
 import { waitingKey } from '../../app/waitingWork.js';
+import { isEventBusConnected } from '../../lib/api/eventBus.js';
+import { readWhileShown } from '../../lib/api/hiddenQuery.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { postConversationAction } from './conversationAction.js';
 import { conversationPath } from './useConversationView.js';
@@ -16,7 +18,7 @@ export const conversationListQuery = (branchName: string) => ({
     if (!Array.isArray(list)) throw new Error('Conversations unavailable.');
     return list;
   },
-  refetchInterval: 5_000,
+  refetchInterval: () => (isEventBusConnected() ? false : 5_000),
   retry: false,
 });
 
@@ -51,9 +53,9 @@ export function useShowConversation(branchName: string, onError: (message: strin
 /** Whether a conversation is in the menu. The list is read again when another one is shown: it may have taken the place of an unused one. */
 export function useIsListed(branchName: string, active: boolean, shownId: string | null): (id: string) => boolean {
   const client = useQueryClient();
-  const { data } = useQuery({ ...conversationListQuery(branchName), enabled: active });
+  const { data } = useQuery({ ...conversationListQuery(branchName), enabled: active, ...readWhileShown(active) });
   useLayoutEffect(() => {
-    void client.invalidateQueries({ queryKey: conversationListQuery(branchName).queryKey });
-  }, [client, branchName, shownId]);
+    if (active) void client.invalidateQueries({ queryKey: conversationListQuery(branchName).queryKey });
+  }, [client, branchName, active, shownId]);
   return (id) => data?.some((listed) => listed.id === id) ?? false;
 }

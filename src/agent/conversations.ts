@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
+import * as path from 'node:path';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { summarizeConversation } from './conversation-summary.js';
@@ -39,6 +40,7 @@ import { LimitResumes } from './conversation-limits.js';
 import { LimitHandovers } from './conversation-handover.js';
 import { AgentSettings } from './agent-settings.js';
 import { RoomTokens } from './room-tokens.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 
 export { ConversationError } from './conversation-room.js';
 export { withoutNotes } from './agent-events.js';
@@ -95,6 +97,8 @@ export class Conversations {
   private readonly activityListeners = new Set<() => void>();
   /** Actionable prompts per workspace and live room, updated incrementally in publish(). */
   private readonly waitingByWorkspace = new Map<string, Map<string, ReturnType<typeof waitingPrompts>>>();
+  /** Compact per-room summary fingerprint so streaming text chunks do not emit EventBus frames. */
+  private readonly roomEventFingerprints = new Map<string, string>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries: SavedParts<ConversationSummary> = new Map();
   /** The same for what the agents of a saved chat told each other. */
@@ -300,6 +304,19 @@ export class Conversations {
     } else {
       this.clearWaitingRoom(cwd, room.id);
     }
+    this.emitRoomChangeIfSummaryShifted(cwd, room, prompts);
+  }
+
+  private emitRoomChangeIfSummaryShifted(cwd: string, room: ConversationRoom, prompts: ReturnType<typeof waitingPrompts>): void {
+    const key = `${cwd}\0${room.id}`;
+    const shown = this.rooms.shownId(cwd) === room.id ? '1' : '0';
+    const participants = [...room.participants.values()].map((p) => `${p.id}:${p.status}`).join(',');
+    const waiting = prompts.map((p) => `${p.requestId}:${p.kind}`).join(',');
+    const summary = summarizeConversation(room.snapshot);
+    const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${waiting}|${participants}`;
+    if (this.roomEventFingerprints.get(key) === fingerprint) return;
+    this.roomEventFingerprints.set(key, fingerprint);
+    serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);
   }
 
   private clearWaitingRoom(cwd: string, roomId: string): void {
@@ -414,6 +431,7 @@ export class Conversations {
     this.rooms.show(cwd, id);
     this.closeIdle(cwd);
     this.notify(cwd);
+    serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);
   }
 
   private primarySession(room: ConversationRoom): string | undefined {
@@ -1297,7 +1315,11 @@ export class Conversations {
       this.records.forget(cwd);
       this.rooms.forget(cwd);
       this.waitingByWorkspace.delete(cwd);
+      for (const key of [...this.roomEventFingerprints.keys()]) {
+        if (key.startsWith(`${cwd}\0`)) this.roomEventFingerprints.delete(key);
+      }
       this.notify(cwd);
+      serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);
     }
     this.notifyActivity();
   }

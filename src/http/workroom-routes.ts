@@ -8,6 +8,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import * as os from 'node:os';
 
 import { loadConfig } from '../core/workspace/config.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { WORKROOM_BOOTSTRAP_HEADERS, WORKROOM_BOOTSTRAP_COOKIES } from '../utils/constants.js';
 import { documentNameSchema, workflowStepProgressSchema, workflowStepSchema } from '../workrooms/contracts.js';
 import { listWorkroomNetworkInterfaces } from '../workrooms/host.js';
@@ -150,6 +151,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       if (body.confirm !== true) return c.json({ error: 'Confirm leaving this locked guest connection.' }, 400);
       await workroomManager.abandonLockedGuest();
       clearWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -256,6 +258,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         hostDisplayName: String(body.hostDisplayName ?? '').trim() || os.userInfo().username || 'Host',
       });
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status }, 201);
     } catch (error) {
       return errorResponse(c, error);
@@ -267,6 +270,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       const authority = workroomManager.assertHumanSession(getWorkroomHumanSessionToken(c));
       await workroomManager.stopOrLeave(authority);
       clearWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -506,6 +510,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         hostDisplayName: String(body.hostDisplayName ?? '').trim() || os.userInfo().username || 'Host',
       });
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status }, 201);
     } catch (error) {
       return errorResponse(c, error);

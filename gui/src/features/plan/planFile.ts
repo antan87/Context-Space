@@ -6,6 +6,7 @@
 import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { whenText, whoName } from './planView.js';
 import type { PlanFileChange, PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView } from '../../../../src/shared/plan.js';
 export type { PlanEvidence as PlanProof } from '../../../../src/types.js';
@@ -36,8 +37,9 @@ export function usePlanReadFailed(
   return query.isError || failureCount > 0 || query.errorUpdatedAt > query.dataUpdatedAt;
 }
 
-/** The plan, read again when any tool changes PLAN.md (the screen feed says so) and every half minute otherwise. */
+/** The plan, pushed via the live feed and EventBus while connected, with a 30 s fallback poll otherwise. */
 export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show' | 'cache-only' = 'live') {
+  const busConnected = useEventBusConnected();
   return useQuery({
     queryKey: planFileKey(workspace),
     queryFn: async ({ signal }) => {
@@ -49,7 +51,7 @@ export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show
     // Passive cards observe the shared cache and only fetch a missing plan on their first show.
     enabled: query => Boolean(workspace) && (mode === 'live' || (mode === 'first-show' && query.state.status === 'pending')),
     staleTime: 5000,
-    refetchInterval: mode === 'live' ? 30_000 : false,
+    refetchInterval: mode === 'live' && !busConnected ? 30_000 : false,
     refetchOnWindowFocus: mode === 'live',
     refetchOnReconnect: mode === 'live',
   });

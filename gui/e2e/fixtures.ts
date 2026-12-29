@@ -239,6 +239,9 @@ export const test = base.extend<MockDataOptions & { setupMocks: void }>({
     await page.route('**/api/workspace/*/screen-events**', async (route) =>
       route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'event: ping\ndata: {}\n\n' }),
     );
+    await page.route('**/api/events', async (route) =>
+      route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'retry: 60000\n\nevent: ping\ndata: {}\n\n' }),
+    );
     // Nothing is waiting by default; a spec that exercises alerts registers its own route.
     await page.route('**/api/attention?*', json({ requests: [] }));
     // No CLI is running anywhere by default. The sidebar reads this on every page, so it gets a token too;

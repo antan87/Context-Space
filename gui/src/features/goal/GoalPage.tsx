@@ -6,6 +6,7 @@ import type { PlanStepActorsResponse, StepActorInfo } from '../../../../src/shar
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
 import { Button, needsSurface } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { plainText } from '../../lib/plainText.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { cn } from '../../lib/utils.js';
@@ -37,11 +38,12 @@ export function GoalPage({ workspaceId }: { workspaceId: string }) {
 function GoalPlan({ workspace, plan }: { workspace: string; plan: PlanFileView }) {
   const [params, setParams] = useSearchParams();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const busConnected = useEventBusConnected();
   const actors = useQuery({
     // The same invalidation as the live plan, including changes to who is working now.
     queryKey: [...planFileKey(workspace), 'actors'],
     queryFn: ({ signal }) => apiFetch<PlanStepActorsResponse>(`/api/workspace/${encodeURIComponent(workspace)}/plan/actors`, { signal }),
-    refetchInterval: 30_000,
+    refetchInterval: busConnected ? false : 30_000,
     retry: 1,
   });
   const goals = [...plan.checkpoints];

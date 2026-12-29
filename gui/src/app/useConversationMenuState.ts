@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { conversationPath } from '../features/chat/useConversationView.js';
 import { conversationDraftState, subscribeToDrafts } from '../features/chat/conversationDrafts.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
+import { isEventBusConnected } from '../lib/api/eventBus.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { asksToShip } from '../../../src/agent/asks-to-ship.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
@@ -21,7 +22,7 @@ export const conversationSummaryQuery = (branchName: string) => ({
     return response.json();
   },
   staleTime: 20_000,
-  refetchInterval: 20_000,
+  refetchInterval: () => (isEventBusConnected() ? false : 20_000),
   retry: false,
 });
 
