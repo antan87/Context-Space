@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execa } from 'execa';
+import { build } from 'rolldown';
+import { findPackageRoot } from '../../utils/package-root.js';
 import { inspectListedRepositoryFiles, UNTRACKED_COUNT_LIMIT } from './listed-file-inspection.js';
 
 const roots: string[] = [];
@@ -239,5 +242,36 @@ describe('listed file inspection through stable parent directories', () => {
     expect(Math.max(...trace.filter(event => event.peak).map(event => event.peak)))
       .toBe(process.platform === 'win32' || race === 'budget-windows' ? 2 : 1);
     expect(trace.at(-1)).toEqual({ closed: true, active: 0 });
+  });
+
+  it('works when bundled as ESM by Rolldown (desktop-server bundle)', async () => {
+    const { root, repo } = await fixture();
+    const input = fileURLToPath(new URL('./listed-file-inspection.ts', import.meta.url));
+    const bundlePath = path.join(root, 'listed-file-inspection.bundle.mjs');
+    const execaUrl = pathToFileURL(path.join(findPackageRoot(import.meta.url), 'node_modules', 'execa', 'index.js')).href;
+    await build({
+      input,
+      platform: 'node',
+      plugins: [{
+        name: 'external-execa',
+        resolveId(source, importer) {
+          if (importer && source === 'execa') return { id: execaUrl, external: true };
+        },
+      }],
+      output: { file: bundlePath, format: 'esm', codeSplitting: false },
+    });
+    const bundleSource = await fs.readFile(bundlePath, 'utf8');
+    expect(bundleSource).not.toContain('__require(');
+    const runner = `
+      const { inspectListedRepositoryFiles } = await import(process.argv[1]);
+      const repo = process.argv[2];
+      const metadata = await inspectListedRepositoryFiles(repo, ['nested/new.txt'], 'metadata');
+      const counts = await inspectListedRepositoryFiles(repo, ['nested/new.txt'], 'counts');
+      process.stdout.write(JSON.stringify({ metadata, counts }));
+    `;
+    const { stdout } = await execa(process.execPath, ['--input-type=module', '-e', runner, pathToFileURL(bundlePath).href, repo]);
+    const result = JSON.parse(stdout) as { metadata: unknown[]; counts: unknown[] };
+    expect(result.metadata).toEqual([expect.objectContaining({ file: 'nested/new.txt', size: 4 })]);
+    expect(result.counts).toEqual([expect.objectContaining({ file: 'nested/new.txt', size: 4, additions: 1 })]);
   });
 });
