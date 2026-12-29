@@ -3,7 +3,7 @@ import { allTokens, type UsageRange } from '../../../../src/shared/token-usage.j
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { AgentSign } from '../chat/AgentSign.js';
-import { LimitRow } from '../chat/MemoryLimitsPopover.js';
+import { LimitRow } from '../chat/UsagePanel.js';
 import { NOT_REPORTED, Plan, StatusWord } from './parts.js';
 import { checkedText, formatShare, formatTokens, isWaiting, kindParts, RANGE_NAMES, skillTokens, TOKEN_KINDS, type ToolRow } from './tokenUsage.js';
 
