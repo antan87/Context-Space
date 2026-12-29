@@ -52,6 +52,7 @@ declare module 'electron' {
     getTitle(): string;
     isLoading(): boolean;
     setZoomFactor(factor: number): void;
+    getZoomFactor(): number;
     close(options?: { waitForBeforeUnload?: boolean }): void;
     stop(): void;
     isDevToolsOpened(): boolean;
