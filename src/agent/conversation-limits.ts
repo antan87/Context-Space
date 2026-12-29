@@ -121,7 +121,7 @@ export class LimitResumes {
     const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
     // What was written to it meanwhile says better what to do than "continue".
-    this.queue.release(room);
+    this.queue.release(room, Date.now(), { skipInGrace: true });
     if (hasNextInQueue(room.queue)) {
       room.queuePaused = false;
       this.queue.advance(cwd, room);

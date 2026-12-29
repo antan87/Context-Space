@@ -15,6 +15,10 @@ import { answersAgainAt } from './usage-limits.js';
 /** How many messages can wait at once. */
 export const MAX_QUEUED = 10;
 
+function hasActiveParticipant(room: ConversationRoom): boolean {
+  return [...room.participants.values()].some(({ status, removing }) => !removing && status !== 'ended');
+}
+
 export class ConversationQueue {
   constructor(private readonly chat: ChatHost) {}
 
@@ -159,7 +163,13 @@ export class ConversationQueue {
     }
     // The limit has reset since the person saw it.
     if (!waiting.size) return this.add(cwd, room, queuedId, text, options);
-    if (room.queue.length + waiting.size + (free.length ? 1 : 0) > MAX_QUEUED) {
+    const goesNow = free.length > 0
+      && !room.queuePaused
+      && !room.queueHold
+      && !hasNextInQueue(room.queue)
+      && !room.pendingSequence
+      && free.every(({ status, adapter, removing }) => status === 'ready' && adapter && !removing);
+    if (room.queue.length + waiting.size + (free.length && !goesNow ? 1 : 0) > MAX_QUEUED) {
       throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
     }
     const files = options?.files?.length ? resolveConversationFiles(cwd, options.files) : undefined;
@@ -170,7 +180,6 @@ export class ConversationQueue {
     const added = [...waiting.values()].map(({ until, ids }, index) => ({
       ...part(index ? randomUUID() : queuedId, ids), waitsUntil: until,
     }));
-    const goesNow = free.length > 0 && !room.pendingSequence && free.every(({ status, adapter, removing }) => status === 'ready' && adapter && !removing);
     const forFree = free.length ? part(randomUUID(), free.map(({ id }) => id)) : undefined;
     const queue = [...room.queue];
     room.queue.push(...(forFree && !goesNow ? [forFree] : []), ...added);
@@ -189,32 +198,42 @@ export class ConversationQueue {
     this.advance(cwd, room);
   }
 
-  /** Lets go what waited for a limit that no longer keeps its agents from answering. Says whether anything changed. */
-  release(room: ConversationRoom): boolean {
+  /** Lets go what waited for a limit that no longer keeps its agents from answering. Says whether anything changed or missed its reset. */
+  release(
+    room: ConversationRoom,
+    now = Date.now(),
+    options?: { skipInGrace?: boolean; checkMissed?: boolean },
+  ): { changed: boolean; missed: boolean } {
     let changed = false;
+    let missed = false;
     for (const item of room.queue) {
       if (item.waitsUntil === undefined) continue;
-      const until = this.resetFor(room, item);
+      if (options?.skipInGrace && item.waitsUntil <= now && now < item.waitsUntil + RESUME_GRACE_MS) continue;
+      const until = this.resetFor(room, item, now);
       if (until === item.waitsUntil) continue;
-      if (until === null) delete item.waitsUntil;
-      else item.waitsUntil = until;
+      if (until === null) {
+        if (options?.checkMissed && resumeStep(item.waitsUntil, now).do === 'missed') missed = true;
+        delete item.waitsUntil;
+      } else {
+        item.waitsUntil = until;
+      }
       changed = true;
     }
-    return changed;
+    return { changed, missed };
   }
 
   private targetsOf(room: ConversationRoom, item: ConversationQueued): ParticipantSession[] {
     return (item.targetParticipantIds ?? room.queueTargets.get(item.id) ?? []).flatMap((id) => room.participants.get(id) ?? []);
   }
 
-  private resetFor(room: ConversationRoom, item: ConversationQueued): number | null {
-    return answersAgainAt([...room.participants.values()], this.targetsOf(room, item));
+  private resetFor(room: ConversationRoom, item: ConversationQueued, now = Date.now()): number | null {
+    return answersAgainAt([...room.participants.values()], this.targetsOf(room, item), now);
   }
 
   /** While something waits for a limit: looks again in short steps, because a long timer fires late after sleep. */
   private watchResets(cwd: string, room: ConversationRoom): void {
     const next = Math.min(...room.queue.flatMap(({ waitsUntil }) => waitsUntil ?? []));
-    if (room.queueResetTimer || !Number.isFinite(next)) return;
+    if (room.queueResetTimer || !Number.isFinite(next) || !hasActiveParticipant(room)) return;
     const step = resumeStep(next, Date.now());
     room.queueResetTimer = setTimeout(() => {
       void this.lookAtResets(cwd, room).finally(() => {
@@ -226,15 +245,27 @@ export class ConversationQueue {
   }
 
   private async lookAtResets(cwd: string, room: ConversationRoom): Promise<void> {
-    if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room)) return;
+    if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room) || !hasActiveParticipant(room)) return;
     const now = Date.now();
-    const passed = room.queue.filter(({ waitsUntil }) => waitsUntil !== undefined && waitsUntil <= now);
     // Just after the reset the agent may still refuse: its clock and the account's are not exactly the same.
-    if (passed.some(({ waitsUntil }) => now < waitsUntil! + RESUME_GRACE_MS)) return;
+    const due = room.queue.filter(({ waitsUntil }) => waitsUntil !== undefined && now >= waitsUntil + RESUME_GRACE_MS);
     // An agent that can be asked says whether the limit is really free; for the others the reset time has to do.
-    const asked = new Map(passed.flatMap((item) => this.targetsOf(room, item)).map((target) => [target.agent, target]));
-    await Promise.all([...asked.values()].map((target) => target.adapter?.refreshQuota?.()?.catch(() => undefined)));
-    if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room) || !this.release(room)) return;
+    const asked = new Map(due.flatMap((item) => this.targetsOf(room, item)).map((target) => [target.agent, target]));
+    if (asked.size) {
+      await Promise.all([...asked.values()].map((target) => target.adapter?.refreshQuota?.()?.catch(() => undefined)));
+      if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room) || !hasActiveParticipant(room)) return;
+    }
+    const { changed, missed } = this.release(room, Date.now(), { skipInGrace: true, checkMissed: true });
+    if (missed) {
+      room.queuePaused = true;
+      room.queuePausedByTurn = undefined;
+      appendEntry(
+        room,
+        { kind: 'notice', text: 'Paused the queue because a waiting message missed its reset. Resume the queue or send it now when you are ready.' },
+        { authorLabel: 'ContextSpace' },
+      );
+    }
+    if (!changed && !missed) return;
     this.chat.trySave(cwd, room);
     this.chat.changed(cwd, room);
   }

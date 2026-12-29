@@ -104,8 +104,8 @@ describe('choosing agents', () => {
 describe('whether a message can go', () => {
   const now = Date.UTC(2026, 11, 21, 12);
   const free = { afterReset: false, sendsAt: null };
-  const check = (view: ReturnType<typeof room>, { text = 'Hello', connection = 'open' as const, changing = [] as string[], queued = 0, choice = FOCUS_ONLY } = {}) =>
-    messageAvailability({ room: view, targets: recipients(text, view, choice).targets, connection, changingIds: new Set(changing), queued, now });
+  const check = (view: ReturnType<typeof room>, { text = 'Hello', connection = 'open' as const, changing = [] as string[], queued = 0, queueBlocks = false, choice = FOCUS_ONLY } = {}) =>
+    messageAvailability({ room: view, targets: recipients(text, view, choice).targets, connection, changingIds: new Set(changing), queued, queueBlocks, now });
 
   it('sends to an agent that is ready, also while another one works', () => {
     expect(check(room({ claude: 'ready', codex: 'working' }))).toEqual({ canSend: true, canQueue: false, waits: false, ...free });
@@ -139,7 +139,10 @@ describe('whether a message can go', () => {
     };
     const waiting = { canSend: false, canQueue: true, waits: true, afterReset: true };
     expect(check(limited(resetsAt))).toEqual({ ...waiting, sendsAt: resetsAt });
-    expect(check(limited(resetsAt), { choice: { ids: ['claude', 'codex'], kept: ['claude'] } })).toEqual({ ...waiting, sendsAt: null });
+    expect(check(limited(resetsAt), { choice: { ids: ['claude', 'codex'], kept: ['claude'] } })).toEqual({ ...waiting, waits: false, sendsAt: null });
+    expect(check(limited(resetsAt, { claude: 'ready', codex: 'working' }), { choice: { ids: ['claude', 'codex'], kept: ['claude'] } })).toEqual({ ...waiting, sendsAt: null });
+    expect(check(limited(resetsAt), { choice: { ids: ['claude', 'codex'], kept: ['claude'] }, queued: 9, queueBlocks: true })).toEqual({ canSend: false, canQueue: false, waits: true, afterReset: true, sendsAt: null });
+    expect(check(limited(resetsAt), { choice: { ids: ['claude', 'codex'], kept: ['claude'] }, queued: 9, queueBlocks: false })).toEqual({ canSend: false, canQueue: true, waits: false, afterReset: true, sendsAt: null });
     expect(check(limited(resetsAt), { text: '@codex hello' })).toMatchObject({ canSend: true, afterReset: false });
     expect(check(limited(resetsAt), { queued: 10 })).toMatchObject({ canQueue: false });
     // Not known when it resets, or it has: sent as always.

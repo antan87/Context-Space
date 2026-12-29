@@ -1011,6 +1011,23 @@ test('an agent at its limit gets the message when the person adds it anyway, onc
   await expect(conversation.getByRole('button', { name: /^Send at \S/ })).toBeVisible();
 });
 
+test('a split message to a working agent and one at its limit shows Queue instead of Send', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', (snapshot) => {
+    threeAgents(snapshot, true);
+    snapshot.room!.participants[0]!.status = 'working';
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const box = conversation.getByRole('textbox', { name: 'Message', exact: true });
+  await conversation.locator('[data-agent-pill="Codex"]').click({ modifiers: ['Control'] });
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude and Codex');
+  await box.fill('Wait for both');
+  await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  await expect(box).toHaveValue('');
+  await expect.poll(() => actions.find((a) => a.action === 'queue')).toMatchObject({ afterReset: true, targetParticipantIds: ['p-claude', 'p-codex'] });
+});
+
 test('two agents stand side by side in the narrow panel', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 420, height: 800 });
   await setupMultiAgentMock(page, 'light', bothWorking);

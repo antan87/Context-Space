@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { lastSaidAt } from '../../../../src/agent/conversation-summary.js';
-import { isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
+import { hasNextInQueue, isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Button } from '../../design/index.js';
@@ -121,7 +121,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const now = usageNow(useClockTick(), room.participants);
   const limited = limitedIds(room.participants, now);
   const recipients = messageRecipients(draft.text, room, choice, limited);
-  const availability = messageAvailability({ room, targets: recipients.targets, connection, changingIds, queued: snapshot?.queue?.length ?? 0, now });
+  const availability = messageAvailability({
+    room,
+    targets: recipients.targets,
+    connection,
+    changingIds,
+    queued: snapshot?.queue?.length ?? 0,
+    queueBlocks: Boolean(snapshot?.queuePaused || snapshot?.queueHold || hasNextInQueue(snapshot?.queue ?? [])),
+    now,
+  });
 
   // What the chat shows.
   const openFile = useOpenFileReference(id, workspace.workspacePath, workspace.repos);

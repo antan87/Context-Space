@@ -22,6 +22,23 @@ describe('a message that waits for a limit to reset', () => {
   let sent: [string, string][];
   let agents: Record<string, { adapter: AcpCliAdapter; finish: (failed?: boolean) => void; onQuota?: () => void }>;
 
+  const createConversations = () => new Conversations((name) => {
+    const label = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }[name as string]!;
+    const adapter = new AcpCliAdapter({ executable: '', args: [], label, contextSpaceMcp: false });
+    const mine = agents[label] = { adapter, finish: () => {} } as (typeof agents)[string];
+    vi.spyOn(adapter, 'start').mockImplementation(async () => { adapter.emit('session', `session-${label}`); });
+    vi.spyOn(adapter, 'send').mockImplementation((text) => {
+      sent.push([label, text]);
+      return new Promise<void>((resolve) => {
+        mine.finish = (failed) => { adapter.emit(failed ? 'turn_failed' : 'reply_complete'); resolve(); };
+      });
+    });
+    vi.spyOn(adapter, 'cancelTurn').mockImplementation(async () => { mine.finish(); });
+    vi.spyOn(adapter, 'stop').mockResolvedValue(undefined);
+    vi.spyOn(adapter, 'refreshQuota').mockImplementation(async () => mine.onQuota?.());
+    return adapter;
+  }, 1_000, () => records);
+
   const view = () => conversations.get(cwd) as ConversationSnapshot;
   const idOf = (alias: string) => view().room!.participants.find((each) => each.alias === alias)!.id;
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -33,22 +50,7 @@ describe('a message that waits for a limit to reset', () => {
     vi.useFakeTimers({ now: start });
     sent = [];
     agents = {};
-    conversations = new Conversations((name) => {
-      const label = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }[name as string]!;
-      const adapter = new AcpCliAdapter({ executable: '', args: [], label, contextSpaceMcp: false });
-      const mine = agents[label] = { adapter, finish: () => {} } as (typeof agents)[string];
-      vi.spyOn(adapter, 'start').mockImplementation(async () => { adapter.emit('session', `session-${label}`); });
-      vi.spyOn(adapter, 'send').mockImplementation((text) => {
-        sent.push([label, text]);
-        return new Promise<void>((resolve) => {
-          mine.finish = (failed) => { adapter.emit(failed ? 'turn_failed' : 'reply_complete'); resolve(); };
-        });
-      });
-      vi.spyOn(adapter, 'cancelTurn').mockImplementation(async () => { mine.finish(); });
-      vi.spyOn(adapter, 'stop').mockResolvedValue(undefined);
-      vi.spyOn(adapter, 'refreshQuota').mockImplementation(async () => mine.onQuota?.());
-      return adapter;
-    }, 1_000, () => records);
+    conversations = createConversations();
     id = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(view().status).toBe('ready'));
     conversations.joinParticipant(cwd, id, { agent: 'codex', contextScope: 'short' });
@@ -165,5 +167,161 @@ describe('a message that waits for a limit to reset', () => {
       const all = await Promise.all(files.map((name) => readFile(join(records, name), 'utf8')));
       expect(all.some((text) => text.includes(`"waitsUntil":${reset}`))).toBe(true);
     });
+  });
+
+  it('releases staggered resets independently without spinning inside the grace window', async () => {
+    conversations.joinParticipant(cwd, id, { agent: 'antigravity', contextScope: 'short' });
+    await vi.waitFor(() => expect(view().room!.participants.map(({ status }) => status)).toEqual(['ready', 'ready', 'ready']));
+    agents.Antigravity!.adapter.emit('limits', reached(reset + 30_000));
+    const codexRefresh = vi.mocked(agents.Codex!.adapter.refreshQuota!).mockClear();
+    const agyRefresh = vi.mocked(agents.Antigravity!.adapter.refreshQuota!).mockClear();
+
+    later('codex first', ['Codex'], 'q1');
+    later('agy second', ['Antigravity'], 'q2');
+
+    await pass(2 * HOUR + RESUME_GRACE_MS);
+    expect(sent).toEqual([['Codex', 'codex first']]);
+    expect(view().queue).toMatchObject([{ id: 'q2', text: 'agy second', waitsUntil: reset + 30_000 }]);
+    expect(codexRefresh).toHaveBeenCalledTimes(1);
+    expect(agyRefresh).toHaveBeenCalledTimes(0);
+
+    agents.Codex!.finish();
+    await pass(30_000);
+    expect(sent).toEqual([['Codex', 'codex first'], ['Antigravity', 'agy second']]);
+    expect(view().queue).toEqual([]);
+    expect(agyRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps split messages in FIFO order when the queue is paused, held, or already has a normal item', async () => {
+    conversations.send(cwd, id, 'work', { targetParticipantIds: [idOf('Claude')] });
+    conversations.enqueue(cwd, id, 'q0', 'earlier', { targetParticipantIds: [idOf('Claude')] });
+    await conversations.stopTurn(cwd, id, view().room!.participants[0]!.turnId!, idOf('Claude'));
+    expect(view().queuePaused).toBe(true);
+
+    later('split', ['Claude', 'Codex'], 'q1');
+    expect(sent).toEqual([['Claude', 'work']]);
+    expect(view().queue!.map(({ text, waitsUntil }) => [text, waitsUntil])).toEqual([
+      ['earlier', undefined],
+      ['split', undefined],
+      ['split', reset],
+    ]);
+
+    conversations.resumeQueue(cwd, id);
+    expect(sent).toEqual([['Claude', 'work'], ['Claude', 'earlier']]);
+    agents.Claude!.finish();
+    await pass(10);
+    expect(sent).toEqual([['Claude', 'work'], ['Claude', 'earlier'], ['Claude', 'split']]);
+    expect(view().queue).toMatchObject([{ text: 'split', waitsUntil: reset }]);
+  });
+
+  it('queues the free part of a split message while the queue is held', () => {
+    later('for later', ['Codex'], 'q0');
+    conversations.holdQueue(cwd, id, 'q0');
+    later('split while held', ['Claude', 'Codex'], 'q1');
+    expect(sent).toEqual([]);
+    expect(view().queue!.map(({ text, waitsUntil }) => [text, waitsUntil])).toEqual([
+      ['for later', reset],
+      ['split while held', undefined],
+      ['split while held', reset],
+    ]);
+  });
+
+  it('allows a split message at 9 waiting items when the free part goes right away', () => {
+    for (let i = 1; i <= 9; i += 1) later(`wait ${i}`, ['Codex'], `w${i}`);
+    later('split ready', ['Claude', 'Codex'], 'w10');
+    expect(sent).toEqual([['Claude', 'split ready']]);
+    expect(view().queue).toHaveLength(10);
+  });
+
+  it('pauses instead of auto-sending when a waiting message missed its reset', async () => {
+    later('stale', ['Codex']);
+    await pass(HOUR);
+    vi.setSystemTime(reset + 5 * HOUR);
+    await pass(30_000);
+    expect(sent).toEqual([]);
+    expect(view().queuePaused).toBe(true);
+    expect(view().queue).toMatchObject([{ id: 'q1', text: 'stale' }]);
+    expect(view().queue![0]!.waitsUntil).toBeUndefined();
+    expect(view().entries.some((entry) => entry.kind === 'notice' && entry.text.includes('missed its reset'))).toBe(true);
+
+    conversations.resumeQueue(cwd, id);
+    expect(sent).toEqual([['Codex', 'stale']]);
+  });
+
+  it('keeps waiting without pausing when a missed reset reports a new future limit on wake', async () => {
+    agents.Codex!.onQuota = () => agents.Codex!.adapter.emit('limits', reached(reset + 8 * HOUR, 'Weekly limit'));
+    later('deferred', ['Codex']);
+    vi.setSystemTime(reset + 5 * HOUR);
+    await pass(30_000);
+    expect(sent).toEqual([]);
+    expect(view().queuePaused).toBe(false);
+    expect(view().queue).toMatchObject([{ id: 'q1', text: 'deferred', waitsUntil: reset + 8 * HOUR }]);
+  });
+
+  it('sends a persisted waiting message at reset after reopening and resuming the same session before reset', async () => {
+    later('after reopen', ['Codex']);
+    await conversations.flush(cwd);
+    await conversations.dispose();
+
+    conversations = createConversations();
+    const codexId = idOf('Codex');
+    conversations.joinParticipant(cwd, id, {
+      agent: 'codex',
+      reconnectParticipantId: codexId,
+      resume: { sessionId: 'session-Codex', cwd },
+    });
+    await vi.waitFor(() => expect(view().room!.participants.find((each) => each.id === codexId)?.status).toBe('ready'));
+    expect(view().queuePaused).toBe(false);
+
+    await pass(2 * HOUR + RESUME_GRACE_MS);
+    expect(sent).toEqual([['Codex', 'after reopen']]);
+  });
+
+  it('pauses a persisted waiting message with a notice when reopened after missing its reset', async () => {
+    later('missed after reopen', ['Codex']);
+    await conversations.flush(cwd);
+    await conversations.dispose();
+
+    vi.setSystemTime(reset + 5 * HOUR);
+    conversations = createConversations();
+    const codexId = idOf('Codex');
+    conversations.joinParticipant(cwd, id, {
+      agent: 'codex',
+      reconnectParticipantId: codexId,
+      resume: { sessionId: 'session-Codex', cwd },
+    });
+    await vi.waitFor(() => expect(view().room!.participants.find((each) => each.id === codexId)?.status).toBe('ready'));
+    await pass(30_000);
+    expect(sent).toEqual([]);
+    expect(view().queuePaused).toBe(true);
+    expect(view().entries.some((entry) => entry.kind === 'notice' && entry.text.includes('missed its reset'))).toBe(true);
+  });
+
+  it('does not pause a waiting message for Codex when Claude reconnects without resuming', async () => {
+    later('for codex only', ['Codex']);
+    await conversations.flush(cwd);
+    await conversations.dispose();
+
+    conversations = createConversations();
+    const claudeId = idOf('Claude');
+    conversations.joinParticipant(cwd, id, {
+      agent: 'claude',
+      reconnectParticipantId: claudeId,
+    });
+    await vi.waitFor(() => expect(view().room!.participants.find((each) => each.id === claudeId)?.status).toBe('ready'));
+    expect(view().queuePaused).toBe(false);
+    expect(view().queue).toMatchObject([{ id: 'q1', text: 'for codex only', waitsUntil: reset }]);
+  });
+
+  it('stops waiting reset timers when the workspace ends without forgetting', async () => {
+    later('for later', ['Codex']);
+    const codexRefresh = vi.mocked(agents.Codex!.adapter.refreshQuota!).mockClear();
+    await conversations.endWorkspace(cwd, false);
+    const noticesBefore = view().entries.filter((entry) => entry.kind === 'notice').length;
+
+    await pass(2 * HOUR + RESUME_GRACE_MS + 30_000);
+    expect(sent).toEqual([]);
+    expect(codexRefresh).not.toHaveBeenCalled();
+    expect(view().entries.filter((entry) => entry.kind === 'notice')).toHaveLength(noticesBefore);
   });
 });

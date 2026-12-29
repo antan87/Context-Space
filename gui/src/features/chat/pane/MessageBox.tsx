@@ -66,7 +66,7 @@ export function MessageBox({ workspaceId, room, recipients, draft, availability,
             disabled={!connected || actions.stopPending || !stopTarget.canStop}
             onClick={() => void actions.stop(stopTarget.participant.id, stopTarget.turnId)} />
         )}
-        {!empty && !canSend && (canQueue || waits) && (!afterReset || sendsAt !== null) ? (
+        {!empty && !canSend && (canQueue || waits) && (!afterReset || waits) ? (
           <IconButton type="submit" size="sm" variant="outline" label={sendsAt === null ? 'Queue' : `Send at ${formatReset(sendsAt, now)}`} icon={<Clock className="size-3.5" aria-hidden="true" />}
             disabled={!canQueue || pending || !draft.hasMessage} />
         ) : (

@@ -653,7 +653,12 @@ export class Conversations {
         existing.lastRosterDigest = null;
         existing.selfHistoryRelayBeforeIndex = room.entries.length > 0 ? room.entries.length : undefined;
       }
-      if (room.queue.length > 0 && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
+      const affectedByReconnect = hasNextInQueue(room.queue)
+        || room.queue.some((item) => {
+          const targets = item.targetParticipantIds ?? room.queueTargets.get(item.id);
+          return !targets?.length || targets.includes(existing.id);
+        });
+      if (affectedByReconnect && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
         room.queuePaused = true;
         room.queuePausedByTurn = undefined;
       }
@@ -1287,6 +1292,10 @@ export class Conversations {
         clearTimeout(room.saveTimer);
         room.saveTimer = undefined;
       }
+      if (room.queueResetTimer) {
+        clearTimeout(room.queueResetTimer);
+        room.queueResetTimer = undefined;
+      }
       room.pendingSequence = null;
       for (const participant of room.participants.values()) this.markParticipantEnded(room, participant);
       this.publish(cwd, room);
@@ -1339,6 +1348,10 @@ export class Conversations {
   }
 
   private closeRoom(cwd: string, room: ConversationRoom): Promise<void> {
+    if (room.queueResetTimer) {
+      clearTimeout(room.queueResetTimer);
+      room.queueResetTimer = undefined;
+    }
     return Promise.all([...room.participants.values()].map((participant) => this.closeParticipant(cwd, participant)))
       .then(() => undefined);
   }
@@ -1349,6 +1362,10 @@ export class Conversations {
       if (room.saveTimer) {
         clearTimeout(room.saveTimer);
         room.saveTimer = undefined;
+      }
+      if (room.queueResetTimer) {
+        clearTimeout(room.queueResetTimer);
+        room.queueResetTimer = undefined;
       }
       if (room.limitResume) dropLimitResume(room, 'the app was closed');
       else if (!isAnswering(room)) continue;
