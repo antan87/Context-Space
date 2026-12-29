@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BoardReader } from './BoardReader.js';
@@ -22,19 +23,23 @@ describe('BoardReader header and forge names', () => {
 
     const htmlLarge = renderToStaticMarkup(
       createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(BoardReader, {
-          workspaceId: 'demo-ws',
-          target: docTarget,
-          request: 1,
-          layout: 'large',
-          onLayout: () => {},
-          covers: false,
-          width: 480,
-          onClose: () => {},
-          onOpenFile: () => {},
-        }),
+        MemoryRouter,
+        null,
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(BoardReader, {
+            workspaceId: 'demo-ws',
+            target: docTarget,
+            request: 1,
+            layout: 'large',
+            onLayout: () => {},
+            covers: false,
+            width: 480,
+            onClose: () => {},
+            onOpenFile: () => {},
+          }),
+        ),
       ),
     );
 
@@ -47,19 +52,23 @@ describe('BoardReader header and forge names', () => {
 
     const htmlSide = renderToStaticMarkup(
       createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(BoardReader, {
-          workspaceId: 'demo-ws',
-          target: docTarget,
-          request: 1,
-          layout: 'side',
-          onLayout: () => {},
-          covers: false,
-          width: 480,
-          onClose: () => {},
-          onOpenFile: () => {},
-        }),
+        MemoryRouter,
+        null,
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(BoardReader, {
+            workspaceId: 'demo-ws',
+            target: docTarget,
+            request: 1,
+            layout: 'side',
+            onLayout: () => {},
+            covers: false,
+            width: 480,
+            onClose: () => {},
+            onOpenFile: () => {},
+          }),
+        ),
       ),
     );
 
@@ -76,24 +85,28 @@ describe('BoardReader header and forge names', () => {
 
     const htmlWithNav = renderToStaticMarkup(
       createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(BoardReader, {
-          workspaceId: 'demo-ws',
-          target: docTarget,
-          request: 1,
-          layout: 'large',
-          onLayout: () => {},
-          covers: false,
-          width: 480,
-          onClose: () => {},
-          onOpenFile: () => {},
-          onNext: () => {},
-          onPrevious: () => {},
-          nextTitle: 'Next Doc',
-          previousTitle: 'Prev Doc',
-          indexInfo: { current: 2, total: 5 },
-        }),
+        MemoryRouter,
+        null,
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(BoardReader, {
+            workspaceId: 'demo-ws',
+            target: docTarget,
+            request: 1,
+            layout: 'large',
+            onLayout: () => {},
+            covers: false,
+            width: 480,
+            onClose: () => {},
+            onOpenFile: () => {},
+            onNext: () => {},
+            onPrevious: () => {},
+            nextTitle: 'Next Doc',
+            previousTitle: 'Prev Doc',
+            indexInfo: { current: 2, total: 5 },
+          }),
+        ),
       ),
     );
 

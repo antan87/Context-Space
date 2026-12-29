@@ -529,6 +529,16 @@ describe('view-routes', () => {
       expect(ESCAPE_MESSAGE).toBe('contextspace:escape');
     });
 
+    it('includes fit toggle and element picker annotation message handlers in FIT_SCRIPT', () => {
+      expect(FIT_SCRIPT).toContain('contextspace:wireframe:set-fit');
+      expect(FIT_SCRIPT).toContain('contextspace:wireframe:set-annotate');
+      expect(FIT_SCRIPT).toContain('contextspace:wireframe:element-picked');
+      expect(FIT_SCRIPT).toContain('contextspace:wireframe:annotate-cancelled');
+      expect(FIT_SCRIPT).toContain("parent.postMessage('contextspace:escape','*')");
+      // Verify FIT_SCRIPT parses as valid JavaScript.
+      expect(() => new Function(FIT_SCRIPT)).not.toThrow();
+    });
+
     it('injects FIT_SCRIPT into HTML responses when Sec-Fetch-Dest: iframe or frame=1 is set', async () => {
       const htmlContent = '<!doctype html><html><head><title>Test</title></head><body><h1>Hello</h1></body></html>';
       await fs.writeFile(path.join(tmpDir, 'page.html'), htmlContent);

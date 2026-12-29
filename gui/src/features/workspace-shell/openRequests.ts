@@ -369,3 +369,29 @@ export function showBoardOverview(workspace: string): number {
 export function useBoardOverviewRequest(workspace: string): OpenRequest<BoardOverviewRequest> | null {
   return useSyncExternalStore(boardOverviewRequests.subscribe, () => boardOverviewRequests.get(workspace), () => null);
 }
+
+/** Asks the workspace's in-app Browser panel to open a URL (a localhost session, /view/ wireframe, or web page). */
+export interface BrowserOpenRequest {
+  url: string;
+  title?: string;
+}
+export const browserRequests = createRequestStore<BrowserOpenRequest>();
+export function openInAppBrowser(workspace: string, request: BrowserOpenRequest): number {
+  return browserRequests.open(workspace, request);
+}
+export function useBrowserRequest(workspace: string): OpenRequest<BrowserOpenRequest> | null {
+  return useSyncExternalStore(browserRequests.subscribe, () => browserRequests.get(workspace), () => null);
+}
+
+/** Asks the Artifacts section to open a specific workspace or repository artifact in its reader. */
+export interface ArtifactOpenRequest {
+  path: string;
+  repo?: string;
+}
+export const artifactOpenRequests = createRequestStore<ArtifactOpenRequest>();
+export function openWorkspaceArtifact(workspace: string, request: ArtifactOpenRequest): number {
+  return artifactOpenRequests.open(workspace, request);
+}
+export function useArtifactOpenRequest(workspace: string): OpenRequest<ArtifactOpenRequest> | null {
+  return useSyncExternalStore(artifactOpenRequests.subscribe, () => artifactOpenRequests.get(workspace), () => null);
+}

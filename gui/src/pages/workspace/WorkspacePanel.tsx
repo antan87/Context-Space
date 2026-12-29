@@ -26,6 +26,7 @@ const loadingNotice = (text: string) => (
 );
 const BoardSection = loadWhenShown(() => import('../../features/board/BoardSection.js').then((module) => module.BoardSection), { loading: loadingNotice('Loading the board') });
 const DocumentsPage = loadWhenShown(() => import('../../features/documents/DocumentsPage.js').then((module) => module.DocumentsPage), { loading: loadingNotice('Loading artifacts') });
+const BrowserView = loadWhenShown(() => import('../../features/browser/BrowserView.js').then((module) => module.BrowserView), { loading: loadingNotice('Loading browser') });
 
 // Per workspace, the sections already opened. Module scope keeps them across route changes in a session.
 const openedByWorkspace = new Map<string, Set<WorkspaceSection>>();
@@ -59,8 +60,8 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
   const opened = sectionsOpened(id, section);
   const label = archived && section === 'overview' ? ARCHIVED_RECORD_LABEL : SECTION_LABELS[section];
   const Title = section === 'overview' ? 'h2' : 'p';
-  // The Board and the Artifacts fill the panel and carry the buttons in their own toolbar, so no row is spent on a title.
-  const fills = section === 'board' || section === 'documents';
+  // The Board, Artifacts, and Browser fill the panel and carry the buttons in their own toolbar, so no row is spent on a title.
+  const fills = section === 'board' || section === 'documents' || section === 'browser';
   const filling = {
     workspaceId: id, workspacePath: workspace.workspacePath, workspaceName: workspace.name,
     panelActions: actions, readOnly: archived, askInCLI: archived ? undefined : ask.askAbout,
@@ -90,6 +91,12 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
         <div role="region" aria-label={SECTION_LABELS.documents} hidden={section !== 'documents'}
           className={cn('min-h-0 flex-1', section === 'documents' && 'flex flex-col')}>
           <DocumentsPage key={id} {...filling} active={section === 'documents'} />
+        </div>
+      )}
+      {opened.has('browser') && (
+        <div role="region" aria-label={SECTION_LABELS.browser} hidden={section !== 'browser'}
+          className={cn('min-h-0 flex-1', section === 'browser' && 'flex flex-col')}>
+          <BrowserView key={id} workspaceId={id} active={section === 'browser'} panelActions={actions} askInCLI={filling.askInCLI} />
         </div>
       )}
       <div hidden={fills} className="min-h-0 flex-1 overflow-y-auto">

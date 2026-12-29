@@ -10,7 +10,7 @@ export interface PreviewAnswer {
   updatedAt: number;
 }
 
-export const isBinaryKind = (kind: DocumentCatalogKind) => kind === 'image' || kind === 'pdf' || kind === 'download';
+export const isBinaryKind = (kind: DocumentCatalogKind) => kind === 'image' || kind === 'video' || kind === 'pdf' || kind === 'download';
 
 /** What the reader draws. `claude` is given for the AI's instructions, which CLAUDE.md adds to: both are shown as one. */
 export function readerPreview({ path, kind, item, answer, claude }: {

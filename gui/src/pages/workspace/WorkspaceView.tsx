@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { GoToFileDialog } from '../../features/go-to-file/index.js';
 import { workspaceTitle } from '../../features/overview/workspaceTitle.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';
-import { boardOverviewRequests, useCodeWindowOpen } from '../../features/workspace-shell/openRequests.js';
+import { HeaderPins } from '../../features/workspace-shell/HeaderPins.js';
+import { boardOverviewRequests, openInAppBrowser, openWorkspaceArtifact, useCodeWindowOpen } from '../../features/workspace-shell/openRequests.js';
 import { useAddRepo } from '../../features/workspace-shell/useAddRepo.js';
 import type { RememberBoardPlace } from '../../features/workspace-shell/useWorkspacePlaces.js';
 import { PageLookingIcon } from '../../app/OnlyLooking.js';
@@ -98,6 +99,21 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
         verification={checks.header}
         showProgressInCompact={section === 'overview'}
         showVerificationLabel={section === 'overview'}
+        middle={!archived && (
+          <HeaderPins
+            workspaceId={id}
+            activeSection={section}
+            onOpenSession={(url, label) => {
+              openInAppBrowser(id, { url, title: label });
+              onSection('browser');
+            }}
+            onOpenArtifact={(path, repo) => {
+              openWorkspaceArtifact(id, { path, repo });
+              onSection('documents');
+            }}
+            onCiteInChat={(citation) => void ask.askInChat(citation)}
+          />
+        )}
         actions={!archived && <>
           <OpenInEditor workspaceId={id} showToast={showToast} />
           <DockSecondWorkspace workspaceId={id} workspaces={workspaces} titleOf={titleOf} />

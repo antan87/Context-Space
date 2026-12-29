@@ -2,6 +2,7 @@ import { useContext, useId, useState, type MouseEvent } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import { PanelRightOpen, type LucideIcon } from 'lucide-react';
 
+import { HtmlThumbnail } from '../../../components/HtmlThumbnail.js';
 import { Button, CardFrame, CARD_BRICK as BRICK, CARD_FOCUS, KIND_ICON, KindLabel } from '../../../design/index.js';
 import { cn } from '../../../lib/utils.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, firstControl, pictureSrc } from '../boardActions.js';
@@ -165,7 +166,9 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
               src={pictureSrc(actions, data.path)} alt={imageAlt({ title: data.title, description: data.text, path: data.path })}
               loading="lazy" decoding="async" draggable={false} onError={() => setBrokenPath(data.path)} className="size-full object-cover"
             />
-            : <div className="flex size-full flex-col items-center justify-center gap-0.5 bg-muted px-1 text-center text-foreground">
+            : data.fileType === 'html' && actions
+              ? <HtmlThumbnail workspaceId={actions.workspaceId} path={data.path} repo={data.repo?.name} className="size-full" />
+              : <div className="flex size-full flex-col items-center justify-center gap-0.5 bg-muted px-1 text-center text-foreground">
               <Icon aria-hidden="true" className="size-6 text-muted-foreground" />
               <span className="text-[12.5px] font-medium leading-4">{FILE_LABEL[data.fileType]}</span>
               <span className="sr-only">{data.path}</span>
@@ -205,7 +208,9 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
             Double-click to enlarge
           </span>
         </>
-        : <FileKind type={data.fileType} path={data.path} />}
+        : data.fileType === 'html' && actions
+          ? <HtmlThumbnail workspaceId={actions.workspaceId} path={data.path} repo={data.repo?.name} className="size-full" />
+          : <FileKind type={data.fileType} path={data.path} />}
     </div>
     {data.text && <CardText ref={textRef} text={data.text} cut={textCut} className="mt-1 line-clamp-2 shrink-0 text-xs leading-[16px]" />}
     <div className="mt-auto" />

@@ -78,17 +78,18 @@ export function useFileUploads(workspaceId: string, onSaved: (draftKey: string, 
 }
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+const VIDEO = /\.(?:mp4|webm|mov|m4v|ogv)$/i;
 const PAGE = /\.html?$/i;
 const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Fenced and inline code: a picture written there is shown as code. */
 const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
 const LINKED = /(!?)\[[^\]]*\]\((?:<([^<>\n]+)>|((?:[^()<>\s]|\([^()\s]*\))+))/g;
-const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|html?|pdf|csv|docx|xlsx|pptx)$/i;
+const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|mp4|webm|mov|m4v|ogv|html?|pdf|csv|docx|xlsx|pptx)$/i;
 
 export interface MadeFile {
   path: string;
   name: string;
-  kind: 'picture' | 'page' | 'document';
+  kind: 'picture' | 'video' | 'page' | 'document';
   /** The repository of the workspace it is in. */
   repo?: string;
   /** The entry that wrote or named it last, so a page that is written again is loaded again. */
@@ -122,8 +123,12 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
       if (embedded.has(path)) continue;
       const repo = repoOf(path);
       const file: MadeFile = {
-        path, name: path.split('/').pop()!, kind: PICTURE.test(path) ? 'picture' : PAGE.test(path) ? 'page' : 'document',
-        entry, ...(repo ? { repo } : {}), ...(named ? { named } : {}),
+        path,
+        name: path.split('/').pop()!,
+        kind: PICTURE.test(path) ? 'picture' : VIDEO.test(path) ? 'video' : PAGE.test(path) ? 'page' : 'document',
+        entry,
+        ...(repo ? { repo } : {}),
+        ...(named ? { named } : {}),
       };
       byEntry.set(entry, [...(byEntry.get(entry) ?? []), file]);
       if (file.kind === 'page') newestPage.set(path, file);
@@ -138,7 +143,7 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
         const target = classifyMarkdownLink((bracketed ?? plain)!, { workspaceRoot });
         if (target.kind !== 'workspace-file') continue;
         if (shows) embedded.add(target.path);
-        else if (PICTURE.test(target.path) || PAGE.test(target.path)) {
+        else if (PICTURE.test(target.path) || VIDEO.test(target.path) || PAGE.test(target.path)) {
           // The newest reply that links to it, unless this turn wrote it.
           const known = turn.get(target.path);
           if (!known || known.named) turn.set(target.path, { entry: index, named: true });

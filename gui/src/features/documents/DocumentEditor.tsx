@@ -14,7 +14,29 @@ import {
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { cn } from '../../lib/utils.js';
 import { DocumentPreview, type DocumentKind } from '../work-guidance/DocumentPreview.js';
+import { FIT_SCRIPT } from '../work-guidance/previewPolicy.js';
 import type { DocumentConflictDetails } from './documentMutations.js';
+
+/** Inserts FIT_SCRIPT after <head>, <html>, <!doctype>, or at offset 0 for live sandboxed HTML editing previews. */
+export function injectFitScript(html: string): string {
+  const tag = `<script>${FIT_SCRIPT}</script>`;
+  const headMatch = html.match(/<head\b[^>]*>/i);
+  if (headMatch && headMatch.index !== undefined) {
+    const pos = headMatch.index + headMatch[0].length;
+    return html.slice(0, pos) + tag + html.slice(pos);
+  }
+  const htmlMatch = html.match(/<html\b[^>]*>/i);
+  if (htmlMatch && htmlMatch.index !== undefined) {
+    const pos = htmlMatch.index + htmlMatch[0].length;
+    return html.slice(0, pos) + tag + html.slice(pos);
+  }
+  const doctypeMatch = html.match(/<!doctype\b[^>]*>/i);
+  if (doctypeMatch && doctypeMatch.index !== undefined) {
+    const pos = doctypeMatch.index + doctypeMatch[0].length;
+    return html.slice(0, pos) + tag + html.slice(pos);
+  }
+  return tag + html;
+}
 
 export interface DocumentEditorProps {
   docPath: string;
@@ -258,16 +280,29 @@ export function DocumentEditor({
         ) : (
           <div
             data-testid="document-editor-preview"
-            className="min-h-[240px] flex-1 overflow-auto rounded-lg border border-border bg-background p-4"
+            className={cn(
+              'min-h-[240px] flex-1 overflow-auto rounded-lg border border-border bg-background',
+              kind === 'html' && value.trim() ? 'flex flex-col p-0 overflow-hidden' : 'p-4',
+            )}
           >
             {value.trim() ? (
-              <DocumentPreview
-                preview={previewData}
-                fileUrl={fileUrl}
-                raw={false}
-                trusted
-                links={links}
-              />
+              kind === 'html' ? (
+                <iframe
+                  title={`Preview of ${docPath}`}
+                  sandbox="allow-scripts allow-forms allow-modals"
+                  referrerPolicy="no-referrer"
+                  srcDoc={injectFitScript(value)}
+                  className="min-h-[320px] w-full flex-1 border-0 bg-white"
+                />
+              ) : (
+                <DocumentPreview
+                  preview={previewData}
+                  fileUrl={fileUrl}
+                  raw={false}
+                  trusted
+                  links={links}
+                />
+              )
             ) : (
               <p className="text-sm text-muted-foreground">Nothing to preview yet.</p>
             )}

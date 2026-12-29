@@ -18,6 +18,7 @@ export const DESTINATIONS = {
   plan: { sectionLabel: 'Plan', job: 'See progress, find a step and open its conversation or evidence', home: 'Menu → Plan', live: false },
   board: { sectionLabel: 'Board', job: 'Explore the plan on a canvas and return to the same step', home: 'Plan → Open the Board', live: false },
   documents: { sectionLabel: ARTIFACTS_LABEL, job: 'Find artifacts by step, see provenance and versions, upload, edit drafts and recover conflicts', home: 'Menu → Artifacts', live: true },
+  browser: { sectionLabel: 'Browser', job: 'Preview running local apps, wireframes and web pages beside the chat', home: 'Menu → Browser', live: true },
   skills: { sectionLabel: 'Skills', job: 'Read workspace skills and lessons, toggle skills and add a skill', home: 'Menu → Skills', live: true },
   changes: { sectionLabel: 'Review', job: 'Inspect changes, commits and files, keep notes and finish work with their return paths', home: 'Review → Code', live: false },
   sessions: { sectionLabel: 'Session history', job: 'Browse history, search transcripts, inspect usage and resume the CLI', home: 'Find → Session history, also via the terminal shortcut', live: false },
@@ -110,6 +111,6 @@ export function shownSection(pathname: string, archived: boolean): WorkspaceSect
 }
 
 /** The menu opens today's working surfaces while their final layouts are built. */
-export function workspaceMenuPath(branch: string, entry: 'chat' | 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'sessions' | 'pulls'): string {
+export function workspaceMenuPath(branch: string, entry: 'chat' | 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'sessions' | 'pulls'): string {
   return `/workspaces/${encodeURIComponent(branch)}/${entry === 'plan' ? 'board' : entry}`;
 }

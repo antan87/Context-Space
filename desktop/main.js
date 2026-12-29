@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { createInterface } from 'node:readline';
 import updaterPackage from 'electron-updater';
+import { createBrowserViewController } from './lib/browser-view.js';
 import { buildContextMenuTemplate } from './lib/context-menu.js';
 import { draftsReply } from './lib/conversation-drafts.js';
 import { externalLinkTarget, isAppShellNavigation, isTrustedIpcEvent } from './lib/security.js';
@@ -47,6 +48,11 @@ let mainWindow;
 let backendProcess;
 let assignedPort = 0;
 let readyTimer = null;
+const browserController = createBrowserViewController({
+  getMainWindow: () => mainWindow,
+  getAssignedPort: () => assignedPort,
+  diag,
+});
 // True once we are deliberately tearing the app down (window closed / before-quit),
 // so the backend 'exit' handler can tell our own kill apart from an unexpected
 // backend exit.
@@ -142,6 +148,45 @@ function registerDraftIpc() {
       ? draftsReply(app.getPath('userData'), kind, workspace, changes,
         (code) => diag(`[desktop] Drafts: ${code}`), recoveries)
       : null;
+  });
+}
+
+function registerBrowserIpc() {
+  ipcMain.handle('browser:navigate', (event, workspaceId, url) => {
+    assertTrustedIpcEvent(event);
+    return browserController.navigate(workspaceId, url);
+  });
+  ipcMain.handle('browser:set-bounds', (event, workspaceId, bounds, visible) => {
+    assertTrustedIpcEvent(event);
+    return browserController.setBounds(workspaceId, bounds, Boolean(visible));
+  });
+  ipcMain.handle('browser:back', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.goBack(workspaceId);
+  });
+  ipcMain.handle('browser:forward', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.goForward(workspaceId);
+  });
+  ipcMain.handle('browser:reload', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.reload(workspaceId);
+  });
+  ipcMain.handle('browser:stop', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.stop(workspaceId);
+  });
+  ipcMain.handle('browser:toggle-devtools', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.toggleDevTools(workspaceId);
+  });
+  ipcMain.handle('browser:get-state', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.getState(workspaceId);
+  });
+  ipcMain.handle('browser:destroy', (event, workspaceId) => {
+    assertTrustedIpcEvent(event);
+    return browserController.destroy(workspaceId);
   });
 }
 
@@ -477,6 +522,7 @@ async function createWindow() {
 // CI teardown) hanging. Synchronous so it completes before the app exits.
 function stopBackend() {
   appQuitting = true;
+  browserController.destroyAll();
   if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
   const child = backendProcess;
   backendProcess = null;
@@ -494,6 +540,7 @@ function stopBackend() {
 app.whenReady().then(() => {
   registerDialogIpc();
   registerDraftIpc();
+  registerBrowserIpc();
   configureAutoUpdater();
   void createWindow();
 });

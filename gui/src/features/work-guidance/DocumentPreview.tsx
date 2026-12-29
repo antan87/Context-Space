@@ -12,7 +12,7 @@ import {
   type HeadAssets,
 } from './previewPolicy.js';
 
-export type DocumentKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
+export type DocumentKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'video' | 'download';
 export interface DocumentPreviewData {
   name: string;
   title?: string;
@@ -133,6 +133,13 @@ export function DocumentPreview({ preview, fileUrl, raw, expanded = false, fillF
             !onImageClick && 'cursor-default',
           )}
         />
+      </div>
+    );
+  }
+  if (preview.kind === 'video') {
+    return (
+      <div className={cn('flex items-center justify-center rounded-card border border-border bg-black overflow-hidden', expanded && 'h-full flex-1')}>
+        <video src={fileUrl} controls preload="metadata" playsInline className={cn('w-full', expanded ? 'max-h-full' : 'max-h-[65vh]')} />
       </div>
     );
   }

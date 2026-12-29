@@ -2,6 +2,7 @@ import { type LineRange, type LineNote } from './lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import {
   Check,
   ChevronLeft,
@@ -15,6 +16,7 @@ import {
   Minimize2,
   MoreHorizontal,
   PanelRight,
+  Pin,
   SquareArrowOutUpRight,
   Terminal,
   X,
@@ -40,8 +42,12 @@ import { documentFileUrl, type ReaderTarget } from './boardActions.js';
 import { isPicturePath } from './boardLayout.js';
 import { LARGE_DOCUMENT_WINDOW, LARGE_WINDOW, type ReaderLayout } from './boardReaderLayout.js';
 import { ReaderPage } from './ReaderPage.js';
+import { VideoReviewer } from '../video/VideoReviewer.js';
+import { isVideoPath } from '../video/videoTime.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { findOpenerTarget, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
+import { workspaceMenuPath } from '../workspace-shell/destinations.js';
+import { findOpenerTarget, openInAppBrowser, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
+import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
 import { useDockRect } from '../chat/dockPlacement.js';
 
 /** How many frames the reader keeps trying to take the keyboard: something that is closing (a dialog) may hold it back for a moment. */
@@ -117,6 +123,8 @@ export function BoardReader({
   readOnly?: boolean;
 }) {
   const codeOpen = useCodeWindowOpen(workspaceId);
+  const navigate = useNavigate();
+  const pins = useWorkspacePins(workspaceId);
   const title = useRef<HTMLHeadingElement>(null);
   /** What the reader is drawn in, directly in the section's row: the dimmed board behind the window, or nothing when docked. */
   const panel = useRef<HTMLDivElement>(null);
@@ -141,6 +149,7 @@ export function BoardReader({
   const documentWindow = !isKnowledge && (Boolean(source) || !isPicturePath(path));
   const largeWindow = documentWindow ? LARGE_DOCUMENT_WINDOW : LARGE_WINDOW;
   const isHtml = !source && !isKnowledge && (path.toLowerCase().endsWith('.html') || path.toLowerCase().endsWith('.htm'));
+  const isVideo = !source && !isKnowledge && isVideoPath(path);
   const [viewLink, setViewLink] = useState<{ open: string; url: string } | null>(null);
   const activeViewUrl = viewLink?.open === open ? viewLink.url : null;
   const handleViewUrlReady = useCallback((url: string) => {
@@ -152,7 +161,7 @@ export function BoardReader({
     queryFn: async ({ signal }): Promise<DocumentPreviewData> => {
       const base = `/api/workspace/${encodeURIComponent(workspaceId)}`;
       if (!source) {
-        const metaParam = isHtml ? '&meta=1' : '';
+        const metaParam = isHtml || isVideo ? '&meta=1' : '';
         return apiFetch<DocumentPreviewData>(
           `${base}/documents/preview?name=${encodeURIComponent(path)}${metaParam}${repo ? `&repo=${encodeURIComponent(repo.name)}` : ''}`,
           { signal },
@@ -182,7 +191,7 @@ export function BoardReader({
   const lineNotes = useQuery({
     queryKey: ['line-notes', workspaceId],
     queryFn: () => apiFetch<{ notes: LineNote[] }>(`/api/workspace/${encodeURIComponent(workspaceId)}/line-notes`),
-    enabled: active && !isHtml && !isKnowledge,
+    enabled: active && !isHtml && !isVideo && !isKnowledge,
     refetchInterval: active ? 5000 : false,
   });
   const notes = preview.isError ? [] : lineNotes.data?.notes?.filter(n => n.path === path && (n.repo ?? '') === (repo?.name ?? '')) ?? [];
@@ -665,6 +674,23 @@ export function BoardReader({
               <span>Copy picture</span>
             </button>
           )}
+          {!readOnly && isVideo && (
+            <button
+              type="button"
+              onClick={() => toggleArtifactPin(workspaceId, {
+                path,
+                repo: repo?.name,
+                label: path.split('/').pop() || path,
+                fileKind: 'video',
+              })}
+              aria-pressed={pins.some((pin) => pin.kind === 'artifact' && pin.path === path && (pin.repo || undefined) === (repo?.name || undefined))}
+              aria-label={pins.some((pin) => pin.kind === 'artifact' && pin.path === path && (pin.repo || undefined) === (repo?.name || undefined)) ? 'Unpin from workspace header' : 'Pin to workspace header'}
+              title={pins.some((pin) => pin.kind === 'artifact' && pin.path === path && (pin.repo || undefined) === (repo?.name || undefined)) ? 'Unpin from workspace header' : 'Pin to workspace header'}
+              className={cn(quiet, pins.some((pin) => pin.kind === 'artifact' && pin.path === path && (pin.repo || undefined) === (repo?.name || undefined)) && 'text-primary')}
+            >
+              <Pin className="size-4" aria-hidden="true" />
+            </button>
+          )}
           {onAskInCLI && (
             <button
               type="button"
@@ -733,7 +759,7 @@ export function BoardReader({
                     <MenuItem
                       render={
                         <a
-                          href={isHtml && activeViewUrl ? `${activeViewUrl}?download=1` : `${fileUrl}&download=1`}
+                          href={(isHtml || isVideo) && activeViewUrl ? `${activeViewUrl}?download=1` : `${fileUrl}&download=1`}
                           download={path.split('/').pop()}
                         />
                       }
@@ -829,6 +855,27 @@ export function BoardReader({
               repo={repo?.name}
               raw={raw}
               onViewUrlReady={handleViewUrlReady}
+              onAskInCLI={!readOnly && onAskInCLI ? (text) => onAskInCLI({ line: text, preserveFocus: false }) : undefined}
+              onOpenInBrowser={!readOnly ? (url, label) => {
+                openInAppBrowser(workspaceId, { url, title: label });
+                navigate(workspaceMenuPath(workspaceId, 'browser'));
+              } : undefined}
+              pinned={pins.some((pin) => pin.kind === 'artifact' && pin.path === path && (pin.repo || undefined) === (repo?.name || undefined))}
+              onTogglePin={!readOnly ? () => toggleArtifactPin(workspaceId, {
+                path,
+                repo: repo?.name,
+                label: path.split('/').pop() || path,
+                fileKind: 'html',
+              }) : undefined}
+            />
+          ) : isVideo ? (
+            <VideoReviewer
+              key={open}
+              workspaceId={workspaceId}
+              path={path}
+              repo={repo?.name}
+              onViewUrlReady={handleViewUrlReady}
+              onAskInCLI={!readOnly && onAskInCLI ? (text) => onAskInCLI({ line: text, preserveFocus: false }) : undefined}
             />
           ) : (
             <DiagramFixContext value={fixDiagram}>
