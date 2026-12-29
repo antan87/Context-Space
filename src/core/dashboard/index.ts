@@ -373,8 +373,13 @@ export class Dashboards {
 
   /** A damaged file is an error and not an empty list: the next save would otherwise throw every key away. */
   private async readConnections(): Promise<SavedConnection[]> {
-    const value = await readJsonFile(this.connectionsPath);
-    return value === undefined ? [] : connectionsFile.parse(value).connections;
+    try {
+      const value = await readJsonFile(this.connectionsPath);
+      return value === undefined ? [] : connectionsFile.parse(value).connections;
+    } catch {
+      // The reason is left out: a JSON error quotes the file, and the file holds keys.
+      throw new Error(`Your saved connections cannot be read. Repair or move this file: ${this.connectionsPath}`);
+    }
   }
   private async writeConnections(connections: SavedConnection[]): Promise<void> {
     await fs.mkdir(this.home, { recursive: true, mode: 0o700 });

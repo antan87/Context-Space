@@ -119,9 +119,11 @@ describe('connections', () => {
   it('does not overwrite a damaged file of connections', async () => {
     await connect();
     const file = path.join(home, 'dashboard/connections.json');
-    await fs.writeFile(file, '{"version":1,"conn');
-    await expect(boards.saveConnection(input)).rejects.toThrow();
-    expect(await fs.readFile(file, 'utf8')).toBe('{"version":1,"conn');
+    await fs.writeFile(file, `{"key":"${KEY}`);
+    const error = await boards.saveConnection(input).then(() => null, (e: Error) => e);
+    expect(error!.message).toContain('cannot be read');
+    expect(error!.message).not.toContain(KEY);
+    expect(await fs.readFile(file, 'utf8')).toBe(`{"key":"${KEY}`);
   });
   it('keeps both of two connections saved at once', async () => {
     await Promise.all([boards.saveConnection(input), boards.saveConnection({ ...input, name: 'Other' })]);
@@ -196,6 +198,11 @@ describe('widgets', () => {
       await fs.symlink(home, path.join(other, 'dashboard'));
       await expect(boards.saveWidget(other, widget)).rejects.toThrow('Linked');
     }
+  });
+  it('takes a formula as long as the editor allows', async () => {
+    const formula = 'errors + '.repeat(55) + '1';
+    expect(formula.length).toBeGreaterThan(300);
+    await expect(boards.saveWidget(work, { ...widget, draw: { kind: 'bars', formula } })).resolves.toBeTruthy();
   });
   it('gives a second widget with the same title its own file', async () => {
     const first = await boards.saveWidget(work, widget); const second = await boards.saveWidget(work, widget);

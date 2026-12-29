@@ -31,7 +31,7 @@ const widgetFields = {
     kind: z.enum(['number', 'line', 'bars', 'table']),
     label: columnName.optional(),
     value: columnName.optional(),
-    formula: words(300).optional(),
+    formula: words(500).optional(),
     unit: z.string().max(20).optional(),
   }),
 };
