@@ -13,7 +13,7 @@ import { refreshWorkspace } from './refresh.js';
 import { acquireLock, type ReleaseLock } from '../utils/locks.js';
 import { detectDefaultBranch, isValidBranchName } from '../utils/git.js';
 import { isInPlace } from '../utils/feature.js';
-import type { Feature, IsolatedRepoInfo } from '../types.js';
+import type { IsolatedRepoInfo } from '../types.js';
 import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import type { IsolateRepoResult, IsolationPlan } from '../shared/delivery.js';
 export type { IsolateRepoResult, IsolationPlan } from '../shared/delivery.js';

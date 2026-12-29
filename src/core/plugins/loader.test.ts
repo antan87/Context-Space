@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { loadPlugins } from './loader.js';
 import { getStorageProvider } from '../adapters/registry.js';
-import type { StoragePort } from '../ports/storage.js';
 
 const tempDirs: string[] = [];
 

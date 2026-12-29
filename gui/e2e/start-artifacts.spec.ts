@@ -172,32 +172,37 @@ test('a reload loses no artifact, neither while the workspace is created nor aft
   await expect(problem).toHaveCount(0);
 });
 
-test('the menu shows the first 30 other workspaces and the rest on request', async ({ page }, testInfo) => {
+test('the menu folds older workspaces and shows the first 30 on request', async ({ page }, testInfo) => {
   await page.goto('/#/workspaces/w1/overview');
   const menu = await openWorkspaceMenu(page);
-  const others = menu.getByRole('region', { name: 'Other workspaces' });
-  await expect(others.getByRole('link')).toHaveCount(30);
+  const list = menu.getByRole('region', { name: 'Workspaces' });
+  await expect(list.getByRole('link')).toHaveCount(0);
+  await list.getByRole('button', { name: /Other workspaces/ }).click();
+  await expect(list.getByRole('link')).toHaveCount(30);
   await page.screenshot({ path: testInfo.outputPath('menu.png') });
-  await others.getByRole('button', { name: 'Show 30 more' }).click();
-  await expect(others.getByRole('link')).toHaveCount(60);
+  await list.getByRole('button', { name: 'Show 30 more' }).click();
+  await expect(list.getByRole('link')).toHaveCount(60);
 });
 
 test('"Show more" adds rows also when many workspaces work, and a list that could not be checked says so', async ({ page }) => {
   let broken = false;
-  // The other 95: the first 40 work, the rest have nothing to say.
+  // 40 of the 96 active workspaces work; the remaining 56 fold under Other workspaces.
   await page.route('**/api/conversations/summaries?*', (route) => broken ? route.fulfill({ status: 500, json: { error: 'No' } }) : route.fulfill({
     json: Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`w${index + 2}`, { id: 'c', title: 'c', agent: 'Claude', status: 'working' }])),
   }));
   await page.goto('/#/workspaces/w1/overview');
-  let others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
-  await expect(others.getByRole('link')).toHaveCount(70);
-  await others.getByRole('button', { name: 'Show 25 more' }).click();
-  await expect(others.getByRole('link')).toHaveCount(95);
-  await expect(others.getByText('Could not check what the workspaces do')).toHaveCount(0);
+  let list = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  await expect(list.getByRole('link')).toHaveCount(40);
+  await list.getByRole('button', { name: /Other workspaces/ }).click();
+  await expect(list.getByRole('link')).toHaveCount(70);
+  await list.getByRole('button', { name: 'Show 26 more' }).click();
+  await expect(list.getByRole('link')).toHaveCount(96);
+  await expect(list.getByText('Could not check what the workspaces do')).toHaveCount(0);
 
   broken = true;
   await page.reload();
-  others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
-  await expect(others.getByText('Could not check what the workspaces do')).toBeVisible();
-  await expect(others.getByRole('link')).toHaveCount(30);
+  list = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Workspaces' });
+  await expect(list.getByText('Could not check what the workspaces do')).toBeVisible();
+  await expect(list.getByRole('button', { name: /Other workspaces/ })).toHaveCount(0);
+  await expect(list.getByRole('link')).toHaveCount(30);
 });

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { asksToShip } from '../../../src/agent/asks-to-ship.js';
 import { waitingPrompts, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js';
@@ -91,4 +92,23 @@ export function waitingWork(
     }
   }
   return items.sort((a, b) => (a.at || Infinity) - (b.at || Infinity));
+}
+
+export interface WaitsFor {
+  /** Since when the first of them waits (ms), 0 when that is not known. */
+  since: number;
+  /** The question to show for the workspace: one to push, merge or release before any other. */
+  asks?: string;
+}
+
+/** What waits in each workspace, by branch. As text, so that it stays the same while a chat in it writes. */
+export function waitsText(items: readonly WaitingItem[]): string {
+  const waits: Record<string, WaitsFor> = {};
+  for (const item of items) {
+    const known = waits[item.branch] ??= { since: item.at };
+    // A command or a sign-in has its own icon, and its text only names the kind.
+    if (item.kind === 'conversation' && item.prompt.kind !== 'question') continue;
+    if (known.asks === undefined || (asksToShip(item.text) && !asksToShip(known.asks))) known.asks = item.text;
+  }
+  return JSON.stringify(waits);
 }

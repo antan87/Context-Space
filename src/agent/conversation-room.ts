@@ -108,6 +108,8 @@ export interface ParticipantSession {
     rosterDigest: string | null;
     replyStart: number;
   };
+  /** When an exact quota reply last stopped this participant, so post-turn quota probes do not clear `status: 'reached'`. */
+  quotaReplyReachedAt?: number;
 }
 
 interface PendingTurnSequence {
@@ -170,6 +172,8 @@ export interface ConversationRoom {
   /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
   queueTargets: Map<string, string[]>;
   settledQueueIds: Set<string>;
+  /** Looks again whether the limit that queued messages wait for has reset. */
+  queueResetTimer?: ReturnType<typeof setTimeout>;
   queueAfterStopTurnIds: Set<string>;
   pendingSequence: PendingTurnSequence | null;
   /** One warning per file and pair of turns, not one per edit. */
@@ -251,6 +255,8 @@ export function appendEntry(
     ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
     ...(meta.targetParticipantIds ? { targetParticipantIds: meta.targetParticipantIds } : {}),
     ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
+    ...(meta.exchangeId ? { exchangeId: meta.exchangeId } : {}),
+    ...(meta.handover ? { handover: meta.handover } : {}),
   };
   const turn = meta.participantId ? room.participants.get(meta.participantId)?.inFlightTurn : undefined;
   if (turn && !turn.userEntryId && !room.entryMeta.slice(turn.replyStart).some((other) => other.ownTurn && other.participantId === meta.participantId)) {

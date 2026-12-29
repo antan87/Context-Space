@@ -497,5 +497,13 @@ describe('workspace-file-stream', () => {
       await expect(openScopedViewFile(tmpDir, ['swapped.html'])).rejects.toThrow(ViewNotFoundError);
       spy.mockRestore();
     });
+
+    it('allows video extensions (.mp4, .webm, .mov, .m4v, .ogv) with matching MIME types', () => {
+      expect(viewMimeType('demo.mp4')).toBe('video/mp4');
+      expect(viewMimeType('clip.webm')).toBe('video/webm');
+      expect(viewMimeType('capture.mov')).toBe('video/quicktime');
+      expect(viewMimeType('promo.m4v')).toBe('video/mp4');
+      expect(viewMimeType('tour.ogv')).toBe('video/ogg');
+    });
   });
 });

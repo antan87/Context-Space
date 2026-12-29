@@ -17,7 +17,7 @@ const defaultRepoRoot = path.resolve(desktopDir, '..');
 const stageMarker = '.contextspace-backend-stage';
 const stageMarkerContents = 'ContextSpace backend stage\n';
 
-const defaultRun = (cmd, cwd) => execSync(cmd, { cwd, stdio: 'inherit', shell: true });
+const defaultRun = (cmd, cwd) => execSync(cmd, { cwd, stdio: 'inherit' });
 
 function isWithin(parent, child) {
   const relative = path.relative(parent, child);

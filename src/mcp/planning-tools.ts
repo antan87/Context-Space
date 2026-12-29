@@ -4,6 +4,7 @@ import {
 } from '../core/plan/work-guidance-schemas.js';
 import { planBatchSchema } from '../core/plan/plan-batch-schema.js';
 import { MARKS_HELP } from '../core/workspace-db/index.js';
+import { mcpActorName } from './actor.js';
 import type { NexusFlowTool } from './tools.js';
 
 /** Publish and validate the same input contract used by the core mutations. */
@@ -63,12 +64,8 @@ export const planTools: NexusFlowTool[] = [
     'Apply an atomic batch of plan and Board ops on a moved workspace. Send the ids, revision and dbId from read_plan, and item or card revs for edits. A refused batch reports the current revision and every refused op. Pass a unique requestId and resend it with the same batch to retry safely. Adds return the requestId used. Removing a card requires ifRevision and dbId. ' + MARKS_HELP,
     planBatchSchema.extend({ harness: z.string().max(40).optional() }),
     async ({ harness, ...input }, root) => {
-      const [{ boardActorName }, { applyPlanBatch }] = await Promise.all([
-        import('../core/board/board.js'),
-        import('../core/plan/plan-db-command.js'),
-      ]);
-      const by = boardActorName(harness);
-      return applyPlanBatch(root, input, by && by !== 'user' ? by : 'ai');
+      const { applyPlanBatch } = await import('../core/plan/plan-db-command.js');
+      return applyPlanBatch(root, input, await mcpActorName(harness));
     }, { destructive: true }),
 ];
 

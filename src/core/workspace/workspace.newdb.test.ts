@@ -23,7 +23,7 @@ import type { Feature, RepoInfo } from '../../types.js';
 // A new workspace starts on the workspace database. Real files, real Git (a scratch source repository), no mocks.
 let tmp: string;
 let source: string;
-let previous = getStorageProvider('local');
+const previous = getStorageProvider('local');
 
 const noOlderWriters = { findOlderWriters: async () => [] };
 

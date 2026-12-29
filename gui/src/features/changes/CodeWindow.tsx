@@ -69,6 +69,9 @@ const isField = (target: EventTarget | null) => target instanceof HTMLElement
 /** Anything open that takes Escape for itself: a menu, a dialog, the editor's find box, suggestions or context menu. */
 const OWNS_ESCAPE = '[data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"], [aria-label="Conversation"] [aria-expanded="true"], [role="dialog"], [role="menu"], .find-widget.visible, .monaco-menu-container, .suggest-widget.visible, .parameter-hints-widget.visible';
 
+/** An open list, menu or dialog has the keyboard, itself or through the button that opened it. Taking it away would close it. */
+const popupHoldsKeyboard = () => Boolean(document.activeElement?.closest('[data-slot$="-popup"][data-open], [aria-haspopup][aria-expanded="true"]'));
+
 /**
  * The Review page over the workspace content (full-frame below WorkspaceHeader in Board, Split and phone widths).
  * It stays mounted once opened (hidden and inert while closed), so the chosen file and its scroll survive a close.
@@ -126,12 +129,13 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
     return () => window.removeEventListener('keydown', onKey);
   }, [open, chatPlacement, showChat]);
 
-  // The keyboard goes into Review when it opens, and back to what opened it when it closes.
+  // The keyboard goes into Review when it opens, and back to what opened it when it closes. Review can take a while to load: what the
+  // person opened meanwhile keeps the keyboard.
   useEffect(() => {
     if (open) {
       wasOpen.current = true;
       skipFocusReturn.current = false;
-      const frame = requestAnimationFrame(() => panel.current?.focus({ preventScroll: true }));
+      const frame = requestAnimationFrame(() => { if (!popupHoldsKeyboard()) panel.current?.focus({ preventScroll: true }); });
       return () => cancelAnimationFrame(frame);
     }
     if (!wasOpen.current) return undefined;

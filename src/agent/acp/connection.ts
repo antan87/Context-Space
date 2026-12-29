@@ -7,6 +7,7 @@ import type { AgentRole } from '../mcp-roles.js';
 import { applyAcpMcpProcessEnv } from '../acp-mcp-config.js';
 import { getAdapterHooks } from './catalogue.js';
 import { BRAND_NAME } from '../../utils/constants.js';
+import { testWorkerLimit } from '../../utils/test-workers.js';
 
 export interface AcpConnection {
   initialize(params: acp.InitializeRequest): Promise<acp.InitializeResponse>;
@@ -139,9 +140,10 @@ class FluentAcpConnection implements AcpConnection {
 
 /** Start an ACP subprocess using NDJSON over stdio and the current fluent SDK. */
 export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
+  const inherited = { ...process.env, ...options.env };
   const env = {
-    ...process.env,
-    ...options.env,
+    ...inherited,
+    ...testWorkerLimit(inherited),
     FORCE_COLOR: '0',
     ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}),

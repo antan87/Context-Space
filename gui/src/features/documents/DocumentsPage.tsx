@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
-import { Spinner } from '../../design/index.js';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { IconButton, Spinner } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { cn } from '../../lib/utils.js';
 import { askCard, type AskLine } from '../board/askText.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
+import { workspaceMenuPath } from '../workspace-shell/destinations.js';
+import { artifactOpenRequests, openInAppBrowser, useArtifactOpenRequest } from '../workspace-shell/openRequests.js';
+import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
+import { Pin } from 'lucide-react';
 import type { DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
 import { groupArtifacts, searchArtifactGroups } from './artifactGroups.js';
@@ -85,6 +89,7 @@ function WorkspaceDocuments({
   const newTriggerRef = useRef<HTMLButtonElement>(null);
   const navigationRef = useRef<DocumentViewerNavigation | null>(null);
   const { key: locationKey, state: locationState } = useLocation();
+  const navigate = useNavigate();
   const handledListIntent = useRef<string | null>(null);
 
   const filter = useArtifactFilter({ active, seed: draftSeed, listRef, crumbsRef });
@@ -138,6 +143,15 @@ function WorkspaceDocuments({
     if (guard) guard(navigate);
     else navigate();
   }, []);
+
+  const artifactOpenRequest = useArtifactOpenRequest(workspaceId);
+  const pins = useWorkspacePins(workspaceId);
+  useEffect(() => {
+    if (!active || !draftsReady || !artifactOpenRequest) return;
+    const { path, repo } = artifactOpenRequest.request;
+    artifactOpenRequests.acknowledge(workspaceId, artifactOpenRequest.id);
+    afterEdit(() => openReader(path, null, { repo }));
+  }, [active, draftsReady, artifactOpenRequest, workspaceId, afterEdit, openReader]);
 
   const handleNavBack = useCallback(() => (navigationRef.current?.close ?? closeReader)(), [closeReader]);
   useEffect(() => {
@@ -334,6 +348,7 @@ function WorkspaceDocuments({
       >
         {showPageNav && <DocumentsNavRail {...navigation} reading={false} onHide={() => setShowPageNav(false)} />}
         <ArtifactList
+          workspaceId={workspaceId}
           listRef={listRef}
           crumbsRef={crumbsRef}
           catalogQuery={catalogQuery}
@@ -397,6 +412,35 @@ function WorkspaceDocuments({
           onAskInCLI={!readOnly && askInCLI
             ? () => askInCLI(askCard({ kind: 'file', title: displayTitle ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath }))
             : undefined}
+          onAskMessage={!readOnly && askInCLI
+            ? (message) => askInCLI({ line: message, preserveFocus: false })
+            : undefined}
+          onOpenInBrowser={!readOnly ? (url, label) => {
+            openInAppBrowser(workspaceId, { url, title: label });
+            navigate(workspaceMenuPath(workspaceId, 'browser'));
+          } : undefined}
+          pinned={openPath ? pins.some((pin) => pin.kind === 'artifact' && pin.path === openPath && (pin.repo || undefined) === (readerRepo || undefined)) : false}
+          onTogglePin={!readOnly && openPath ? () => toggleArtifactPin(workspaceId, {
+            path: openPath,
+            repo: readerRepo,
+            label: openPath.split('/').pop() || openPath,
+            fileKind: reading.kind,
+          }) : undefined}
+          headerActions={!readOnly && openPath && reading.kind !== 'html' ? (
+            <IconButton
+              type="button"
+              size="xs"
+              label={pins.some((pin) => pin.kind === 'artifact' && pin.path === openPath && (pin.repo || undefined) === (readerRepo || undefined)) ? 'Unpin from workspace header' : 'Pin to workspace header'}
+              aria-pressed={pins.some((pin) => pin.kind === 'artifact' && pin.path === openPath && (pin.repo || undefined) === (readerRepo || undefined))}
+              icon={<Pin className={cn('size-3.5', pins.some((pin) => pin.kind === 'artifact' && pin.path === openPath && (pin.repo || undefined) === (readerRepo || undefined)) && 'text-primary')} aria-hidden="true" />}
+              onClick={() => toggleArtifactPin(workspaceId, {
+                path: openPath,
+                repo: readerRepo,
+                label: openPath.split('/').pop() || openPath,
+                fileKind: reading.kind,
+              })}
+            />
+          ) : undefined}
           onClose={closeReader}
           onSave={(content, options) => handleReaderSave(openPath, content, options)}
           onSaveAsCopy={(content) => handleReaderSaveAsCopy(openPath, content)}

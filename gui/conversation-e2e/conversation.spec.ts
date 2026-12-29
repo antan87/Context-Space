@@ -50,9 +50,33 @@ const conversationFor = (page: Page) => page.getByRole('region', { name: 'Conver
 const modelFor = (page: Page) => conversationFor(page).getByRole('combobox', { name: 'Model' });
 const messageFor = (page: Page) => conversationFor(page).getByRole('textbox', { name: 'Message', exact: true });
 const optionsFor = (page: Page) => conversationFor(page).getByRole('button', { name: 'Conversation options' });
+const iconFor = (page: Page, agent: string) => conversationFor(page).locator(`[data-agent-pill="${agent}"]`);
+/** An agent's card, whoever the message is for. */
+const openCard = async (page: Page, agent = 'Claude') => {
+  await iconFor(page, agent).click({ button: 'right' });
+  const card = page.getByRole('dialog', { name: `About ${agent}`, exact: true });
+  await expect(card).toBeVisible();
+  return card;
+};
+/** Pressing an agent that is already the only one chosen opens its card, so then there is nothing to press. */
+const chooseAgent = async (page: Page, agent: string) => {
+  if (await messageFor(page).getAttribute('placeholder') !== `Write to ${agent}`) await iconFor(page, agent).click();
+  await expect(messageFor(page)).toHaveAttribute('placeholder', `Write to ${agent}`);
+};
+const openUsage = async (page: Page, agent = 'Claude') => {
+  const card = await openCard(page, agent);
+  await card.getByRole('button', { name: 'Usage limits' }).click();
+  return card;
+};
 const send = async (page: Page, text: string) => {
   await messageFor(page).fill(text);
   await conversationFor(page).getByRole('button', { name: 'Send', exact: true }).click();
+};
+/** To an agent at its limit: a message waits for the reset, unless the person sends it anyway. */
+const sendAtLimit = async (page: Page, text: string) => {
+  await messageFor(page).fill(text);
+  await conversationFor(page).getByRole('button', { name: /^Send at / }).click();
+  await conversationFor(page).getByRole('region', { name: 'Queued messages' }).getByRole('button', { name: 'Send now' }).click();
 };
 const selectModel = async (page: Page, label: string) => {
   await modelFor(page).click();
@@ -89,9 +113,10 @@ async function startConversation(page: Page, agent = 'Claude') {
   const conversation = conversationFor(page);
   const picker = conversation.getByRole('button', { name: `Start ${agent} conversation` });
   const newConversation = conversation.getByRole('button', { name: 'New conversation', exact: true });
-  await expect(picker.or(modelFor(page)).or(newConversation)).toBeVisible();
+  const agentIcons = conversation.locator('[data-agent-pill]');
+  await expect(picker.or(agentIcons).or(newConversation).first()).toBeVisible();
   if (await newConversation.isVisible()) await newConversation.click();
-  else if (await modelFor(page).isVisible()) await showAgentPicker(page);
+  else if (await agentIcons.first().isVisible()) await showAgentPicker(page);
   await picker.click();
   const initialModels: Record<string, string> = { Claude: 'Opus 5.5', Codex: 'GPT-6.2 Sol', Antigravity: 'Gemini 4 Neon' };
   await expect(modelFor(page)).toHaveText(initialModels[agent]);
@@ -115,13 +140,13 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   const model = conversation.getByRole('combobox', { name: 'Model' });
   await expect(model).toHaveText('Opus 5.5');
   await expect(conversation.getByRole('heading', { level: 2 })).toHaveText('New conversation');
-  await expect(conversation.locator('header').getByText('Claude', { exact: true })).toBeVisible();
-  // The agent shows by its icon beside its name, in the header and on its replies
-  const agentIcon = conversation.getByTestId('conversation-agent').locator('svg');
+  await expect(iconFor(page, 'Claude')).toHaveText('Claude');
+  // The agent shows by its icon beside its name, in the message box and on its replies
+  const agentIcon = conversation.getByTestId('conversation-agent').locator('[data-motion] svg');
   await expect(agentIcon).toHaveCount(1);
   await expect(agentIcon).toHaveAttribute('aria-hidden', 'true');
   const claudeIcon = await agentIcon.innerHTML();
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory unknown · Usage/);
+  await expect(iconFor(page, 'Claude')).not.toHaveAccessibleName(/memory/);
   await model.click();
   await expect(page.getByRole('option')).toHaveText(['Opus 5.5', 'Sonnet 5.5']);
   await page.getByRole('option', { name: 'Sonnet 5.5' }).click();
@@ -156,16 +181,14 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(steps.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
   await expect(conversation.getByText('src/chat/draft.ts', { exact: true })).toHaveCount(0);
   await expect(message).toBeVisible();
-  const share = conversation.locator('[data-memory-share]');
-  await expect(share).toHaveText(/^Memory 14% · Usage \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
-  // Keyboard focus stays on the share trigger; opening the popover shows the full counts.
-  await share.focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
-  await expect(share).toBeFocused();
-  await share.click();
-  await expect(page.getByRole('dialog', { name: 'Usage and memory' }).getByText(/1[,.]?432 of 10[,.]?000 tokens used/)).toBeVisible();
+  // The icon says how full the memory is; the keyboard opens the card with the full counts and comes back to the icon.
+  const icon = iconFor(page, 'Claude');
+  await expect(icon).toHaveAccessibleName(/, memory 14%$/);
+  await icon.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'About Claude' }).getByText(/1[,.]?432 of 10[,.]?000 tokens used/)).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(icon).toBeFocused();
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(steps.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
   await expect(conversation.getByText(/^Worked for \d+s$/)).toBeVisible();
@@ -199,7 +222,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await conversation.getByRole('button', { name: 'Send' }).click();
   await expect(conversation.getByText('The draft stays with the conversation. I used the selected model.')).toBeVisible();
   // Codex has its own icon, not Claude's
-  const codexIcon = await conversation.getByTestId('conversation-agent').locator('svg').innerHTML();
+  const codexIcon = await conversation.getByTestId('conversation-agent').locator('[data-motion] svg').innerHTML();
   expect(codexIcon).not.toBe(claudeIcon);
   expect(await conversation.getByRole('article', { name: 'Codex' }).first().locator('p').first().locator('svg').innerHTML()).toBe(codexIcon);
   await expect(page.locator('.xterm')).toHaveCount(0);
@@ -260,7 +283,7 @@ test('model and memory follow agent reports, including zero usage', async ({ pag
   await startConversation(page);
   const conversation = conversationFor(page);
   const model = modelFor(page);
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory unknown · Usage/);
+  await expect(iconFor(page, 'Claude')).not.toHaveAccessibleName(/memory/);
   await messageFor(page).fill('Keep current model on next change');
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
@@ -276,9 +299,9 @@ test('model and memory follow agent reports, including zero usage', async ({ pag
 
   await messageFor(page).fill('Report zero usage');
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory 0% /);
+  await expect(iconFor(page, 'Claude')).toHaveAccessibleName(/, memory 0%$/);
   await page.reload();
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory 0% /);
+  await expect(iconFor(page, 'Claude')).toHaveAccessibleName(/, memory 0%$/);
   await expect(model).toHaveText('Opus 5.5');
 });
 
@@ -491,7 +514,9 @@ test('two conversations go on side by side, each with its own unsent text, and t
 
   const list = page.getByRole('list', { name: 'Conversations' });
   const row = (name: string) => list.getByRole('button', { name });
-  await expect(row('Wait here')).toContainText('Running');
+  // One conversation makes no list: the way to the chat says what it is about and what it does.
+  await expect(page.getByRole('navigation', { name: 'This work' }).getByRole('button', { name: 'Conversation', exact: true })).toHaveAccessibleDescription('Wait here, Running');
+  await expect(list).toHaveCount(0);
   await page.getByTestId('menu-new-conversation').click();
   await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
   await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
@@ -1009,7 +1034,7 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
   await expect(modelFor(page)).toHaveText('Opus 5.5');
   await expect(conversation.getByRole('heading', { level: 2 })).toHaveText('New conversation');
-  await expect(conversation.locator('header').getByText('Claude', { exact: true })).toBeVisible();
+  await expect(iconFor(page, 'Claude')).toHaveText('Claude');
   const message = messageFor(page);
   await expect(message).toHaveValue('About the plan step "Store the draft" in Drafts: ');
   await expect(conversation.getByRole('article', { name: 'You' })).toHaveCount(0);
@@ -1017,7 +1042,7 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(conversation.getByText('The draft stays with the conversation.')).toBeVisible();
   await expect(conversation.getByRole('heading', { level: 2 })).toHaveText('Store the draft');
-  await expect(conversation.locator('header').getByText('Claude', { exact: true })).toBeVisible();
+  await expect(iconFor(page, 'Claude')).toHaveText('Claude');
   await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
 });
 
@@ -1508,37 +1533,35 @@ test('shows the reported mode beside effort, updates it, and hides an unlisted m
   const conversation = conversationFor(page);
   const mode = conversation.getByRole('combobox', { name: 'What Claude may do without asking' });
   await expect(mode).toHaveText('Accept workspace edits');
-  await expect(conversation.locator('[data-memory-share]')).toHaveText('Memory unknown · Usage');
+  await expect(iconFor(page, 'Claude')).not.toHaveAccessibleName(/memory/);
   await send(page, 'Report Auto mode');
   await expect(mode).toHaveText('Auto');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   await send(page, 'Report an unlisted mode');
   await expect(mode).toHaveCount(0);
-  await expect(conversation.locator('[data-memory-share]')).toHaveText('Memory unknown · Usage');
+  await expect(iconFor(page, 'Claude')).not.toHaveAccessibleName(/memory/);
 });
 
 test('two agents build at the same time, each with a permission of its own', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);
-  const pill = (name: string) => conversation.locator(`[data-agent-pill="${name}"]`);
-  const target = (name: string) => conversation.getByRole('group', { name: 'Message target' }).getByRole('button', { name, exact: true });
   const sendButton = conversation.getByRole('button', { name: 'Send', exact: true });
-  await expect(pill('Claude')).toHaveText('ClaudeCan edit');
+  await expect(iconFor(page, 'Claude')).toHaveAttribute('data-access', 'Can edit');
 
   await conversation.getByRole('button', { name: 'Add an agent' }).click();
   await page.getByRole('list', { name: 'Agents to add' }).getByText('Codex', { exact: true }).click();
   await page.getByRole('button', { name: 'Asks first', exact: true }).click();
   await page.getByRole('button', { name: 'Bring into chat' }).click();
-  await expect(pill('Codex')).toHaveText('CodexAsks first');
+  await expect(iconFor(page, 'Codex')).toHaveAttribute('data-access', 'Asks first');
   await expect(page.getByRole('list', { name: 'Agents to add' })).toHaveCount(0);
-  await expect(pill('Claude')).toHaveText('ClaudeCan edit');
+  await expect(iconFor(page, 'Claude')).toHaveAttribute('data-access', 'Can edit');
 
   // Codex gets its part while Claude is still busy with its own.
-  await target('@Claude').click();
+  await chooseAgent(page, 'Claude');
   await messageFor(page).fill('Wait here');
   await sendButton.click();
   await expect(conversation.getByRole('status').filter({ hasText: 'Claude is working' })).toBeVisible();
-  await target('@Codex').click();
+  await chooseAgent(page, 'Codex');
   await messageFor(page).fill('Please change the file');
   await sendButton.click();
   const request = conversation.getByRole('article', { name: /^Codex asks to change/ });
@@ -1546,13 +1569,13 @@ test('two agents build at the same time, each with a permission of its own', asy
   await expect(conversation.getByRole('article', { name: /^Codex asked to change/ }).getByText('Allowed once.')).toBeVisible();
 
   // Its answer ends, the new permission counts, and it changes a file without asking. Claude kept working and kept its own.
-  await expect(pill('Codex')).toHaveText('CodexCan edit');
+  await expect(iconFor(page, 'Codex')).toHaveAttribute('data-access', 'Can edit');
   await messageFor(page).fill('Please change the file');
   await sendButton.click();
   await expect(conversation.getByText(/^Workspace edit accepted in /)).toBeVisible();
   await expect(conversation.getByRole('article', { name: /^Codex (?:asks|asked) to change/ })).toHaveCount(1);
   await expect(conversation.getByRole('status').filter({ hasText: 'Claude is working' })).toBeVisible();
-  await expect(pill('Claude')).toHaveText('ClaudeCan edit');
+  await expect(iconFor(page, 'Claude')).toHaveAttribute('data-access', 'Can edit');
   await conversation.getByRole('button', { name: 'Stop Claude' }).click();
   await expect(conversation.getByRole('button', { name: 'Stop Claude' })).toHaveCount(0);
 });
@@ -1855,8 +1878,7 @@ test('Free up memory runs the agent\'s own compact command and keeps the draft',
   await startConversation(page);
   const conversation = conversationFor(page);
   await messageFor(page).fill('A draft to keep');
-  await conversation.locator('[data-memory-share]').click();
-  const free = page.getByRole('button', { name: 'Free up memory (/compact)' });
+  const free = (await openCard(page)).getByRole('button', { name: 'Free up memory (/compact)' });
   await expect(free).toBeEnabled();
   await free.click();
   await expect(conversation.getByRole('article', { name: 'You' }).getByText('/compact', { exact: true })).toBeVisible();
@@ -2270,39 +2292,41 @@ test('the account limit shows beside the message box only when close or reached,
   await startConversation(page);
   const conversation = conversationFor(page);
   const notice = conversation.locator('[data-limit-notice]');
-  const share = conversation.locator('[data-memory-share]');
+  const icon = iconFor(page, 'Claude');
   await send(page, 'Report limit');
-  // 19% used: no number beside the message box, the windows only in the popup.
+  // 19% used: nothing beside the message box, the windows only in the card.
+  await expect(icon).toHaveAccessibleName(/, memory 14%$/);
   await expect(notice).toHaveCount(0);
-  await expect(share).toHaveText(/Five-hour limit · 19% used · resets .+; Weekly limit · 21% used · resets .+\)$/);
-  await expect(share).toHaveText(/^Memory 14% · Usage /);
-  await share.click();
-  const popup = page.getByRole('dialog', { name: 'Usage and memory' });
-  await expect(popup.locator('[data-usage-headline]')).toHaveText(/^Next resetin (2h|1h 5\dm)Five-hour limit, /);
-  await expect(popup.getByText('19% used')).toBeVisible();
-  await expect(popup.getByText('21% used')).toBeVisible();
-  await expect(popup.getByText('Updated just now')).toBeVisible();
+  const card = await openUsage(page);
+  await expect(card.locator('[data-usage-headline]')).toHaveText(/^Next resetin (2h|1h 5\dm)Five-hour limit, /);
+  await expect(card.getByText('19% used')).toBeVisible();
+  await expect(card.getByText('21% used')).toBeVisible();
+  await expect(card.getByText('Updated just now')).toBeVisible();
   await page.keyboard.press('Escape');
   await send(page, 'Report limit warning');
   await expect(notice).toHaveAttribute('data-limit-notice', 'near');
-  await expect(notice).toHaveText(/^5-hour 84%, resets in (2h|1h 5\dm)$/);
+  await expect(icon).toHaveAccessibleName(/, memory 14%, 5-hour 84%, resets in (2h|1h 5\dm)$/);
   await send(page, 'Report limit reached');
   await expect(notice).toHaveAttribute('data-limit-notice', 'reached');
-  await expect(notice).toHaveText(/^5-hour limit reached, continue \S+/);
-  await expect(share).toHaveText(/^Memory 14% /);
-  await share.click();
-  await expect(popup.locator('[data-usage-headline]')).toHaveText(/^You can continuein (2h|1h 5\dm)When the five-hour limit resets, /);
+  // The clock on the icon says when it resets; hovering or the card says which limit.
+  await expect(notice).toHaveText(/\d/);
+  await expect(icon).toHaveAccessibleName(/, memory 14%, 5-hour limit reached, continue \S+/);
+  await openUsage(page);
+  await expect(card.locator('[data-usage-headline]')).toHaveText(/^You can continuein (2h|1h 5\dm)When the five-hour limit resets, /);
   await page.keyboard.press('Escape');
 
   // Codex answers with its limits as soon as it connects, before any message, and again after each turn.
   await showAgentPicker(page);
   await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
-  await expect(share).toHaveText(/Five-hour limit · 12% used · resets .+; Weekly limit · 21% used · resets .+\)$/);
+  const codexCard = await openUsage(page, 'Codex');
+  await expect(codexCard.getByText('12% used')).toBeVisible();
+  await expect(codexCard.getByText('21% used')).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(notice).toHaveCount(0);
   await send(page, 'Report limit warning');
-  await expect(notice).toHaveText(/^5-hour 84%, resets in (2h|1h 5\dm)$/);
+  await expect(iconFor(page, 'Codex')).toHaveAccessibleName(/, 5-hour 84%, resets in (2h|1h 5\dm)$/);
   await send(page, 'Report limit reached');
-  await expect(notice).toHaveText(/^5-hour limit reached, continue \S+/);
+  await expect(iconFor(page, 'Codex')).toHaveAccessibleName(/, 5-hour limit reached, continue \S+/);
 });
 
 async function addCodexForHandover(page: Page, access: 'Can edit' | 'Asks first', source = 'Claude') {
@@ -2311,8 +2335,8 @@ async function addCodexForHandover(page: Page, access: 'Can edit' | 'Asks first'
   await page.getByRole('list', { name: 'Agents to add' }).getByText('Codex', { exact: true }).click();
   await page.getByRole('button', { name: access, exact: true }).click();
   await page.getByRole('button', { name: 'Bring into chat' }).click();
-  await expect(chat.locator('[data-agent-pill="Codex"]')).toHaveText('Codex' + access);
-  await chat.getByRole('button', { name: '@' + source, exact: true }).click();
+  await expect(chat.locator('[data-agent-pill="Codex"]')).toHaveAttribute('data-access', access);
+  await chooseAgent(page, source);
 }
 
 test('Antigravity handover works without a reset time even when Codex joins after the stop', async ({ page }) => {
@@ -2345,20 +2369,47 @@ test('one-time handover shows access, explains a refusal and lets the person ret
   await expect(chat.getByText('Claude reached its five-hour limit. Codex takes over.', { exact: true }).last()).toBeVisible();
   await expect(messageFor(page)).toHaveAttribute('placeholder', 'Write to Codex');
   await expect(transfer).toHaveCount(0);
-  await expect(chat.locator('[data-memory-share]')).not.toContainText('Backup:');
   await expect(chat.locator('[data-limit-resume]')).toHaveCount(0);
+});
+
+test('a message to an agent at its limit waits for the reset, and holds up nobody else', async ({ page }) => {
+  await startConversation(page);
+  await addCodexForHandover(page, 'Can edit', 'Claude');
+  const conversation = conversationFor(page);
+  const queue = conversation.getByRole('region', { name: 'Queued messages' });
+  const yours = conversation.getByRole('article', { name: 'You' });
+  await send(page, 'Report limit reached');
+  await expect(iconFor(page, 'Claude').locator('[data-limit-notice="reached"]')).toBeVisible();
+
+  await messageFor(page).fill('Look at this later');
+  await conversation.getByRole('button', { name: /^Send at / }).click();
+  await expect(messageFor(page)).toHaveValue('');
+  await expect(queue.getByRole('status')).toHaveText('1 queued · Waits for a limit to reset');
+  await expect(queue.getByRole('listitem')).toHaveText(/^Look at this laterClaude at \S/);
+  await expect(yours).toHaveCount(1);
+
+  await chooseAgent(page, 'Codex');
+  await send(page, 'Where is the draft saved?');
+  await expect(yours).toHaveCount(2);
+  await expect(conversation.getByText('The draft stays with the conversation.', { exact: true })).toBeVisible();
+  await expect(queue.getByRole('listitem')).toHaveCount(1);
+  await page.reload();
+  await expect(queue.getByRole('listitem')).toHaveText(/^Look at this laterClaude at \S/);
+
+  await queue.getByRole('button', { name: 'Send now' }).click();
+  await expect(yours).toHaveCount(3);
+  await expect(queue).toHaveCount(0);
 });
 
 test('automatic handover is off by default, can be cleared, and only runs after opt-in', async ({ page }) => {
   await startConversation(page);
   const chat = conversationFor(page);
-  const usage = chat.locator('[data-memory-share]');
   const menu = page.getByRole('region', { name: 'When a limit stops an agent' });
-  await usage.click();
+  await openUsage(page);
   await expect(menu).toContainText('Add a different AI');
   await page.keyboard.press('Escape');
   await addCodexForHandover(page, 'Can edit');
-  await usage.click();
+  await openUsage(page);
   const wait = menu.getByRole('button', { name: 'Wait' });
   const backup = menu.getByRole('button', { name: /^Codex/ });
   await expect(wait).toHaveAttribute('aria-pressed', 'true');
@@ -2367,7 +2418,7 @@ test('automatic handover is off by default, can be cleared, and only runs after 
   await wait.click();
   await expect(wait).toHaveAttribute('aria-pressed', 'true');
   await backup.click();
-  await expect(usage).toContainText('Backup: Codex');
+  await expect(backup).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
   await send(page, 'Stop at the limit');
   await expect(messageFor(page)).toHaveAttribute('placeholder', 'Write to Codex');
@@ -2381,13 +2432,13 @@ test('a handover cannot use a backup while it is being removed or after it leave
   const chat = conversationFor(page);
   const transfer = chat.getByRole('button', { name: 'Let Codex continue' });
   await expect(transfer).toBeEnabled();
-  const usage = chat.locator('[data-memory-share]');
-  await usage.click();
+  await openUsage(page);
   const menu = page.getByRole('region', { name: 'When a limit stops an agent' });
   const backup = menu.getByRole('button', { name: /^Codex/ });
   await expect(backup).toContainText('Asks first');
   await backup.click();
-  await expect(usage).toContainText('Backup: Codex');
+  await expect(backup).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
 
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -2396,7 +2447,8 @@ test('a handover cannot use a backup while it is being removed or after it leave
     await request.fallback();
   });
   try {
-    await page.getByRole('button', { name: 'Remove Codex from chat' }).click();
+    await (await openCard(page, 'Codex')).getByRole('button', { name: 'Remove Codex from chat' }).click();
+    await openUsage(page);
     await expect(backup).toBeDisabled();
     await expect(transfer).toBeDisabled();
   } finally {
@@ -2404,7 +2456,6 @@ test('a handover cannot use a backup while it is being removed or after it leave
   }
   await expect(menu).toContainText('Add a different AI');
   await expect(backup).toHaveCount(0);
-  await expect(usage).not.toContainText('Backup:');
   await expect(transfer).toHaveCount(0);
 });
 
@@ -2419,13 +2470,12 @@ test('a reached limit offers to continue at the reset, or only to tell, and writ
   await line.getByRole('button', { name: 'Continue at reset' }).click();
   await expect(line).toHaveAttribute('data-limit-resume', 'waiting');
   await expect(line).toHaveText(/^Continues at .+, in (2h|1h 5\dm)$/);
-  // Decided, so the red warning is gone; the numbers stay one click away.
-  await expect(conversation.locator('[data-limit-notice]')).toHaveCount(0);
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory 14% · Usage /);
+  // The clock stays on the icon for as long as the limit does.
+  await expect(conversation.locator('[data-limit-notice]')).toHaveCount(1);
   await line.getByRole('button', { name: 'Cancel' }).click();
   await line.getByRole('button', { name: 'Only tell me at the reset' }).click();
   await expect(line).toHaveText(/^Tells you at /);
-  await send(page, 'Report limit');
+  await sendAtLimit(page, 'Report limit');
   await expect(line).toHaveCount(0);
 });
 
@@ -2439,14 +2489,14 @@ test('Always continue is one setting in the usage popup, and plans the reset whe
   try {
     await send(page, 'Stop at the limit');
     await expect(line).toHaveAttribute('data-limit-resume', 'offer');
-    await conversation.locator('[data-memory-share]').click();
+    await openUsage(page);
     await expect(setting).not.toBeChecked();
     await setting.click();
     await expect(setting).toBeChecked();
     // Turned on while a limit is reached: it counts for this one too.
     await expect(line).toHaveAttribute('data-limit-resume', 'waiting');
     await page.keyboard.press('Escape');
-    await send(page, 'Report limit');
+    await sendAtLimit(page, 'Report limit');
     await expect(line).toHaveCount(0);
     await send(page, 'Stop at the limit');
     await expect(line).toHaveText(/^Continues at /);
@@ -2488,10 +2538,9 @@ test('a reset time that passes drops out of the limit line on an idle screen', a
   await startConversation(page);
   const notice = conversationFor(page).locator('[data-limit-notice]');
   await send(page, 'Report limit warning');
-  await expect(notice).toHaveText(/^5-hour 84%, resets in (2h|1h 5\dm)$/);
+  await expect(iconFor(page, 'Claude')).toHaveAccessibleName(/, 5-hour 84%, resets in (2h|1h 5\dm)$/);
   // The fake agent's reset is two hours ahead; nothing else happens on the screen meanwhile.
   await page.clock.fastForward('02:01:00');
   await expect(notice).toHaveCount(0);
-  await conversationFor(page).locator('[data-memory-share]').click();
-  await expect(page.getByRole('dialog', { name: 'Usage and memory' }).getByText('Has reset. New numbers come with the next reply.')).toBeVisible();
+  await expect((await openUsage(page)).getByText('Has reset. New numbers come with the next reply.')).toBeVisible();
 });

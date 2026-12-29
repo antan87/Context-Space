@@ -24,7 +24,7 @@ export interface WorkspaceReferenceOptions {
   listFiles?: (repo: ReferenceRepository) => Promise<readonly string[]>;
 }
 
-const DOCUMENT = /\.(?:md|markdown|mdx|txt|rst|adoc|csv|tsv|log|svg|mmd|html?|png|jpe?g|gif|webp|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp)$/i;
+const DOCUMENT = /\.(?:md|markdown|mdx|txt|rst|adoc|csv|tsv|log|svg|mmd|html?|png|jpe?g|gif|webp|mp4|webm|mov|m4v|ogv|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp)$/i;
 const MAX_CANDIDATES = 20;
 const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name;
 const within = (root: string, target: string) => {

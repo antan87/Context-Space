@@ -3,11 +3,11 @@ import { statSync } from 'node:fs';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { summarizeConversation } from './conversation-summary.js';
-import type { ConversationListItem, ConversationSummary } from './conversation-summary.js';
+import type { ConversationListItem, ConversationSummary, WorkSummary } from './conversation-summary.js';
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
-import { accessRank, agentAccess, isLeftRunning, isUnusedConversation, waitingPrompts } from './conversation-types.js';
+import { accessRank, agentAccess, hasNextInQueue, isLeftRunning, isUnusedConversation, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationLimits, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
   RoomAgentsListing, RoomTurnMode,
@@ -32,6 +32,8 @@ import { answerPermission, answerQuestion, answerSignIn } from './conversation-a
 import type { ChatHost } from './chat-host.js';
 import { listenToAgent, noticeAbout } from './agent-events.js';
 import { AgentMessages, cancelMessagesOf, listRoomAgents } from './agent-messages.js';
+import { agentMessagesOf, joinAgentMessages, type RoomAgentMessages } from './agent-message-feed.js';
+import type { WorkspaceAgentMessagesResponse } from '../shared/goal.js';
 import { ConversationQueue, MAX_QUEUED } from './conversation-queue.js';
 import { LimitResumes } from './conversation-limits.js';
 import { LimitHandovers } from './conversation-handover.js';
@@ -79,13 +81,16 @@ export interface BusyAgentInfo {
   status: ConversationSnapshot['status'];
 }
 
+/** What was read from saved chats, by the files each came from. */
+type SavedParts<T> = Map<string, { files: string; part: T | null }>;
+
 export class Conversations {
   private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
   private readonly outputs: StepOutputs;
   private readonly tokens: RoomTokens;
   private readonly queue: ConversationQueue;
-  private readonly agentMessages: AgentMessages;
+  private readonly agentTalk: AgentMessages;
   private readonly limits: LimitResumes;
   private readonly handovers: LimitHandovers;
   private readonly settings: AgentSettings;
@@ -96,7 +101,9 @@ export class Conversations {
   /** Actionable prompts per workspace and live room, updated incrementally in publish(). */
   private readonly waitingByWorkspace = new Map<string, Map<string, ReturnType<typeof waitingPrompts>>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
-  private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
+  private readonly savedSummaries: SavedParts<ConversationSummary> = new Map();
+  /** The same for what the agents of a saved chat told each other. */
+  private readonly savedAgentMessages: SavedParts<RoomAgentMessages> = new Map();
   /** The agents that are being stopped, with their workspace and session. */
   private readonly closing = new Map<Promise<void>, { cwd: string; session?: string }>();
   private readonly ending = new Set<string>();
@@ -139,16 +146,19 @@ export class Conversations {
     input: { to: string; message: string; messageId: string },
   ): AgentMessageDispatchResult {
     const { cwd, room, participant } = this.tokens.authenticate(token);
-    return this.agentMessages.dispatch(cwd, room, participant, input);
+    return this.agentTalk.dispatch(cwd, room, participant, input);
   }
 
   answerAgentHop(cwd: string, roomId: string, hopId: string, decision: 'allow' | 'deny'): void {
-    this.agentMessages.answer(cwd, this.requireRoom(cwd, roomId), hopId, decision);
+    this.agentTalk.answer(cwd, this.requireRoom(cwd, roomId), hopId, decision);
   }
 
   continueAgentTalk(cwd: string, roomId: string, extraHops?: number): void {
-    this.agentMessages.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
+    this.agentTalk.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
   }
+
+  /** Hears when the person's message is given to an agent. */
+  onPersonWrote?: (cwd: string) => void;
 
   constructor(
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
@@ -178,18 +188,19 @@ export class Conversations {
       save: (cwd, room) => this.writeRoomRecord(cwd, room),
       trySave: (cwd, room) => this.tryWriteRoomRecord(cwd, room),
       changed: (cwd, room) => this.publish(cwd, room),
+      personWrote: (cwd) => this.onPersonWrote?.(cwd),
       goOn: (cwd, room) => this.goOn(cwd, room),
       send: (cwd, room, text, options) => this.send(cwd, room.id, text, options),
       startTurn: (...turn) => this.turns.start(...turn),
       stopTurn: (...turn) => this.stopTurn(...turn),
     };
     this.queue = new ConversationQueue(chat);
-    this.agentMessages = new AgentMessages(chat);
+    this.agentTalk = new AgentMessages(chat);
     this.handovers = new LimitHandovers(chat);
     this.limits = new LimitResumes(chat, this.queue, this.handovers, alwaysContinue);
     this.settings = new AgentSettings(chat, recordsDir);
     this.turns = new ConversationTurns(chat, {
-      settings: this.settings, agentMessages: this.agentMessages, queue: this.queue, limits: this.limits,
+      settings: this.settings, agentMessages: this.agentTalk, queue: this.queue, limits: this.limits,
     }, openQuestions);
   }
 
@@ -221,11 +232,12 @@ export class Conversations {
     for (const [cwd, room] of this.rooms.all()) {
       const sequenceIds = new Set(room.pendingSequence?.remainingParticipantIds ?? []);
       const a2aTargetIds = new Set(room.pendingA2aQueue.map((item) => item.toParticipantId));
-      const queueActive = room.queue.length > 0 && !room.queuePaused && !room.queueHold;
+      const queueActive = hasNextInQueue(room.queue) && !room.queuePaused && !room.queueHold;
       const queuedTargets = new Set<string>();
       let hasUntargetedQueue = false;
       if (queueActive) {
         for (const item of room.queue) {
+          if (item.waitsUntil !== undefined) continue;
           const targets = item.targetParticipantIds ?? room.queueTargets.get(item.id);
           if (targets?.length) {
             for (const id of targets) queuedTargets.add(id);
@@ -314,23 +326,52 @@ export class Conversations {
     return this.outputs.read(cwd, entryId);
   }
 
-  /** What a list says about the conversation the workspace shows. */
-  summary(cwd: string): ConversationSummary | null {
+  private shownSummary(cwd: string, live = this.rooms.get(cwd)): ConversationSummary | null {
+    return live ? summarizeConversation(live.snapshot)
+      : this.savedPart(this.savedSummaries, summarizeConversation, cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
+  }
+
+  /** What a list says about the conversation the workspace shows, plus the newest AI work across all its conversations. */
+  summary(cwd: string): WorkSummary | null {
     const live = this.rooms.get(cwd);
-    const summary = live ? summarizeConversation(live.snapshot)
-      : this.savedSummary(cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
+    const summary = this.shownSummary(cwd, live);
     const otherRunning = this.rooms.of(cwd).some((room) => room !== live && isRoomBusy(room));
-    return summary && otherRunning ? { ...summary, otherRunning } : summary;
+    let latestChatAt = summary?.lastAt ?? 0;
+    let saidAt = summary?.saidAt ?? 0;
+    const add = (chat: ConversationSummary | null) => {
+      latestChatAt = Math.max(latestChatAt, chat?.lastAt ?? 0);
+      saidAt = Math.max(saidAt, chat?.saidAt ?? 0);
+    };
+    for (const room of this.rooms.of(cwd)) add(summarizeConversation(room.snapshot));
+    for (const file of this.records.savedRoomFiles(cwd)) {
+      add(this.savedPart(this.savedSummaries, summarizeConversation, file, [file], () => this.records.snapshotIn(file)));
+    }
+    if (summary) {
+      return {
+        ...summary,
+        ...(otherRunning ? { otherRunning: true as const } : {}),
+        ...(latestChatAt > (summary.lastAt ?? 0) ? { workedAt: latestChatAt } : {}),
+        ...(saidAt ? { saidAt } : {}),
+      };
+    }
+    if (latestChatAt > 0 || otherRunning) {
+      return {
+        ...(otherRunning ? { otherRunning: true as const } : {}),
+        ...(latestChatAt > 0 ? { workedAt: latestChatAt } : {}),
+        ...(saidAt ? { saidAt } : {}),
+      };
+    }
+    return null;
   }
 
   /** Every conversation of the workspace, open or saved, the one started last first. */
   list(cwd: string): ConversationListItem[] {
     const items = new Map<string, ConversationListItem>();
     for (const file of this.records.savedRoomFiles(cwd)) {
-      const saved = this.savedSummary(file, [file], () => this.records.snapshotIn(file));
+      const saved = this.savedPart(this.savedSummaries, summarizeConversation, file, [file], () => this.records.snapshotIn(file));
       if (saved && !items.has(saved.id)) items.set(saved.id, saved);
     }
-    const shown = this.summary(cwd);
+    const shown = this.shownSummary(cwd);
     if (shown) items.set(shown.id, { ...shown, otherRunning: undefined });
     for (const room of this.rooms.of(cwd)) items.set(room.id, summarizeConversation(room.snapshot));
     return [...items.values()]
@@ -338,21 +379,34 @@ export class Conversations {
       .sort((a, b) => (b.startedAt ?? Infinity) - (a.startedAt ?? Infinity) || 0);
   }
 
+  /** What the agents told each other in every conversation of the workspace, open or saved. */
+  agentMessages(cwd: string): WorkspaceAgentMessagesResponse {
+    const rooms = new Map(this.rooms.of(cwd).map((room) => [room.id, agentMessagesOf(room.snapshot)]));
+    for (const file of this.records.savedRoomFiles(cwd)) {
+      const saved = this.savedPart(this.savedAgentMessages, agentMessagesOf, file, [file], () => this.records.snapshotIn(file));
+      if (saved && !rooms.has(saved.roomId)) rooms.set(saved.roomId, saved);
+    }
+    return joinAgentMessages([...rooms.values()], this.summary(cwd)?.id);
+  }
+
   /**
    * A chat that is not live is read from its files once, and again only when they change: a list asks for every
    * workspace in it, every few seconds.
    */
-  private savedSummary(key: string, from: Array<string | undefined>, read: () => ConversationSnapshot | null): ConversationSummary | null {
+  private savedPart<T>(
+    kept: SavedParts<T>, partOf: (snapshot: ConversationSnapshot) => T,
+    key: string, from: Array<string | undefined>, read: () => ConversationSnapshot | null,
+  ): T | null {
     const files = from.map((file) => {
       const stat = file && statSync(file, { throwIfNoEntry: false });
       return stat ? `${stat.size}:${stat.mtimeMs}` : '-';
     }).join('|');
-    const known = this.savedSummaries.get(key);
-    if (known?.files === files) return known.summary;
+    const known = kept.get(key);
+    if (known?.files === files) return known.part;
     const saved = read();
-    const summary = saved && summarizeConversation(saved);
-    this.savedSummaries.set(key, { files, summary });
-    return summary;
+    const part = saved && partOf(saved);
+    kept.set(key, { files, part });
+    return part;
   }
 
   /** Shows another conversation of the workspace. The one shown until now stays open, and its agents go on. */
@@ -604,7 +658,12 @@ export class Conversations {
         existing.lastRosterDigest = null;
         existing.selfHistoryRelayBeforeIndex = room.entries.length > 0 ? room.entries.length : undefined;
       }
-      if (room.queue.length > 0 && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
+      const affectedByReconnect = hasNextInQueue(room.queue)
+        || room.queue.some((item) => {
+          const targets = item.targetParticipantIds ?? room.queueTargets.get(item.id);
+          return !targets?.length || targets.includes(existing.id);
+        });
+      if (affectedByReconnect && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
         room.queuePaused = true;
         room.queuePausedByTurn = undefined;
       }
@@ -771,7 +830,7 @@ export class Conversations {
     roomId: string,
     settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode; backupParticipantId?: string | null },
   ): void {
-    this.agentMessages.changeSettings(cwd, this.requireRoom(cwd, roomId), settings);
+    this.agentTalk.changeSettings(cwd, this.requireRoom(cwd, roomId), settings);
   }
 
   setTurnOrder(cwd: string, roomId: string, participantIds: string[]): void {
@@ -1010,7 +1069,7 @@ export class Conversations {
   /** An agent is free again. What waits goes on in this order: the turn order, then messages between agents, then the queue. */
   private goOn(cwd: string, room: ConversationRoom): void {
     this.turns.advance(cwd, room);
-    this.agentMessages.deliver(cwd, room);
+    this.agentTalk.deliver(cwd, room);
     this.queue.advance(cwd, room);
   }
 
@@ -1037,8 +1096,10 @@ export class Conversations {
     return room;
   }
 
-  enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions): void {
-    this.queue.add(cwd, this.queueOf(cwd, id), queuedId, text, options);
+  enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions, afterReset = false): void {
+    const room = this.queueOf(cwd, id);
+    if (afterReset) this.queue.addAfterReset(cwd, room, queuedId, text, options);
+    else this.queue.add(cwd, room, queuedId, text, options);
   }
 
   editQueued(cwd: string, id: string, queuedId: string, text: string): void {
@@ -1148,7 +1209,7 @@ export class Conversations {
     );
     if (!preserveSequence && sequenceMatchesStop) {
       room.pendingSequence = null;
-      if (!room.queueAfterStopTurnIds.has(turnId) && room.queue.length) room.queuePaused = true;
+      if (!room.queueAfterStopTurnIds.has(turnId) && hasNextInQueue(room.queue)) room.queuePaused = true;
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd, room);
     }
@@ -1162,7 +1223,7 @@ export class Conversations {
       ? room.pendingSequence.sequenceId
       : undefined;
     participant.status = 'stopping';
-    const pauseBeforeCancel = !preserveSequence && !room.queueAfterStopTurnIds.has(turnId) && room.queue.length > 0 && !room.queuePaused;
+    const pauseBeforeCancel = !preserveSequence && !room.queueAfterStopTurnIds.has(turnId) && hasNextInQueue(room.queue) && !room.queuePaused;
     if (pauseBeforeCancel) room.queuePaused = true;
     room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) => delivery.toParticipantId !== participant.id);
     stopPermissions(room, participant.id);
@@ -1197,18 +1258,19 @@ export class Conversations {
       }
     } finally {
       clearTimeout(timer);
-      if (!this.rooms.has(cwd, room)) return;
-      room.queueAfterStopTurnIds.delete(turnId);
-      if (isSameSession()) {
-        finishEntries(room, participant.id);
-        this.settings.takeNextMode(cwd, room, participant);
+      if (this.rooms.has(cwd, room)) {
+        room.queueAfterStopTurnIds.delete(turnId);
+        if (isSameSession()) {
+          finishEntries(room, participant.id);
+          this.settings.takeNextMode(cwd, room, participant);
+        }
+        if (preservedSeqId) {
+          this.turns.finishStep(cwd, room, preservedSeqId, participant.id, turnId);
+        }
+        this.tryWriteRoomRecord(cwd, room);
+        this.publish(cwd, room);
+        this.queue.advance(cwd, room);
       }
-      if (preservedSeqId) {
-        this.turns.finishStep(cwd, room, preservedSeqId, participant.id, turnId);
-      }
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd, room);
-      this.queue.advance(cwd, room);
     }
   }
 
@@ -1237,6 +1299,10 @@ export class Conversations {
       if (room.saveTimer) {
         clearTimeout(room.saveTimer);
         room.saveTimer = undefined;
+      }
+      if (room.queueResetTimer) {
+        clearTimeout(room.queueResetTimer);
+        room.queueResetTimer = undefined;
       }
       room.pendingSequence = null;
       for (const participant of room.participants.values()) this.markParticipantEnded(room, participant);
@@ -1290,6 +1356,10 @@ export class Conversations {
   }
 
   private closeRoom(cwd: string, room: ConversationRoom): Promise<void> {
+    if (room.queueResetTimer) {
+      clearTimeout(room.queueResetTimer);
+      room.queueResetTimer = undefined;
+    }
     return Promise.all([...room.participants.values()].map((participant) => this.closeParticipant(cwd, participant)))
       .then(() => undefined);
   }
@@ -1300,6 +1370,10 @@ export class Conversations {
       if (room.saveTimer) {
         clearTimeout(room.saveTimer);
         room.saveTimer = undefined;
+      }
+      if (room.queueResetTimer) {
+        clearTimeout(room.queueResetTimer);
+        room.queueResetTimer = undefined;
       }
       if (room.limitResume) dropLimitResume(room, 'the app was closed');
       else if (!isAnswering(room)) continue;

@@ -20,6 +20,23 @@ const bridgeApi = {
       return () => ipcRenderer.removeListener('update:event', handler);
     },
   },
+  browser: {
+    navigate: (workspaceId, url) => ipcRenderer.invoke('browser:navigate', workspaceId, url),
+    setBounds: (workspaceId, bounds, visible) => ipcRenderer.invoke('browser:set-bounds', workspaceId, bounds, visible),
+    back: (workspaceId) => ipcRenderer.invoke('browser:back', workspaceId),
+    forward: (workspaceId) => ipcRenderer.invoke('browser:forward', workspaceId),
+    reload: (workspaceId) => ipcRenderer.invoke('browser:reload', workspaceId),
+    stop: (workspaceId) => ipcRenderer.invoke('browser:stop', workspaceId),
+    toggleDevTools: (workspaceId) => ipcRenderer.invoke('browser:toggle-devtools', workspaceId),
+    getState: (workspaceId) => ipcRenderer.invoke('browser:get-state', workspaceId),
+    destroy: (workspaceId) => ipcRenderer.invoke('browser:destroy', workspaceId),
+    onState: (listener) => {
+      if (typeof listener !== 'function') return () => {};
+      const handler = (_event, state) => listener(state);
+      ipcRenderer.on('browser:state', handler);
+      return () => ipcRenderer.removeListener('browser:state', handler);
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('contextspaceBridge', bridgeApi);

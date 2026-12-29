@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { apply, cleanTemp, idOf, seeded, undo } from '../workspace-db/testing.js';
 import type { Op, WorkspaceDb } from '../workspace-db/index.js';
 import { SAID_ON_BOARD, SITTING_MS, saysTheSame } from '../workspace-db/index.js';
-import { emptyLog, foldChanges, roadsView, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
+import { emptyLog, foldChanges, roadsView, stepActors, type LoggedChange, type RoadBlock, type RoadsRecord } from './roads.js';
 
 afterEach(cleanTemp);
 
@@ -35,6 +35,18 @@ const look = (db: WorkspaceDb, record: RoadsRecord = {}, now = Date.now()) =>
 const claude = (db: WorkspaceDb, ...ops: Op[]) => apply(db, ops.map((op) => (['reword', 'remove', 'move'].includes(op.op) ? { rev: revOf(db, String(op.id)), ...op } : op)), 'claude');
 const revOf = (db: WorkspaceDb, id: string) => (db.sqlite.prepare('SELECT rev FROM blocks WHERE id = ?').get(id) as { rev: number }).rev;
 const goal = (view: ReturnType<typeof look>, title: string) => view.goals.find((g) => g.title === title)!;
+
+describe('who did each step', () => {
+  it('covers every goal, also the ones the roads leave out, and forgets who is on a step after a day', async () => {
+    const { db } = await seeded(PLAN);
+    const [writer, size] = [idOf(db, 'Write the CSV writer'), idOf(db, 'Choose the page size')];
+    await apply(db, [{ op: 'tick', id: size }], 'user');
+    await apply(db, [{ op: 'now', id: writer }], 'codex');
+    const actors = (now: number) => stepActors(foldChanges(emptyLog(), changesOf(db)), blocksOf(db), now);
+    expect(actors(Date.now())).toEqual({ [writer]: { agents: ['codex'] }, [size]: { doneBy: 'user', doneAt: expect.any(String) } });
+    expect(actors(Date.now() + DAY + HOUR)).toEqual({ [size]: { doneBy: 'user', doneAt: expect.any(String) } });
+  });
+});
 
 describe('what counts as a surprise', () => {
   it('a plan that went as written has straight roads', async () => {
@@ -144,12 +156,12 @@ describe('what counts as a surprise', () => {
     expect(look(db).surprises).toMatchObject([{ kind: 'moved', size: 'big', why: 'Docs come first' }]);
   });
 
-  it('a choice made for the person is a surprise only when an agent finished the step with it', async () => {
+  it('a choice made while doing a step is told with the step and asks for nothing', async () => {
     const { db } = await seeded(PLAN);
     await claude(db, { op: 'tick', id: idOf(db, 'Write the CSV writer'), chose: 'Semicolons, because Excel here wants them', notTried: 'Files over 1 GB' });
     const view = look(db);
-    expect(view.surprises).toMatchObject([{ kind: 'chose', size: 'big', after: 'Semicolons, because Excel here wants them', back: null }]);
-    expect(goal(view, 'Reports export to CSV').finished[0]).toMatchObject({ notTried: 'Files over 1 GB' });
+    expect(view.surprises).toEqual([]);
+    expect(goal(view, 'Reports export to CSV').finished[0]).toMatchObject({ chose: 'Semicolons, because Excel here wants them', notTried: 'Files over 1 GB' });
   });
 
   it('steps added before work starts are the plan; later ones are small surprises, together, unless someone asked for them', async () => {

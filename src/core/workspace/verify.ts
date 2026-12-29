@@ -26,6 +26,10 @@ import { resolveTestCommand, workspaceTestCommand, type ConfiguredTestCommand, t
 import { isPythonBytecode } from '../../utils/build-artifacts.js';
 import { toErrorMessage } from '../../utils/errors.js';
 import { assertWorkspaceActive } from './archive-guard.js';
+import type { TestTurnHolder } from '../../shared/test-turn.js';
+import { TEST_TURN_ENV, takeTestTurn, type TestTurn } from './test-turn.js';
+import { explainStoppedRun, outOfMemoryKills } from './out-of-memory.js';
+import { testWorkerLimit } from '../../utils/test-workers.js';
 
 export interface VerifyRepoOptions {
   filter?: string;
@@ -33,6 +37,10 @@ export interface VerifyRepoOptions {
   timeoutMs?: number;
   env?: Record<string, string>;
   allowDirty?: boolean;
+  /** How long to wait while another workspace runs its tests. Without it, as long as that takes. */
+  turnWaitMs?: number;
+  /** Hears once that the run waits, and for whom. */
+  onWait?: (holder: TestTurnHolder | null) => void;
 }
 
 export interface VerifyWorkspaceOptions extends VerifyRepoOptions {
@@ -203,7 +211,8 @@ export async function readVerificationSnapshot(
 }
 
 /**
- * Runs mechanical verification for a single repository.
+ * Runs mechanical verification for a single repository. Full runs take turns on this computer: several at once can use
+ * up its memory. A filtered run is small and does not wait.
  */
 export async function verifyRepo(
   repoPath: string,
@@ -211,6 +220,39 @@ export async function verifyRepo(
   options: VerifyRepoOptions = {},
   configured?: ConfiguredTestCommand,
 ): Promise<RepoVerificationReport> {
+  const turn = await turnFor(repoPath, [{ path: repoPath, name: repoName, configured }], options);
+  try {
+    return await runRepoTests(repoPath, repoName, options, configured, turn);
+  } finally {
+    await turn?.release();
+  }
+}
+
+interface TestTarget {
+  path: string;
+  name: string;
+  configured?: ConfiguredTestCommand;
+}
+
+const selectTests = (repoPath: string, options: VerifyRepoOptions, configured?: ConfiguredTestCommand) =>
+  resolveTestCommand(repoPath, configured ?? (options.command ? { command: options.command, source: 'command-line override' } : undefined));
+
+/** One turn for all of a run's repositories, so it never stops halfway to wait. None when there is nothing heavy to run. */
+async function turnFor(workspacePath: string, targets: TestTarget[], options: VerifyRepoOptions): Promise<TestTurn | undefined> {
+  if (options.filter?.trim()) return undefined;
+  const repos: string[] = [];
+  for (const target of targets) if (await selectTests(target.path, options, target.configured)) repos.push(target.name);
+  return repos.length ? takeTestTurn({ workspacePath, repos, waitMs: options.turnWaitMs, onWait: options.onWait }) : undefined;
+}
+
+async function runRepoTests(
+  repoPath: string,
+  repoName: string,
+  options: VerifyRepoOptions,
+  configured: ConfiguredTestCommand | undefined,
+  turn: TestTurn | undefined,
+): Promise<RepoVerificationReport> {
+  const selection = await selectTests(repoPath, options, configured);
   const verifiedAt = new Date().toISOString();
   let headSha = 'unknown';
   let clean: boolean;
@@ -226,8 +268,6 @@ export async function verifyRepo(
     snapshotError = `Cannot verify repository state: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  const override = configured ?? (options.command ? { command: options.command, source: 'command-line override' } : undefined);
-  const selection = await resolveTestCommand(repoPath, override);
   if (!selection) {
     return {
       repoName,
@@ -255,7 +295,8 @@ export async function verifyRepo(
   const timeoutMs = options.timeoutMs ?? 300_000;
 
   try {
-    let result: { exitCode?: number; timedOut?: boolean; stdout?: string; stderr?: string; shortMessage?: string } = {};
+    let result: { exitCode?: number; signal?: string; timedOut?: boolean; stdout?: string; stderr?: string; shortMessage?: string } = {};
+    let stopped: Awaited<ReturnType<typeof explainStoppedRun>> = {};
     let stdout = '';
     let stderr = '';
     for (const command of commands) {
@@ -264,15 +305,23 @@ export async function verifyRepo(
         result = { timedOut: true, exitCode: 124 };
         break;
       }
-      result = await execa(command.command, command.args, {
+      const env = { ...process.env, ...options.env };
+      const killsBefore = await outOfMemoryKills();
+      const tests = execa(command.command, command.args, {
         cwd: repoPath,
         reject: false,
         timeout: remainingMs,
         env: {
-          ...process.env, CI: 'true', ...options.env,
+          ...process.env, CI: 'true', ...options.env, ...testWorkerLimit(env),
+          // A test command that runs verify itself must not wait for the turn it is part of.
+          ...(turn ? { [TEST_TURN_ENV]: 'held' } : {}),
           ...(command.runner === 'pytest' ? { PYTHONDONTWRITEBYTECODE: '1' } : {}),
         },
       });
+      if (turn && tests.pid) await turn.testsStarted(tests.pid, remainingMs);
+      result = await tests;
+      // Read at once: what the system kills later says nothing about these tests.
+      stopped = await explainStoppedRun(result, killsBefore);
       stdout = [stdout, result.stdout].filter(Boolean).join('\n').slice(-10000);
       stderr = [stderr, result.stderr].filter(Boolean).join('\n').slice(-10000);
       if (result.timedOut || result.exitCode !== 0) break;
@@ -294,7 +343,7 @@ export async function verifyRepo(
     const durationMs = Date.now() - startTime;
     const exitCode = result.exitCode ?? (result.timedOut ? 124 : 1);
 
-    const executionError = !result.timedOut && result.exitCode === undefined ? result.shortMessage : undefined;
+    const executionError = stopped.error ?? (!result.timedOut && result.exitCode === undefined ? result.shortMessage : undefined);
     let status: VerificationStatus;
     if (result.timedOut) {
       status = 'timeout';
@@ -319,6 +368,7 @@ export async function verifyRepo(
       fingerprint: proofError ? undefined : before?.fingerprint,
       contentTree: proofError ? undefined : before?.contentTree,
       durationMs,
+      ...(stopped.outOfMemory ? { outOfMemory: true } : {}),
       error: exitCode === 0 ? proofError : executionError,
       stdout: stdout || undefined,
       stderr: stderr || undefined,
@@ -350,9 +400,18 @@ export async function verifyWorkspace(
   workspacePath: string,
   options: VerifyWorkspaceOptions = {},
 ): Promise<WorkspaceVerificationReport> {
-  const verifiedAt = new Date().toISOString();
-  const startTime = Date.now();
+  let targets = await testTargets(workspacePath, options);
+  const turn = await turnFor(workspacePath, targets, options);
+  try {
+    // While the run waited, the workspace may have been archived or got other repositories.
+    if (turn?.waitedMs) targets = await testTargets(workspacePath, options);
+    return await runWorkspaceTests(workspacePath, options, targets, turn);
+  } finally {
+    await turn?.release();
+  }
+}
 
+async function testTargets(workspacePath: string, options: VerifyWorkspaceOptions): Promise<TestTarget[]> {
   const feature = await loadFeatureConfig(workspacePath);
   if (!feature) {
     throw new Error(`Workspace configuration not found at ${workspacePath}`);
@@ -370,11 +429,20 @@ export async function verifyWorkspace(
     throw new Error(`Repository "${options.repoName}" not found in workspace.`);
   }
 
+  return targets.map(({ path: repoPath, name }) => ({ path: repoPath, name, configured: workspaceTestCommand(feature, name, options) }));
+}
+
+async function runWorkspaceTests(
+  workspacePath: string,
+  options: VerifyWorkspaceOptions,
+  targets: TestTarget[],
+  turn: TestTurn | undefined,
+): Promise<WorkspaceVerificationReport> {
+  const verifiedAt = new Date().toISOString();
+  const startTime = Date.now();
   const repoReports: RepoVerificationReport[] = [];
   for (const target of targets) {
-    const configured = workspaceTestCommand(feature, target.name, options);
-    const report = await verifyRepo(target.path, target.name, options, configured);
-    repoReports.push(report);
+    repoReports.push(await runRepoTests(target.path, target.name, options, target.configured, turn));
   }
 
   let overallStatus: VerificationStatus = 'pass';
@@ -400,6 +468,7 @@ export async function verifyWorkspace(
     canProgress,
     verifiedAt,
     durationMs: totalDurationMs,
+    ...(turn?.waitedMs ? { waitedMs: turn.waitedMs } : {}),
     repos: repoReports,
   };
 

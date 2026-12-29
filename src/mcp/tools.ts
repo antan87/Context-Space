@@ -21,6 +21,7 @@ import type { KnowledgeEntryType } from '../core/knowledge/knowledge.js';
 import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge/knowledge-limits.js';
 import type { WorkroomSnapshotV1 } from '../workrooms/contracts.js';
 import {
+  GOAL_TEXT_LIMIT,
   INPUT_REQUEST_DISPLAY_LIMIT,
   INPUT_REQUEST_OPTIONS_MAX,
   INPUT_REQUEST_OPTION_LIMIT,
@@ -138,6 +139,9 @@ async function requireWorkspace(ctx: ToolContext): Promise<void> {
 }
 
 // ─── Tools ──────────────────────────────────────────────────────────────────
+
+/** An AI tool gives up on a call that takes long, so a run that must wait longer than this says so instead. */
+const MCP_TURN_WAIT_MS = 45_000;
 
 export const tools: NexusFlowTool[] = [
   ...planTools,
@@ -1341,9 +1345,34 @@ export const tools: NexusFlowTool[] = [
     },
   },
   {
+    name: 'report_goal_reached',
+    description:
+      `Say that the goal of this workspace is reached: the work the user asked for is done and checked, and nothing is left for you to do. ${BRAND_NAME} shows the user a green check with your summary and an Archive button; only the user archives. Do not call it for one finished step, while a check still runs, or while you wait for an answer (use request_user_input). Say honestly in caveats what you did not try. A new message from the user takes the report back.`,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string', minLength: 1, maxLength: GOAL_TEXT_LIMIT, description: `What was reached, in plain words of at most ${GOAL_TEXT_LIMIT} characters.` },
+        caveats: { type: 'string', maxLength: GOAL_TEXT_LIMIT, description: 'What was not tried, or is left for later.' },
+        harness: { type: 'string', description: 'Optional originating harness name (e.g. "antigravity", "claude", "codex", "pi").' },
+        ...workspaceIdProp,
+      },
+      required: ['summary'],
+    },
+    handler: async (args, ctx) => {
+      const { GoalReachedError, reportGoalReached } = await import('../core/questions/goal-reached.js');
+      try {
+        await requireWorkspace(ctx);
+        return json(await reportGoalReached(ctx.workspacePath, { summary: args.summary, caveats: args.caveats, harness: args.harness }));
+      } catch (error) {
+        return errorResult(error instanceof GoalReachedError ? error.message : `Error reporting the goal: ${toErrorMessage(error)}`);
+      }
+    },
+  },
+  {
     name: 'verify_workspace',
     description:
-      'Run mechanical verification gates (tests, builds, lints) across workspace repositories and record cryptographic proof in workspace state. Returns structured pass/fail status, process exit codes, execution duration, and Git commit SHAs.',
+      'Run mechanical verification gates (tests, builds, lints) across workspace repositories and record cryptographic proof in workspace state. Returns structured pass/fail status, process exit codes, execution duration, and Git commit SHAs. Full runs take turns on this computer: when another workspace is still running its tests after a short wait, this answers that and starts nothing.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
@@ -1370,9 +1399,12 @@ export const tools: NexusFlowTool[] = [
           command: args.command ? String(args.command).trim() : undefined,
           allowDirty: Boolean(args.allowDirty),
           timeoutMs: typeof args.timeoutSeconds === 'number' ? args.timeoutSeconds * 1000 : undefined,
+          turnWaitMs: MCP_TURN_WAIT_MS,
         });
         return json(report);
       } catch (error) {
+        const { TestTurnBusyError } = await import('../core/workspace/test-turn.js');
+        if (error instanceof TestTurnBusyError) return errorResult(error.message);
         return errorResult(`Error verifying workspace: ${toErrorMessage(error)}`);
       }
     },
@@ -1578,6 +1610,7 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
  */
 export const TELLS_THE_PERSON: ReadonlySet<string> = new Set([
   'get_screen_context',
+  'report_goal_reached',
   'request_user_input',
   'show_in_reader',
   'suggest_next',

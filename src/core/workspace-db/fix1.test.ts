@@ -1,11 +1,11 @@
 /** Fix round 1: one group per finding of the Sol review (review1.log). Each test failed on the first freeze. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import * as api from './index.js';
-import { applyBatch, dbFilePath, exportPlan, getBlock, getItem, listBlocks, listCards, maybeBackup, listBackups, restoreBackup, runQuery, startCheckRun, finishCheckRun, importPlanText, openWorkspaceDb, stripExport, WorkspaceDbError, planView, type BatchResult, type Op } from './index.js';
+import { applyBatch, dbFilePath, exportPlan, getBlock, getItem, listBlocks, listCards, maybeBackup, listBackups, restoreBackup, runQuery, startCheckRun, finishCheckRun, importPlanText, openWorkspaceDb, stripExport, WorkspaceDbError, type BatchResult, type Op } from './index.js';
 import { SAMPLE_PLAN, apply, cleanTemp, idOf, openTest, rev, runChild, seeded, tempWorkspace, track, undo } from './testing.js';
 
 afterEach(cleanTemp);

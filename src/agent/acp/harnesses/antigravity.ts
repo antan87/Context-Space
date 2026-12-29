@@ -3,6 +3,7 @@ import { detectAntigravityCliStatus, resolveDirectExecutable, withCleanPathEnv }
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { failed, runProbe } from '../launch.js';
 import type { ChatHarness } from '../types.js';
+import { runAntigravityUsage } from './antigravity-usage.js';
 
 const { binary } = HARNESSES.antigravity;
 const loginCommand = binary;
@@ -15,7 +16,7 @@ export const antigravity: ChatHarness = {
   skillPrefix: '/',
   async find({ resolveDirect = resolveDirectExecutable, probe = runProbe, ...lookup }) {
     const resolved = resolveDirect(binary, lookup);
-    if (!resolved) return failed(detectAntigravityCliStatus({ hasBinary: false }));
+    if (!resolved) return failed(detectAntigravityCliStatus({ hasBinary: false, platform: lookup.platform }));
     const env = withCleanPathEnv(lookup.env ?? process.env, resolved.path, lookup.platform ?? process.platform);
     const launch = { ...resolved.launch, env };
     const help = await probe(launch, ['acp', '--help']);
@@ -34,7 +35,7 @@ export const antigravity: ChatHarness = {
     };
     return failed({
       usable: false, setupIssue: 'probe-failed',
-      message: 'NexusFlow could not verify Antigravity ACP support. Check it in a terminal, then try again.',
+      message: 'ContextSpace could not verify Antigravity ACP support. Check it in a terminal, then try again.',
       recoveryCommand: 'agy acp --help',
     });
   },
@@ -49,6 +50,10 @@ export const antigravity: ChatHarness = {
       recoveryCommand: loginCommand,
     };
     if (error.code === -32002) return { issue: 'session-missing', message: 'This Antigravity session could not be found.' };
+  },
+  accountQuota: {
+    mode: 'cli',
+    read: (launch, options) => runAntigravityUsage(launch, { ...options, loginCommand }),
   },
   quotaReply: (reply) => reply === 'Individual quota reached'
     ? 'Antigravity reached its individual quota. Try again when the limit resets.' : undefined,

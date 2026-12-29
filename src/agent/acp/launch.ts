@@ -48,7 +48,7 @@ export function failed(status: CliStatus): Found {
     ok: false,
     failure: {
       issue: status.setupIssue ?? 'probe-failed',
-      message: status.message ?? 'NexusFlow could not verify the installed CLI.',
+      message: status.message ?? 'ContextSpace could not verify the installed CLI.',
       recoveryCommand: status.recoveryCommand,
     },
   };
@@ -79,11 +79,11 @@ export async function findBridged(
       // Node's resolution errors can include local paths and require stacks.
       const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
       const problem = code === 'MODULE_NOT_FOUND'
-        ? 'The ACP bridge is missing from the NexusFlow installation (MODULE_NOT_FOUND).'
+        ? 'The ACP bridge is missing from the ContextSpace installation (MODULE_NOT_FOUND).'
         : code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || code === 'ERR_INVALID_PACKAGE_CONFIG'
           ? `The installed ACP bridge package could not be loaded (${code}).`
-          : 'NexusFlow could not locate its ACP bridge.';
-      return failed({ usable: false, message: `${problem} Reinstall NexusFlow, then try again.` });
+          : 'ContextSpace could not locate its ACP bridge.';
+      return failed({ usable: false, message: `${problem} Reinstall ContextSpace, then try again.` });
     }
     return {
       ok: true,
@@ -99,6 +99,6 @@ export async function findBridged(
       },
     };
   } catch {
-    return failed({ usable: false, message: 'NexusFlow could not prepare the ACP launch. Check the CLI and app installation, then try again.' });
+    return failed({ usable: false, message: 'ContextSpace could not prepare the ACP launch. Check the CLI and app installation, then try again.' });
   }
 }

@@ -72,13 +72,27 @@ export function limitAttention(limits: ConversationLimits | null | undefined, no
 }
 
 /** An agent that never says when its limit resets is worth trying again after this long. */
-const TRY_AGAIN_MS = 5 * 3_600_000;
+export const TRY_AGAIN_MS = 5 * 3_600_000;
 
 /** Whether a reached limit keeps an agent from being given more work now. */
 export function blocksWork(limits: ConversationLimits | null | undefined, now = Date.now()): boolean {
   const attention = limitAttention(limits, now);
   if (!attention?.reached) return false;
   return attention.resetsAt !== null || limits?.reportedAt === undefined || now - limits.reportedAt < TRY_AGAIN_MS;
+}
+
+/**
+ * When a message to these agents can be answered again, or null when nothing is known to keep them from it now. A limit
+ * for one model does not count: another model may still work.
+ */
+export function answersAgainAt<T extends { agent: string; limits?: ConversationLimits | null }>(
+  participants: readonly T[], targets: readonly { agent: string }[], now = Date.now(),
+): number | null {
+  const resets = targets.flatMap(({ agent }) => {
+    const attention = limitAttention(newestLimits(participants, agent), now);
+    return attention?.reached && attention.resetsAt !== null && !(attention.window && isModelLimit(attention.window)) ? [attention.resetsAt] : [];
+  });
+  return resets.length ? Math.max(...resets) : null;
 }
 
 /** The newest report among agents of one kind: they share one account, so an older report is out of date. */

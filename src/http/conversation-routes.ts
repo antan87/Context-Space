@@ -55,6 +55,7 @@ export function registerConversationRoutes(
   listAgents = cacheChatAgents(),
   findSession: FindResumableSession = findListedSession,
   cliWork: () => ReadonlyMap<string, number> = () => new Map(),
+  cliPrompts: () => ReadonlyMap<string, number> = () => new Map(),
 ): void {
   const requireDashboard: MiddlewareHandler = async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -81,6 +82,7 @@ export function registerConversationRoutes(
   app.get('/api/conversations/summaries', requireDashboard, async (c) => {
     const ids = [...new Set(c.req.queries('workspace') ?? [])].slice(0, 100);
     const worked = cliWork();
+    const prompted = cliPrompts();
     const found = await Promise.all(ids.map(async (id): Promise<[string, WorkSummary | null]> => {
       // One workspace or saved chat that cannot be read says nothing about the others.
       try {
@@ -88,7 +90,8 @@ export function registerConversationRoutes(
         if (!cwd) return [id, null];
         const cliAt = worked.get(cwd);
         const chat = conversations.summary(cwd);
-        return [id, cliAt ? { ...chat, cliAt } : chat];
+        const saidAt = Math.max(chat?.saidAt ?? 0, prompted.get(cwd) ?? 0);
+        return [id, cliAt || saidAt ? { ...chat, ...(cliAt ? { cliAt } : {}), ...(saidAt ? { saidAt } : {}) } : chat];
       } catch {
         return [id, null];
       }
@@ -210,6 +213,11 @@ export function registerConversationRoutes(
   app.get(`${route}/list`, requireDashboard, async (c) => {
     const cwd = await resolveWorkspace(c.req.param('id'));
     return cwd ? c.json(conversations.list(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
+  });
+
+  app.get(`${route}/agent-messages`, requireDashboard, async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    return cwd ? c.json(conversations.agentMessages(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
   });
 
   app.get(`${route}/steps/:entryId/output`, requireDashboard, async (c) => {
@@ -498,7 +506,7 @@ export function registerConversationRoutes(
           const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
             conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode || files.length)
             ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
-            : undefined);
+            : undefined, body.afterReset === true);
           return c.json({}, 202);
         }
         // A queued message with files may lose its words; the conversation refuses one left with neither.

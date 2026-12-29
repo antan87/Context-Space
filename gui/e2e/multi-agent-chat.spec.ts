@@ -534,6 +534,20 @@ async function assertInsideViewport(page: Page, locator: ReturnType<Page['locato
   expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1);
 }
 
+/** Opens an agent's card: the first press writes to it, the next one opens the card. */
+async function openCard(page: Page, alias: string) {
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const icon = conversation.locator(`[data-agent-pill="${alias}"]`);
+  const card = page.getByRole('dialog', { name: `About ${alias}` });
+  if (await icon.getAttribute('aria-pressed') === 'false') {
+    await icon.click();
+    await expect(icon).toHaveAttribute('aria-pressed', 'true');
+  }
+  await icon.click();
+  await expect(card).toBeVisible();
+  return card;
+}
+
 test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs, removal, and empty room cleanly', async ({ page }, testInfo) => {
   const { actions, consoleErrors, pageErrors, failedRequests } = await setupMultiAgentMock(page, 'light');
   await page.goto('/#/workspaces/multi/chat');
@@ -541,13 +555,13 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(conversation).toBeVisible();
 
-  // The agents by name in the header, each with its own sign and what it may do.
-  const activeAgents = conversation.getByRole('group', { name: 'Active agents' });
+  // The agents in the message box, each with its own sign; its name says how it stands.
+  const activeAgents = conversation.getByRole('group', { name: 'Message target' });
   await expect(activeAgents).toBeVisible();
   const claudePill = activeAgents.locator('[data-agent-pill="Claude"]');
   const codexPill = activeAgents.locator('[data-agent-pill="Codex"]');
-  await expect(claudePill).toHaveText('ClaudeCan edit');
-  await expect(codexPill).toHaveText('CodexAsks first');
+  await expect(claudePill).toHaveAccessibleName(/^Claude, Can edit, memory 78%/);
+  await expect(codexPill).toHaveAccessibleName(/^Codex, Asks first(,|$)/);
   // Claude and Codex never look alike: everywhere in the chat their logo stands on a tile in their own colour.
   const tiles = (agent: string) => conversation.locator(`[data-agent-sign="${agent}"]`).evaluateAll((signs) => signs.map((sign) => {
     const { width, height } = sign.getBoundingClientRect();
@@ -575,10 +589,9 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await expect(conversation.getByText('Follow-up check after the hop cap pause.')).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Continue (+3)' })).toBeVisible();
 
-  // Quiet single memory line above composer.
-  const memoryTrigger = conversation.locator('[data-memory-share]');
-  await expect(memoryTrigger).toBeVisible();
-  await expect(memoryTrigger.locator('[data-limit-notice="near"]')).toHaveText(/^Claude: Weekly 84%, resets in (2d|1d 23h)$/);
+  // Close to a limit: a clock on the icon, the words in its name.
+  await expect(claudePill.locator('[data-limit-notice="near"]')).toBeVisible();
+  await expect(claudePill).toHaveAccessibleName(/Weekly 84%, resets in (2d|1d 23h)$/);
   // The waiting message to Claude says Claude is close to its limit; the one to Codex, which reports none, says nothing.
   const recipientLimit = conversation.locator('[data-recipient-limit]');
   await expect(recipientLimit).toHaveCount(1);
@@ -591,7 +604,7 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await page.screenshot({ path: shotPath(testInfo, 'slice3-light.png') });
 
   // Codex gets its own permission; Claude keeps the one it had.
-  await codexPill.click();
+  await openCard(page, 'Codex');
   await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-codex')).toBe(true);
   const codexCard = page.locator('[data-slot="popover-popup"]').filter({ hasText: 'Asks you each time before it changes a file.' });
   await expect(codexCard.getByText('The other agents keep their own permission.')).toBeVisible();
@@ -603,24 +616,25 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await expect(page.getByRole('option')).toHaveCount(0);
   await page.getByRole('button', { name: 'Let Codex edit' }).click();
   await expect.poll(() => actions.find((a) => a.action === 'mode')).toMatchObject({ participantId: 'p-codex', value: 'workspace-write' });
-  await expect(codexPill).toHaveText('CodexCan edit');
-  await expect(claudePill).toHaveText('ClaudeCan edit');
+  await expect(codexPill).toHaveAccessibleName(/^Codex, Can edit(,|$)/);
+  await expect(claudePill).toHaveAccessibleName(/^Claude, Can edit, memory 78%/);
   await page.getByRole('button', { name: 'Let Codex ask first' }).click();
-  await expect(codexPill).toHaveText('CodexAsks first');
-  await expect(claudePill).toHaveText('ClaudeCan edit');
+  await expect(codexPill).toHaveAccessibleName(/^Codex, Asks first(,|$)/);
+  await expect(claudePill).toHaveAccessibleName(/^Claude, Can edit, memory 78%/);
   await page.keyboard.press('Escape');
 
-  // Open the usage popup: the next reset, each limit, the agent that reports none, memory with compact & remove icons.
-  await memoryTrigger.click();
-  const memoryPopover = page.getByRole('dialog', { name: 'Usage and memory' });
-  await expect(memoryPopover.locator('[data-usage-headline]')).toHaveText(/^Next resetin (2h|1h 5\dm)Claude: five-hour limit, /);
-  await expect(memoryPopover.getByText('84% used')).toBeVisible();
-  await expect(page.getByText("Codex doesn't report its usage limits.")).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Free up memory for Claude (/compact)' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Remove Codex from chat' }).first()).toBeVisible();
-  await assertInsideViewport(page, memoryPopover);
-  await expect.poll(() => memoryPopover.evaluate((el) => Number(getComputedStyle(el.closest('[data-slot="popover-popup"]') ?? el).opacity))).toBe(1);
-  await page.screenshot({ path: shotPath(testInfo, 'slice3-popover-light.png') });
+  // Claude's card has its memory, with the command that frees it, and every limit one step further.
+  const claudeCard = await openCard(page, 'Claude');
+  await expect(claudeCard.getByRole('region', { name: "Claude's memory" })).toContainText('78% used');
+  await expect(claudeCard.getByRole('button', { name: 'Free up memory (/compact)' })).toBeVisible();
+  await claudeCard.getByRole('button', { name: 'Usage limits' }).click();
+  await expect(claudeCard.locator('[data-usage-headline]')).toHaveText(/^Next resetin (2h|1h 5\dm)Claude: five-hour limit, /);
+  await expect(claudeCard.getByText('84% used')).toBeVisible();
+  await expect(claudeCard.getByText("Codex doesn't report its usage limits.")).toBeVisible();
+  await assertInsideViewport(page, claudeCard);
+  await page.screenshot({ path: shotPath(testInfo, 'slice3-popover-light.png'), animations: 'disabled' });
+  await claudeCard.getByRole('button', { name: 'Back to Claude' }).click();
+  await expect(claudeCard.getByRole('button', { name: 'Remove Claude from chat' })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // Continue (+3) first because real backend rejects Allow while the exchange is paused at 3/3 hops.
@@ -668,7 +682,7 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
     && a.model === 'base' && a.effort === 'low'
     && a.canEdit === false
     && a.firstMessage === 'Verify the lock ordering only.')).toBe(true);
-  await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveText('AntigravityAsks first');
+  await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveAccessibleName(/^Antigravity, Asks first/);
   await expect(toAdd).toHaveCount(0);
 
   // The helpers are behind the line of the agent that started them, and each opens to its own steps beside the chat.
@@ -692,17 +706,17 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await expect(steps).toHaveCount(0);
 
   // Remove secondary agents then the last agent -> empty-room launcher appears.
-  await activeAgents.locator('[data-agent-pill="Antigravity"]').click();
+  await openCard(page, 'Antigravity');
   await expect(page.getByText('Subagents: not reported')).toBeVisible();
   await page.getByRole('button', { name: 'Remove Antigravity from chat' }).last().click();
   await expect.poll(() => actions.some((a) => a.action === 'remove')).toBe(true);
   await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveCount(0);
 
-  await activeAgents.locator('[data-agent-pill="Codex"]').click();
+  await openCard(page, 'Codex');
   await page.getByRole('button', { name: 'Remove Codex from chat' }).last().click();
   await expect(activeAgents.locator('[data-agent-pill="Codex"]')).toHaveCount(0);
 
-  await activeAgents.locator('[data-agent-pill="Claude"]').click();
+  await openCard(page, 'Claude');
   await page.getByRole('button', { name: 'Remove Claude from chat' }).last().click();
   await expect(conversation.getByText('No agents in this room. Bring one in to keep going.')).toBeVisible();
   await assertLayoutHygiene(page);
@@ -728,7 +742,7 @@ test('multi-agent chat UI renders cleanly in dark mode', async ({ page }, testIn
   await page.goto('/#/workspaces/multi/chat');
 
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
-  await expect(conversation.getByRole('group', { name: 'Active agents' })).toBeVisible();
+  await expect(conversation.getByRole('group', { name: 'Message target' })).toBeVisible();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await conversation.getByRole('button', { name: '2 helpers', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Steps', exact: true }).getByText('Audit auth middleware', { exact: true })).toBeVisible();
@@ -771,19 +785,18 @@ test('an edit request can be allowed once or turn into a permission, while the o
   expect(actions.filter((a) => a.action === 'mode' || a.action === 'permission')).toMatchObject([
     { action: 'permission', requestId: 'edit-1', decision: 'allow', letEdit: true },
   ]);
-  await expect(codexPill).toHaveText('CodexCan edit next');
-  await expect(conversation.locator('[data-agent-pill="Claude"]')).toHaveText('ClaudeCan edit');
+  await expect(codexPill).toHaveAccessibleName(/^Codex, Can edit next(,|$)/);
+  await expect(conversation.locator('[data-agent-pill="Claude"]')).toHaveAccessibleName(/^Claude, Can edit(,|$)/);
 
-  // It can be taken back before that answer comes, and also changed from the message box while the agent works.
-  await codexPill.click();
+  // It can be taken back before that answer comes, and also changed in its card while the agent works.
+  const codexCard = await openCard(page, 'Codex');
   await expect(page.getByText('Can edit from its next answer.')).toBeVisible();
   await page.screenshot({ path: shotPath(testInfo, 'next-answer-light.png'), animations: 'disabled' });
   await expect(page.getByRole('button', { name: 'Let Codex ask first' })).toBeEnabled();
-  await page.keyboard.press('Escape');
-  const mode = conversation.getByRole('combobox', { name: 'What Codex may do without asking' });
-  await expect(mode).toHaveText('Accept workspace edits (next answer)');
+  const mode = codexCard.getByRole('combobox', { name: 'Mode for Codex' });
+  await expect(mode).toHaveText('Accept workspace edits');
   await expect(mode).toBeEnabled();
-  await expect(conversation.getByRole('combobox', { name: 'Model', exact: true })).toBeDisabled();
+  await expect(codexCard.getByRole('combobox', { name: 'Model for Codex' })).toBeDisabled();
 });
 
 test('a permission that cannot be changed leaves the edit request open', async ({ page }) => {
@@ -812,7 +825,7 @@ test('a permission is set once at a time per agent, and the other agents can be 
   });
   await page.goto('/#/workspaces/multi/chat');
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
-  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await openCard(page, 'Codex');
   await page.getByRole('button', { name: 'Let Codex edit' }).last().click();
   await expect(page.getByRole('button', { name: 'Let Codex edit' }).last()).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
@@ -821,12 +834,12 @@ test('a permission is set once at a time per agent, and the other agents can be 
   const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
   await expect(request.getByRole('button', { name: 'Let Codex edit' })).toBeDisabled();
   await expect(request.getByRole('button', { name: 'Allow once' })).toBeEnabled();
-  await conversation.locator('[data-agent-pill="Claude"]').click();
+  await openCard(page, 'Claude');
   await expect(page.getByRole('button', { name: 'Let Claude ask first' })).toBeEnabled();
   await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
   settle();
   await page.keyboard.press('Escape');
-  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await openCard(page, 'Codex');
   await expect(page.getByRole('button', { name: 'Let Codex ask first' })).toBeEnabled();
 });
 
@@ -843,14 +856,14 @@ test('letting an agent edit counts as a change of its permission, so a later cho
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
   await request.getByRole('button', { name: 'Let Codex edit' }).click();
-  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await openCard(page, 'Codex');
   await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
   await page.keyboard.press('Escape');
-  await conversation.locator('[data-agent-pill="Claude"]').click();
+  await openCard(page, 'Claude');
   await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
   await page.keyboard.press('Escape');
   settle();
-  await expect(conversation.locator('[data-agent-pill="Codex"]')).toHaveText('CodexCan edit next');
+  await expect(conversation.locator('[data-agent-pill="Codex"]')).toHaveAccessibleName(/^Codex, Can edit next(,|$)/);
 });
 
 test('a failed model lookup can be retried without losing the first message', async ({ page }) => {
@@ -895,13 +908,132 @@ test('an agent that finishes joining does not close the form of another one', as
   await expect(message).toHaveValue('Keep this');
 });
 
-test('two agents keep their words in the narrow panel', async ({ page }, testInfo) => {
+/** Three agents that are free, with Codex at its limit when asked for. */
+function threeAgents(snapshot: ConversationSnapshot, codexAtLimit = false) {
+  const room = snapshot.room!;
+  room.pendingHops = [];
+  room.activeExchange = null;
+  const [claude, codex] = room.participants;
+  Object.assign(claude!, { status: 'ready', limits: null });
+  Object.assign(codex!, { status: 'ready', limitsReported: true });
+  if (codexAtLimit) {
+    const resetsAt = Date.now() + 2 * 3_600_000;
+    codex!.limits = { status: 'reached', resetsAt, reportedAt: Date.now(), windows: [{ label: 'Five-hour limit', usedPercent: 100, status: 'reached', resetsAt }] };
+  }
+  room.participants.push({ ...claude!, id: 'p-agy', alias: 'Antigravity', agent: 'antigravity', agentName: 'Antigravity' });
+}
+
+test('a message can go to some agents, chosen with the icons, the menu or the keyboard', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', (snapshot) => threeAgents(snapshot));
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const box = conversation.getByRole('textbox', { name: 'Message', exact: true });
+  const icon = (alias: string) => conversation.locator(`[data-agent-pill="${alias}"]`);
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude');
+
+  await icon('Antigravity').hover();
+  await conversation.getByRole('button', { name: 'Also write to Antigravity' }).click();
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude and Antigravity');
+  await expect(icon('Codex')).toHaveAttribute('aria-pressed', 'false');
+  await box.fill('Compare your answers');
+  await box.press('Enter');
+  await expect.poll(() => actions.find((a) => a.action === 'send')).toMatchObject({ targetParticipantIds: ['p-claude', 'p-agy'], turnMode: 'turns' });
+
+  // The menu ticks the same agents, and the last one cannot be left out.
+  await conversation.getByRole('button', { name: 'Who gets this message: 2 agents' }).click();
+  const menu = page.getByRole('dialog', { name: 'Who gets this message' });
+  await expect(menu.getByRole('checkbox', { name: 'Write to Antigravity' })).toBeChecked();
+  await menu.getByRole('checkbox', { name: 'Write to Codex' }).click();
+  await expect(box).toHaveAttribute('placeholder', 'Write to all agents');
+  await menu.getByRole('checkbox', { name: 'Write to Claude' }).click();
+  await menu.getByRole('checkbox', { name: 'Write to Codex' }).click();
+  await expect(box).toHaveAttribute('placeholder', 'Write to Antigravity');
+  await expect(menu.getByRole('checkbox', { name: 'Write to Antigravity' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  await icon('Codex').click({ modifiers: ['Control'] });
+  await expect(box).toHaveAttribute('placeholder', 'Write to Codex and Antigravity');
+  await icon('Claude').click();
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude');
+
+  // Names typed with @ count first; choosing with the icons after that turns them into plain words.
+  await box.fill('@Codex look at this');
+  await expect(icon('Codex')).toHaveAttribute('aria-pressed', 'true');
+  await icon('Antigravity').click();
+  await expect(box).toHaveValue('Codex look at this');
+  await expect(icon('Codex')).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('an agent at its limit drops out while others can answer, and stays when it is chosen on purpose', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', (snapshot) => threeAgents(snapshot, true));
+  await page.clock.install();
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const box = conversation.getByRole('textbox', { name: 'Message', exact: true });
+  const note = conversation.getByRole('group', { name: 'Usage limit' });
+  await expect(note).toContainText(/^Codex hit its limit\. It resets at /);
+
+  await conversation.getByRole('button', { name: 'Who gets this message' }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude and Antigravity');
+  await expect(note).toContainText(/^Codex hit its limit, so this goes to Claude and Antigravity\. It joins again at /);
+  await expect(conversation.locator('[data-agent-pill="Codex"]')).toHaveAccessibleName(/left out until its limit resets$/);
+  await box.fill('Go on');
+  await box.press('Enter');
+  await expect.poll(() => actions.find((a) => a.action === 'send')).toMatchObject({ targetParticipantIds: ['p-claude', 'p-agy'] });
+
+  // Said once: put away, only the clock on the icon is left.
+  await note.getByRole('button', { name: 'Got it' }).click();
+  await expect(note).toHaveCount(0);
+  await expect(conversation.locator('[data-agent-pill="Codex"] [data-limit-notice="reached"]')).toBeVisible();
+
+  // The limit resets: it is back without a press.
+  await page.clock.fastForward('02:01:00');
+  await expect(box).toHaveAttribute('placeholder', 'Write to all agents');
+  await expect(conversation.locator('[data-limit-notice]')).toHaveCount(0);
+});
+
+test('an agent at its limit gets the message when the person adds it anyway, once the limit resets', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', (snapshot) => threeAgents(snapshot, true));
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const box = conversation.getByRole('textbox', { name: 'Message', exact: true });
+  await conversation.locator('[data-agent-pill="Codex"]').click({ modifiers: ['Control'] });
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude and Codex');
+  // Claude gets it now and Codex later: the app sorts that out from one request.
+  await box.fill('Both of you');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => actions.find((a) => a.action === 'queue')).toMatchObject({ afterReset: true, targetParticipantIds: ['p-claude', 'p-codex'] });
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await expect(box).toHaveAttribute('placeholder', 'Write to Codex');
+  await expect(conversation.getByRole('group', { name: 'Usage limit' })).toContainText(/^Codex hit its limit\. What you send waits until /);
+  await expect(conversation.getByRole('button', { name: /^Send at \S/ })).toBeVisible();
+});
+
+test('a split message to a working agent and one at its limit shows Queue instead of Send', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', (snapshot) => {
+    threeAgents(snapshot, true);
+    snapshot.room!.participants[0]!.status = 'working';
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const box = conversation.getByRole('textbox', { name: 'Message', exact: true });
+  await conversation.locator('[data-agent-pill="Codex"]').click({ modifiers: ['Control'] });
+  await expect(box).toHaveAttribute('placeholder', 'Write to Claude and Codex');
+  await box.fill('Wait for both');
+  await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  await expect(box).toHaveValue('');
+  await expect.poll(() => actions.find((a) => a.action === 'queue')).toMatchObject({ afterReset: true, targetParticipantIds: ['p-claude', 'p-codex'] });
+});
+
+test('two agents stand side by side in the narrow panel', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 420, height: 800 });
   await setupMultiAgentMock(page, 'light', bothWorking);
   await page.goto('/#/workspaces/multi/chat');
-  const pills = page.getByRole('group', { name: 'Active agents' }).locator('[data-agent-pill]');
-  await expect(pills).toHaveText(['ClaudeCan edit', 'CodexAsks first']);
-  await expect(pills.getByText('Asks first')).toBeVisible();
+  const pills = page.getByRole('group', { name: 'Message target' }).locator('[data-agent-pill]');
+  await expect(pills).toHaveCount(2);
   const [first, second] = [await pills.nth(0).boundingBox(), await pills.nth(1).boundingBox()];
   expect(second!.y).toBe(first!.y);
   await assertLayoutHygiene(page);
@@ -909,7 +1041,7 @@ test('two agents keep their words in the narrow panel', async ({ page }, testInf
 });
 
 for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }, { width: 420, height: 800 }]) {
-  test(`three agents fit the header at ${size.width}x${size.height}`, async ({ page }, testInfo) => {
+  test(`three agents fit the message box at ${size.width}x${size.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize(size);
     await setupMultiAgentMock(page, 'dark', (snapshot) => {
       bothWorking(snapshot);
@@ -920,8 +1052,12 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }, 
     const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
     const pills = conversation.locator('[data-agent-pill]');
     await expect(pills).toHaveCount(3);
-    for (const name of ['Claude', 'Codex', 'Antigravity']) await expect(pills.getByText(name, { exact: true })).toBeVisible();
-    for (const pill of await pills.all()) await assertInsideViewport(page, pill);
+    const rows = new Set<number>();
+    for (const pill of await pills.all()) {
+      await assertInsideViewport(page, pill);
+      rows.add((await pill.boundingBox())!.y);
+    }
+    expect(rows.size).toBe(1);
     await assertLayoutHygiene(page);
     await page.screenshot({ path: shotPath(testInfo, `three-agents-${size.width}.png`), animations: 'disabled' });
   });

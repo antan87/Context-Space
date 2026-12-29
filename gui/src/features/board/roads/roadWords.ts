@@ -89,7 +89,6 @@ export function bendLabel(surprises: readonly RoadSurprise[]): string {
     case 'dropped': return s.items.length ? `${plural(s.items.length, 'step', 'steps')} dropped` : 'Goal dropped';
     case 'moved': return `${plural(s.items.length, 'step', 'steps')} moved to another goal`;
     case 'rewritten': return `Now: ${shortTitle(s.after ?? '')}`;
-    case 'chose': return s.after ?? 'A choice was made for you';
     case 'added': return `${plural(s.items.length, 'step', 'steps')} added`;
   }
 }
@@ -98,7 +97,6 @@ export function bendLabel(surprises: readonly RoadSurprise[]): string {
 export function bendNote(surprises: readonly RoadSurprise[]): string {
   if (surprises.length > 1) return '';
   const s = surprises[0]!;
-  if (s.kind === 'chose') return 'Chosen for you';
   if (s.kind === 'rewritten') return s.why ? 'Rewritten' : 'Rewritten, no reason given';
   return s.why ? 'With a reason' : 'No reason given';
 }
@@ -110,7 +108,6 @@ export function surpriseTitle(s: RoadSurprise): string {
     case 'dropped': return n ? `${who} dropped ${n === 1 ? 'a step' : `${n} steps`} from your plan` : `${who} dropped a goal from your plan`;
     case 'moved': return `${who} moved ${n === 1 ? 'a step' : `${n} steps`} to another goal`;
     case 'rewritten': return `${who} changed what a step is about`;
-    case 'chose': return `${who} chose something for you`;
     case 'added': return `${who} added ${n === 1 ? 'a step' : `${n} steps`} on the way`;
   }
 }
@@ -140,8 +137,6 @@ export function askWhy(s: RoadSurprise): string {
     case 'dropped': return `Why did you drop ${what} from the plan? `;
     case 'moved': return `Why did you move ${what} to another goal? `;
     case 'rewritten': return `Why does "${shortTitle(s.before ?? '')}" now say "${shortTitle(s.after ?? '')}"? `;
-    case 'chose': return `About ${what}, where you chose "${s.after ?? ''}": why that? `;
     case 'added': return `Why did you add ${what}? `;
   }
 }
-export const askOtherway = (s: RoadSurprise) => `About "${shortTitle(s.items[0]?.title ?? '')}": you chose "${s.after ?? ''}". I would rather `;

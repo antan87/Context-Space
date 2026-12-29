@@ -6,6 +6,7 @@
  */
 
 import type { Hono } from 'hono';
+import { takeBackGoalReached } from '../core/questions/goal-reached.js';
 import { workspaceNeeds } from '../core/questions/needs-you.js';
 import { mapWithConcurrency } from '../utils/concurrency.js';
 
@@ -28,5 +29,13 @@ export function registerNeedsYouRoute(app: Hono, resolveWorkspace: (id: string) 
       }
     });
     return c.json({ workspaces: found.filter((needs) => needs !== null) });
+  });
+
+  // "Not done yet": the user takes back what an AI said about the goal.
+  app.delete('/api/workspace/:id/goal-reached', async (c) => {
+    const root = await resolveWorkspace(c.req.param('id')).catch(() => null);
+    if (!root) return c.json({ error: 'Workspace unavailable.' }, 404);
+    await takeBackGoalReached(root);
+    return c.json({ ok: true });
   });
 }

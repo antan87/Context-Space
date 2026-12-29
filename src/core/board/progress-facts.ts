@@ -12,7 +12,7 @@
 
 import { execa } from 'execa';
 
-import type { LifecycleStep, RepoVerificationReport, VerificationStatus, WorkspaceVerificationReport } from '../../types.js';
+import type { LifecycleStep, RepoVerificationReport, WorkspaceVerificationReport } from '../../types.js';
 import { gitStateFingerprint, reuseWhileGitStateIs } from '../../utils/git-state.js';
 import { isGitRepo } from '../../utils/git.js';
 import { getWorkspaceRepoPaths } from '../../utils/multi-git.js';
@@ -126,7 +126,7 @@ const REASON_LIMIT = 200;
 
 function shortReason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  // eslint-disable-next-line no-control-regex
+   
   return text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, REASON_LIMIT) || 'Unknown error';
 }
 

@@ -18,6 +18,8 @@ export interface ChatHost {
   trySave(cwd: string, room: ConversationRoom): void;
   /** Tells everyone who watches this chat that it changed. */
   changed(cwd: string, room: ConversationRoom): void;
+  /** The person wrote a message, and it was given to an agent. */
+  personWrote(cwd: string): void;
   /** An agent is free again, so whatever waits may go on. */
   goOn(cwd: string, room: ConversationRoom): void;
   /** Sends a message as the person. Throws when the workspace is closing or an agent it is for is not ready. */

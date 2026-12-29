@@ -10,7 +10,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { execa } from 'execa';
 
 import { getGeneratorVersion, readRepoState } from '../../analyzers/analysis-cache.js';
 import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';

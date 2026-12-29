@@ -12,6 +12,7 @@ import {
   BOARD_LIMITS, BOARD_NODE_ID_FORMATS, DB_CARD_ID, boardFields, boardRequestId, isBoardId, isBoardNodeId, isBoardStepKey,
 } from '../core/board/board-schemas.js';
 import type { Board, BoardCard, BoardChange } from '../core/board/board.js';
+import { mcpActorName } from './actor.js';
 import type { NexusFlowTool } from './tools.js';
 
 const harness = z.string().max(40).optional().describe('Optional name of the assistant calling this, for example "claude" or "codex". The board shows it as the one who made the change.');
@@ -35,13 +36,6 @@ function friendly(error: unknown): string {
     return issue ? `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}` : 'The input is not valid.';
   }
   return error instanceof Error ? error.message : String(error);
-}
-
-/** The name a change is logged under: the tool's own, never `user`, which is the person at the app. */
-async function actorOf(name: string | undefined): Promise<string> {
-  const { boardActorName } = await import('../core/board/board.js');
-  const actor = boardActorName(name);
-  return !actor || actor === 'user' ? 'ai' : actor;
 }
 
 function boardTool<T extends z.ZodObject>(
@@ -76,7 +70,7 @@ function boardTool<T extends z.ZodObject>(
         if (!(await loadFeatureConfig(ctx.workspacePath))) throw new Error('Workspace not found.');
         // This server can be started below the workspace root; the board lives at the root.
         const root = (await findWorkspaceRoot(ctx.workspacePath)) ?? ctx.workspacePath;
-        const result = await action(validated, { root, by: await actorOf((validated as { harness?: string }).harness), database: storeOf(root) === 'database' });
+        const result = await action(validated, { root, by: await mcpActorName((validated as { harness?: string }).harness), database: storeOf(root) === 'database' });
         // Compact: a board read can be large, and the one reading it is a model.
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (error) {

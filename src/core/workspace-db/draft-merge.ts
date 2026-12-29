@@ -7,7 +7,7 @@ import { byteDigest, DATA_EXPORT, findExport, PLAN_EXPORT, planHeader, readDataE
 import { ID_PATTERN, markUsed, newId } from './ids.js';
 import { LIMITS, OpError, type OpContext } from './ops.js';
 import { exportPlan } from './plan-io.js';
-import { isItemKind, parseDetail, parsePlanText, renderBody, structureProblems, TASK, type BlockKind, type ParsedPlan } from './plan-text.js';
+import { isItemKind, parseDetail, parsePlanText, renderBody, structureProblems, TASK, type ParsedPlan } from './plan-text.js';
 import { exportPortableSnapshot } from './snapshot.js';
 import { getRevision } from './reads.js';
 import { deletedRowRevision, type DocBlock } from './store.js';

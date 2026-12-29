@@ -277,6 +277,14 @@ describe('participant-scoped room MCP tools and broker', () => {
     expect(handles[1]!.sent).toHaveLength(2);
     const askHop = conversations.get(cwd)!.room!.pendingHops.find((h) => h.status === 'waiting')!;
     expect(askHop.reason).toBe('ask');
+    // A page outside the chat sees the same: three delivered, one that waits for the person.
+    const feed = conversations.agentMessages(cwd);
+    expect(feed.items.map(({ text, to, status }) => [text, to, status])).toEqual([
+      ['Hop 1', 'Codex', 'delivered'], ['Broadcast', 'Codex', 'delivered'], ['Broadcast', 'Antigravity', 'delivered'], ['Hop 4 paused', 'Codex', 'waiting'],
+    ]);
+    expect(new Set(feed.items.map(({ exchangeId }) => exchangeId))).toEqual(new Set([feed.activeExchange!.exchangeId]));
+    expect(feed.items.at(-1)).toMatchObject({ id: askHop.hopId, kind: 'waiting', reason: 'ask', at: expect.any(Number) });
+    expect(feed.waitingCount).toBe(1);
     expect((await postDashboard({ action: 'hop-decision', id: roomId, hopId: askHop.hopId, decision: 'allow' })).status).toBe(200);
     await vi.waitFor(() => expect(handles[1]!.sent).toHaveLength(3));
     expect(handles[1]!.sent[2]!.text).toContain('Hop 4 paused');

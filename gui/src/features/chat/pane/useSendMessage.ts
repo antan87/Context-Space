@@ -1,6 +1,6 @@
 import { useEffect, useRef, type FormEvent } from 'react';
 import type { ConversationFile } from '../../../../../src/agent/conversation-types.js';
-import { sentTargets, suggestionTargets, type MessageTargets, type draftTargets, type messageAvailability } from './messageTargets.js';
+import { sentTargets, suggestionTargets, type MessageTargets, type Recipients, type messageAvailability } from './messageTargets.js';
 import type { RoomView } from './roomView.js';
 import type { ConversationActions } from './useConversationActions.js';
 import type { MessageDraft } from './useMessageDraft.js';
@@ -10,18 +10,17 @@ interface QueuedRequest extends MessageTargets {
   text: string;
   files: ConversationFile[];
   id: string;
+  afterReset: boolean;
 }
 
 const sameFiles = (a: readonly ConversationFile[], b: readonly ConversationFile[]) =>
   a.length === b.length && a.every((file, index) => file.id === b[index]?.id);
 
 /** Sends what is in the message box, or puts it in the queue while the agents it is for are busy. */
-export function useSendMessage({ conversationId, room, all, targets, availability, connected, draft, actions, onSent }: {
+export function useSendMessage({ conversationId, room, recipients, availability, connected, draft, actions, onSent }: {
   conversationId: string | null;
   room: RoomView;
-  /** The message box writes to all agents. */
-  all: boolean;
-  targets: ReturnType<typeof draftTargets>;
+  recipients: Recipients;
   availability: ReturnType<typeof messageAvailability>;
   connected: boolean;
   draft: MessageDraft;
@@ -30,7 +29,7 @@ export function useSendMessage({ conversationId, room, all, targets, availabilit
   onSent: { leaves: () => void; arrived: () => void };
 }) {
   const { act, pending } = actions;
-  const { canSend, canQueue } = availability;
+  const { canSend, canQueue, afterReset } = availability;
   const queued = useRef<QueuedRequest | null>(null);
   useEffect(() => {
     if (queued.current && queued.current.conversationId !== conversationId) queued.current = null;
@@ -39,19 +38,20 @@ export function useSendMessage({ conversationId, room, all, targets, availabilit
   function submit(event: FormEvent) {
     event.preventDefault();
     const { text, files } = draft;
-    const goesTo = sentTargets(text, room, all);
+    const goesTo = sentTargets(recipients, room);
     // A queued request whose answer was lost is retried as itself in the same conversation, even once the
     // turn ended, so the server can tell it already has it and it is never sent a second time.
     const last = queued.current;
     const again = last !== null && last.conversationId === conversationId && last.text === text && sameFiles(last.files, files);
     if (!pending && draft.hasMessage && ((!canSend && canQueue) || (again && connected && !room.ended))) {
       // A retry of the same words in the same room keeps its ID and targets, so the queue never duplicates or drops routing.
-      const request = again ? last : { conversationId, text, files, id: crypto.randomUUID(), ...goesTo };
+      const request = again ? last : { conversationId, text, files, id: crypto.randomUUID(), afterReset, ...goesTo };
       queued.current = request;
       void act({
         action: 'queue',
         queuedId: request.id,
         text,
+        ...(request.afterReset ? { afterReset: true } : {}),
         ...(files.length ? { files } : {}),
         ...(request.targetParticipantIds ? { targetParticipantIds: request.targetParticipantIds } : {}),
         ...(request.turnMode ? { turnMode: request.turnMode } : {}),
@@ -72,9 +72,9 @@ export function useSendMessage({ conversationId, room, all, targets, availabilit
   /** Sends a question the app suggested. The message box keeps what is in it. */
   function ask(text: string, onAsked: () => void) {
     if (pending || !conversationId || room.ended || room.empty) return;
-    const goesTo = suggestionTargets(room, all, targets);
+    const goesTo = suggestionTargets(recipients.targets, room);
     if (!canSend && canQueue) {
-      void act({ action: 'queue', queuedId: crypto.randomUUID(), text, ...goesTo }, onAsked);
+      void act({ action: 'queue', queuedId: crypto.randomUUID(), text, ...(afterReset ? { afterReset } : {}), ...goesTo }, onAsked);
       return;
     }
     if (!canSend) return;

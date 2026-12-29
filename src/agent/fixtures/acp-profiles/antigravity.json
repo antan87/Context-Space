@@ -88,6 +88,7 @@
   },
   "disabledRegistrations": [],
   "quotaReply": "Individual quota reached",
+  "reportsCliQuota": true,
   "effort": {
     "id": "thought_level",
     "initialValue": "high",

@@ -3,7 +3,7 @@
  * The documents of a workspace: the list of them, and why one could not be saved.
  */
 
-export type DocumentCatalogKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
+export type DocumentCatalogKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'video' | 'download';
 
 export interface DocumentCatalogItem {
   path: string;

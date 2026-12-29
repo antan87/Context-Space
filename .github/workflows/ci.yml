@@ -44,6 +44,14 @@ jobs:
         run: npm run build
 
       # The rules read only the text of the files, so every system gives the same answer.
+      - name: Lint Backend
+        if: runner.os == 'Linux'
+        run: npm run lint:backend
+
+      - name: Typecheck Desktop
+        if: runner.os == 'Linux'
+        run: npm run typecheck:desktop
+
       - name: Lint GUI
         if: runner.os == 'Linux'
         run: npm run lint --prefix gui

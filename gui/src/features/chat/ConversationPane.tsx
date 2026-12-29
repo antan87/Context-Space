@@ -1,9 +1,12 @@
 import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from 'react';
-import { isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
+import { useNavigate } from 'react-router-dom';
+import { lastSaidAt } from '../../../../src/agent/conversation-summary.js';
+import { hasNextInQueue, isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Button } from '../../design/index.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
+import { useClockTick } from '../../lib/useClockTick.js';
 import { useSteadyCallback } from '../../lib/useSteadyCallback.js';
 import type { Feature } from '../../types.js';
 import { documentFileUrl } from '../board/boardActions.js';
@@ -13,20 +16,23 @@ import { PullRequestCardsActive } from '../pulls/pullRequestCardsActive.js';
 import { PullRequestNews } from '../pulls/PullRequestNews.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { toPromptText } from '../terminal/promptFill.js';
+import { workspaceMenuPath } from '../workspace-shell/destinations.js';
+import { openInAppBrowser } from '../workspace-shell/openRequests.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { EmptyRoomLauncher, HARNESS_DRAG_TYPE } from './AddAgent.js';
-import { AgentPills } from './AgentPills.js';
 import { droppedFiles, madeFiles } from './chatFiles.js';
+import { limitedIds, usageNow } from './chatLimits.js';
 import { groupWork } from './chatWork.js';
 import { useIsListed, useShowConversation } from './conversationList.js';
 import { conversationAvailability } from './conversationViewState.js';
+import { GoalReachedCard } from './GoalReachedCard.js';
 import type { JoinOptions } from './HarnessPopout.js';
 import { AgentPicker } from './pane/AgentPicker.js';
 import { ChatEnd } from './pane/ChatEnd.js';
 import { ConversationHeader } from './pane/ConversationHeader.js';
 import { MessageEntries } from './pane/MessageEntries.js';
 import { MessageForm } from './pane/MessageForm.js';
-import { draftTargets, messageAvailability } from './pane/messageTargets.js';
+import { FOCUS_ONLY, messageAvailability, messageRecipients, withoutMentions } from './pane/messageTargets.js';
 import { EarlierDrafts, OtherDrafts } from './pane/OtherDrafts.js';
 import { knownConfig } from './pane/roomView.js';
 import { useAgentPicker, useResumeRequest, useShowRequest } from './pane/useAgentPicker.js';
@@ -88,7 +94,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     setShownId(snapshot?.id);
     if (shownId) setError('');
   }
-  const { room, all, setAll, choose, unchoose } = useRoom(snapshot);
+  const { room, choice, setChoice, choose, unchoose } = useRoom(snapshot);
   const agents = useConversationAgents(path, active);
   const picker = useAgentPicker({ workspaceId: id, active, known, open: connected, snapshot });
   const { selecting } = picker;
@@ -112,8 +118,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   });
   const incoming = incomingDraft?.workspaceKey === workspaceKey ? incomingDraft : undefined;
   const showQuestion = useWaitingQuestion(selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null, active, draft.started || Boolean(incoming));
-  const targets = draftTargets(draft.text, room, all);
-  const availability = messageAvailability({ room, targets, all, connection, changingIds, queued: snapshot?.queue?.length ?? 0 });
+  const now = usageNow(useClockTick(), room.participants);
+  const limited = limitedIds(room.participants, now);
+  const recipients = messageRecipients(draft.text, room, choice, limited);
+  const availability = messageAvailability({
+    room,
+    targets: recipients.targets,
+    connection,
+    changingIds,
+    queued: snapshot?.queue?.length ?? 0,
+    queueBlocks: Boolean(snapshot?.queuePaused || snapshot?.queueHold || hasNextInQueue(snapshot?.queue ?? [])),
+    now,
+  });
 
   // What the chat shows.
   const openFile = useOpenFileReference(id, workspace.workspacePath, workspace.repos);
@@ -141,7 +157,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   if (snapshot && opened?.id !== snapshot.id) setOpened({ id: snapshot.id, entries: entries.length });
 
   const { submit, ask } = useSendMessage({
-    conversationId: snapshot?.id ?? null, room, all, targets, availability, connected, draft, actions,
+    conversationId: snapshot?.id ?? null, room, recipients, availability, connected, draft, actions,
     onSent: {
       leaves: follow,
       arrived: () => {
@@ -183,7 +199,23 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
 
   function focusAgent(participantId: string) {
     if (disabled) return;
-    setAll(false);
+    setChoice(FOCUS_ONLY);
+    moveFocus(participantId);
+  }
+
+  /** The person chose who gets the message: one agent, some of them, or everyone who can answer. */
+  function writeTo(participantIds: string[], everyone = false) {
+    const [first] = participantIds;
+    if (disabled || first === undefined) return;
+    // Names typed with @ count before what is chosen, so they become plain words.
+    const words = withoutMentions(draft.text, room.participants);
+    if (words !== draft.text) draft.edit(words);
+    setChoice(participantIds.length === 1 ? FOCUS_ONLY
+      : { ids: participantIds, kept: everyone ? [] : participantIds.filter((participantId) => limited.has(participantId)) });
+    if (!room.focusedId || !participantIds.includes(room.focusedId)) moveFocus(first);
+  }
+
+  function moveFocus(participantId: string) {
     choose(participantId);
     void act({ action: 'focus', participantId }).then((ok) => { if (!ok) unchoose(participantId); });
   }
@@ -222,7 +254,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     onOpenChange: setJoiningAgent,
     onJoin: (options: JoinOptions) => act({ action: 'join', ...options }, (result) => {
       if (typeof result?.participantId !== 'string') return;
-      setAll(false);
+      setChoice(FOCUS_ONLY);
       choose(result.participantId);
     }),
   };
@@ -236,11 +268,16 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     onOpenFile: openMessageFile,
   }), [workspace.workspacePath, id, openMessageFile]);
   const openMadeFile = useCallback((file: string) => openMessageFile(file), [openMessageFile]);
+  const navigate = useNavigate();
+  const openPageInBrowser = useSteadyCallback((url: string, title?: string) => {
+    openInAppBrowser(id, { url, title });
+    navigate(workspaceMenuPath(id, 'browser'));
+  });
   const answerPermission = useSteadyCallback(actions.answerPermission);
   const answerQuestion = useSteadyCallback(actions.answerQuestion);
   const answerSignIn = useSteadyCallback(actions.answerSignIn);
   const prefillReview = useSteadyCallback((peerId: string, peerAlias: string, author: string) => {
-    setAll(false);
+    setChoice(FOCUS_ONLY);
     if (peerId !== room.focusedId) focusAgent(peerId);
     fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
   });
@@ -285,30 +322,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
       <ConversationHeader workspace={workspace} active={active} title={selecting ? undefined : room.title} strip={strip} onTerminal={onTerminal}
         newConversation={snapshot && !selecting && !room.ended
           ? { disabled, onStart: newConversation }
-          : undefined}>
-        {snapshot && !selecting && room.participants.length > 0 && (
-          <AgentPills
-            className={room.participants.length > 1
-              ? 'order-last w-full @min-[600px]:order-none @min-[600px]:w-auto @min-[600px]:max-w-2/3 @min-[600px]:justify-end'
-              : 'max-w-2/3 justify-end'}
-            participants={room.participants}
-            focusedParticipantId={room.focusedId}
-            reservedParticipantIds={room.reservedIds}
-            changingIds={changingIds}
-            disabled={disabled}
-            onFocus={focusAgent}
-            onAct={(body) => {
-              const { action, participantId, value } = body;
-              if ((action === 'model' || action === 'effort' || action === 'mode') && typeof participantId === 'string' && typeof value === 'string') {
-                void actions.changeConfig(action, participantId, value);
-              } else void act(body);
-            }}
-            onCompact={compact}
-            onReconnect={reconnect}
-            onRemove={dismissAgent}
-          />
-        )}
-      </ConversationHeader>
+          : undefined} />
       <div className="shrink-0">
         <WhereAreWeNotices strip={strip} />
       </div>
@@ -346,6 +360,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                     turns={steps.finished} openTurnKey={steps.openKey} onToggleSteps={steps.toggle}
                     open={connected} changingIds={changingIds} handoffDisabled={handoffDisabled}
                     links={links} renderAfterParagraph={pullRequests.cardsFor} onOpenFile={openMadeFile}
+                    onOpenInBrowser={archived ? undefined : openPageInBrowser}
                     onPermission={answerPermission} onQuestion={answerQuestion} onSignIn={answerSignIn}
                     onPrefillReview={prefillReview} onDismiss={dismissAgent} />
                 </PullRequestCardsActive>
@@ -356,23 +371,24 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                   <EmptyRoomLauncher {...launcher} />
                 </div>
               )}
+              {snapshot && !archived && <GoalReachedCard workspaceId={id} active={active} busy={snapshot.status === 'working'} saidAt={lastSaidAt(snapshot)} onNotDone={() => composer.current?.focus()} />}
               {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
               {connected && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {room.name}…</p>}
               {connected && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} />}
               <OtherDrafts draft={draft} ended={room.ended} canUse={snapshot !== null && !room.ended} />
               {(!snapshot || room.ended) && <EarlierDrafts draft={draft} />}
               {snapshot && room.ended && (
-                <QueuedMessages queue={snapshot.queue ?? []} paused={false} hold={null} working={false} ended
+                <QueuedMessages queue={snapshot.queue ?? []} participants={room.participants} now={now} paused={false} hold={null} working={false} ended
                   disabled={disabled} act={(body, after) => void act(body, after)} keep={draft.keepQueued} />
               )}
               {connected && snapshot?.status === 'stopping' && <p role="status" className="text-xs text-muted-foreground">Stopping {room.name}…</p>}
             </div>
           </div>
           {snapshot && !room.ended && (
-            <MessageForm workspaceId={id} snapshot={snapshot} room={room} all={all} draft={draft} availability={availability}
+            <MessageForm workspaceId={id} snapshot={snapshot} room={room} recipients={recipients} limitedIds={limited} now={now} draft={draft} availability={availability}
               connected={connected} canAttach={canAttach} actions={actions} launcher={launcher} composer={composer}
               describedBy={connected && snapshot.status === 'working' ? statusId : undefined}
-              onSubmit={submit} onAll={setAll} onFocusAgent={focusAgent} onCompact={compact}
+              onSubmit={submit} onTargets={writeTo} onFocusAgent={focusAgent} onCompact={compact} onReconnect={reconnect} onRemove={dismissAgent} onHandedOver={() => setChoice(FOCUS_ONLY)}
               onCommand={(text) => sendTo(room.participants.length > 1 ? room.focusedId : null, text)}
               suggestions={!archived && <>
                 <PullRequestNews workspaceId={id} prs={pullRequests.all} active={active} onShow={pullRequests.show} />

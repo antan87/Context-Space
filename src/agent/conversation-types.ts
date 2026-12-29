@@ -338,7 +338,7 @@ export interface ConversationSnapshot {
   memorySize?: number | null;
   /** The account's usage limits as the agent last reported them; null until it reports any. Not the context memory. */
   limits?: ConversationLimits | null;
-  /** Whether this agent reports its usage limits at all (Claude and Codex do; Antigravity does not). */
+  /** Whether this agent reports its usage limits at all (Claude, Codex, and Antigravity do). */
   limitsReported?: boolean;
   /** Whether this agent reports subagent child sessions over ACP. */
   subagentsReported?: boolean;
@@ -419,6 +419,20 @@ export interface RoomEntryMeta {
   updatedAt?: number;
   /** Here the agent began a turn by itself, such as when a command it left running ended. */
   ownTurn?: true;
+  /** The exchange a message between agents belongs to. */
+  exchangeId?: string;
+  /** On the notice that one agent took over from another that a usage limit stopped. */
+  handover?: RoomHandover;
+}
+
+export interface RoomHandover {
+  /** The agents as the chat names them. */
+  from: string;
+  fromHarness?: string;
+  to: string;
+  toHarness?: string;
+  /** The limit in words, such as "five-hour limit". */
+  limit?: string;
 }
 
 export interface RoomExchangeState {
@@ -438,6 +452,8 @@ export interface PendingAgentHop {
   message: string;
   reason?: 'ask' | 'hop-limit';
   status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+  /** When the agent sent it (ms). Hops saved by an older version have none. */
+  createdAt?: number;
   /** True once the authorized delivery actually started a turn (so un-delivered allowed hops recover on restart). */
   delivered?: boolean;
 }
@@ -520,6 +536,13 @@ export interface ConversationQueued {
   files?: ConversationFile[];
   targetParticipantIds?: string[];
   turnMode?: RoomTurnMode;
+  /** It waits for the limit of the agent it is for, which resets then. The other messages go past it. */
+  waitsUntil?: number;
+}
+
+/** Whether anything waits for its turn. A message that waits for a limit to reset holds nothing up. */
+export function hasNextInQueue(queue: readonly ConversationQueued[]): boolean {
+  return queue.some(({ waitsUntil }) => waitsUntil === undefined);
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';

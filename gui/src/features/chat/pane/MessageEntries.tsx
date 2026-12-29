@@ -38,6 +38,7 @@ export interface MessageEntriesProps {
   links: MarkdownDocumentLinks;
   renderAfterParagraph: (hrefs: string[]) => ReactNode;
   onOpenFile: (path: string) => void;
+  onOpenInBrowser?: (url: string, title?: string) => void;
   onToggleSteps: (turn: TurnWork) => void;
   onPermission: ConversationActions['answerPermission'];
   onQuestion: ConversationActions['answerQuestion'];
@@ -69,7 +70,7 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
         <Fragment key={item.key}>
           {/* The steps themselves are in the turn's one line; what they made stays where it was made. */}
           {pictures.length > 0 && <MessageFiles workspaceId={workspaceId} files={pictures} />}
-          {made.length > 0 && <MadeFiles workspaceId={workspaceId} files={made} onOpen={props.onOpenFile} />}
+          {made.length > 0 && <MadeFiles workspaceId={workspaceId} files={made} onOpen={props.onOpenFile} onOpenInBrowser={props.onOpenInBrowser} />}
           {turnLines(item.index, last)}
         </Fragment>
       );
@@ -79,7 +80,7 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
     return (
       <Fragment key={asks ? entry.requestId : index}>
         <Entry {...props} item={item} />
-        {filesMade.has(index) && <MadeFiles workspaceId={workspaceId} files={filesMade.get(index)!} onOpen={props.onOpenFile} />}
+        {filesMade.has(index) && <MadeFiles workspaceId={workspaceId} files={filesMade.get(index)!} onOpen={props.onOpenFile} onOpenInBrowser={props.onOpenInBrowser} />}
         {turnLines(index)}
       </Fragment>
     );

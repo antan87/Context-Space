@@ -623,6 +623,15 @@ describe('AcpCliAdapter', () => {
     });
   });
 
+  it.each([undefined, { CTXSPACE_ROOM_URL: 'http://127.0.0.1:1/room' }])('tells its tool server which AI tool calls it, in a room or alone (%o)', async (roomEnv) => {
+    const connection = makeConnection();
+    const { harness } = makeHarness(connection, { harness: 'codex' });
+    await harness.start('/workspace', undefined, 'workspace-write', '/workspace', roomEnv);
+    expect(connection.newSession).toHaveBeenCalledWith(expect.objectContaining({ mcpServers: [expect.objectContaining({
+      env: expect.arrayContaining([{ name: 'CTXSPACE_HARNESS', value: 'codex' }, ...Object.entries(roomEnv ?? {}).map(([name, value]) => ({ name, value }))]),
+    })] }));
+  });
+
   it('loads an existing session without replaying its history into the persisted chat', async () => {
     let client: AcpAdapterClient;
     const connection = makeConnection({

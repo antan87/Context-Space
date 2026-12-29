@@ -43,6 +43,9 @@ const VIEW_MIME_TYPES: Record<string, string> = {
   // Media
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
+  '.ogv': 'video/ogg',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
@@ -474,7 +477,7 @@ export function createFileByteStream(
           await closeHandle();
           controller.close();
         }
-      } catch (error) {
+      } catch {
         await closeHandle();
         controller.error(new Error('Stream read failed.'));
       }

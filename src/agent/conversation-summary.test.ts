@@ -75,6 +75,29 @@ describe('when a chat was last active', () => {
     expect(said({ createdAt: 10 }, { createdAt: 0 })).toBe(10);
     expect(said()).toBeUndefined();
   });
+
+  it('knows when the person last wrote, which no answer or notice changes', () => {
+    const entries = [{ kind: 'user', text: 'Go' }, { kind: 'agent', text: 'Done' }, { kind: 'user', text: 'Thanks' }, { kind: 'agent', text: 'Yes' }, { kind: 'notice', text: 'Reconnected' }];
+    const sum = (count: number) => summarizeConversation({ id: 'one', agent: 'codex', status: 'ready', entries: entries.slice(0, count),
+      room: { entryMeta: [10, 20, 30, 40, 50].map(createdAt => ({ createdAt })) } } as unknown as ConversationSnapshot).saidAt;
+    expect([sum(0), sum(2), sum(3), sum(5)]).toEqual([undefined, 10, 30, 30]);
+  });
+
+  it('ignores notice-only conversations and later notices when computing lastAt', () => {
+    const noticeOnly = summarizeConversation({
+      id: 'n1', agent: 'claude', status: 'ready',
+      entries: [{ kind: 'notice', text: 'Connected' }],
+      room: { entryMeta: [{ createdAt: 50 }] },
+    } as unknown as ConversationSnapshot);
+    expect(noticeOnly.lastAt).toBeUndefined();
+
+    const withLaterNotice = summarizeConversation({
+      id: 'n2', agent: 'claude', status: 'ready',
+      entries: [{ kind: 'user', text: 'Go' }, { kind: 'agent', text: 'Done' }, { kind: 'notice', text: 'Reconnected' }],
+      room: { entryMeta: [{ createdAt: 10 }, { createdAt: 20, updatedAt: 25 }, { createdAt: 99 }] },
+    } as unknown as ConversationSnapshot);
+    expect(withLaterNotice.lastAt).toBe(25);
+  });
 });
 
 describe('conversationTitle', () => {

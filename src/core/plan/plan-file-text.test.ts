@@ -30,7 +30,7 @@ describe('what an AI says about a change', () => {
   it('is one line in the text every session loads, with fields that exist, and in full in the help', () => {
     const line = renderPlanFileInstructions(true).split('\n').filter((l) => l.includes('left their plan'));
     expect(line).toHaveLength(1);
-    expect([...line[0]!.matchAll(/`(\w+)`/g)].map((m) => m[1]!)).toEqual(['why', 'chose', 'notTried']);
+    expect([...line[0]!.matchAll(/`(\w+)`/g)].map((m) => m[1]!)).toEqual(['why', 'notTried', 'chose']);
     for (const op of ['remove', 'reword', 'move']) expect(OP_FIELDS[op]).toContain('why');
     for (const field of ['chose', 'notTried']) expect(OP_FIELDS.tick).toContain(field);
     expect(renderPlanFileInstructions()).not.toContain('notTried');

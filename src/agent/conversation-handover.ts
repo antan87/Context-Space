@@ -6,7 +6,7 @@ import type { ConversationRoom, ParticipantSession } from './conversation-room.j
 import type { ConversationFile } from './conversation-types.js';
 import { handoverMessage, limitWords } from './limit-handover.js';
 import { CONTINUE_MESSAGE } from './limit-resume.js';
-import { blocksWork, limitAttention, newestLimits } from './usage-limits.js';
+import { answersAgainAt, blocksWork, limitAttention, newestLimits } from './usage-limits.js';
 
 /** Another agent may still be answering: the backup waits this long for its turn before the person is asked instead. */
 const WAIT_MS = 10 * 60_000;
@@ -130,7 +130,10 @@ export class LimitHandovers {
     });
     // Sending clears it. A queue that waits for another reason, such as Stop, keeps waiting for the person.
     const pausedByLimit = room.queuePausedByTurn !== undefined && room.queuePausedByTurn === from.turnId;
-    const notice = appendEntry(room, { kind: 'notice', text: `${from.alias} reached its ${this.limitOf(room, from)}. ${to.alias} takes over.` }, { authorLabel: 'ContextSpace' });
+    const limit = this.limitOf(room, from);
+    const notice = appendEntry(room, { kind: 'notice', text: `${from.alias} reached its ${limit}. ${to.alias} takes over.` }, {
+      authorLabel: 'ContextSpace', handover: { from: from.alias, fromHarness: from.agent, to: to.alias, toHarness: to.agent, limit },
+    });
     try {
       this.chat.send(cwd, room, message, { targetParticipantIds: [to.id], ...(files.length ? { files } : {}) });
     } catch (error) {
@@ -145,6 +148,9 @@ export class LimitHandovers {
       if (item.targetParticipantIds) item.targetParticipantIds = instead(item.targetParticipantIds);
       const targets = room.queueTargets.get(item.id);
       if (targets) room.queueTargets.set(item.id, instead(targets));
+      if (item.waitsUntil !== undefined && item.targetParticipantIds?.includes(to.id)) {
+        item.waitsUntil = answersAgainAt([...room.participants.values()], item.targetParticipantIds.flatMap((id) => room.participants.get(id) ?? [])) ?? undefined;
+      }
     }
     if (pausedByLimit) room.queuePaused = false;
     this.chat.trySave(cwd, room);

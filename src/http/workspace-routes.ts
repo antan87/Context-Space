@@ -25,7 +25,7 @@ import type { CliWork } from '../terminal/cli-work.js';
 import { assertWithin, errorResponse, resolveWorkspacePath } from './request.js';
 
 /** Mounted behind the server's guards. */
-export function registerWorkspaceRoutes(app: Hono, conversations: Conversations, cliWork?: CliWork): void {
+export function registerWorkspaceRoutes(app: Hono, conversations: Conversations, cliTimes: readonly CliWork[] = []): void {
   // Delete workspace
   app.delete('/api/workspace/:id', async (c) => {
     try {
@@ -39,7 +39,7 @@ export function registerWorkspaceRoutes(app: Hono, conversations: Conversations,
         await conversations.endWorkspace(cwd);
         await deleteWorkspace(workspacePath);
         await conversations.endWorkspace(cwd, true);
-        cliWork?.forget(cwd);
+        for (const times of cliTimes) times.forget(cwd);
         return {
           workspacePath: feature?.workspacePath || workspacePath,
           branchName: feature?.branchName || id,

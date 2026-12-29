@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { PLAN_FILE, PLAN_LINE_MAX, PlanFileError } from '../core/plan/plan-file.js';
 import { changePlanFileForApp, planFileForApp, type PlanFileAppChange } from '../core/plan/plan-file-app.js';
 import { PlanDbChangeError, changePlanDbForApp, planDbForApp } from '../core/plan/plan-db-app.js';
+import { stepActorsForApp } from '../core/plan/roads-app.js';
 import { DRAFT_DIGEST, requireDraftDatabase } from '../core/database/workspace-db-drafts.js';
 import { runDbWrite } from '../core/database/workspace-db-write.js';
 import { storeOf } from '../core/database/workspace-db-app.js';
@@ -109,6 +110,7 @@ export function registerPlanFileRoutes(app: Hono, resolveWorkspace: (id: string)
   };
 
   app.get('/api/workspace/:id/plan', handle((root) => planForApp(root)));
+  app.get('/api/workspace/:id/plan/actors', handle((root) => stepActorsForApp(root)));
 
   const drafts = '/api/workspace/:id/plan/drafts';
   const digest = (c: Context) => z.string().regex(DRAFT_DIGEST).parse(c.req.param('digest'));

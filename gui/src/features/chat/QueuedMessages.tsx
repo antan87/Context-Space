@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { CornerDownLeft, Paperclip, Pencil, Play, SendHorizontal, Trash2 } from 'lucide-react';
-import type { ConversationQueued } from '../../../../src/agent/conversation-types.js';
+import { Clock, CornerDownLeft, Paperclip, Pencil, Play, SendHorizontal, Trash2 } from 'lucide-react';
+import { hasNextInQueue, type ConversationQueued, type RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { Button, Composer, IconButton } from '../../design/index.js';
+import { formatReset } from './chatLimits.js';
+import { nameList } from './pane/messageTargets.js';
 
 interface Props {
   queue: ConversationQueued[];
+  participants: readonly RoomParticipantSnapshot[];
+  now: number;
   paused: boolean;
   hold: string | null;
   /** A turn is running, so Send now has to stop it first. */
@@ -23,7 +27,7 @@ interface Props {
  * Messages written while the agent works. They go in order after each turn. Editing one or
  * confirming Send now holds the queue, so nothing is sent while someone is still deciding.
  */
-export function QueuedMessages({ queue, paused, hold, working, workingNames, ended, disabled, act, keep }: Props) {
+export function QueuedMessages({ queue, participants, now, paused, hold, working, workingNames, ended, disabled, act, keep }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [revision, setRevision] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -39,7 +43,13 @@ export function QueuedMessages({ queue, paused, hold, working, workingNames, end
 
   if (!queue.length) return null;
   const held = hold !== null;
-  const state = ended ? 'Not sent: the conversation ended' : paused || held ? 'Paused' : working ? 'Will send in order after this turn' : 'Sending';
+  const state = ended ? 'Not sent: the conversation ended' : paused || held ? 'Paused' : !hasNextInQueue(queue) ? 'Waits for a limit to reset'
+      : working ? 'Will send in order after this turn' : 'Sending';
+  const waitsFor = ({ waitsUntil, targetParticipantIds }: ConversationQueued) => {
+    if (waitsUntil === undefined || ended) return null;
+    const names = nameList(participants.filter(({ id }) => targetParticipantIds?.includes(id)));
+    return `${names || 'Goes'} at ${formatReset(waitsUntil, now)}`;
+  };
 
   // Cancel stays until the queue is really let go, so a failed request can be tried again.
   function release() {
@@ -86,6 +96,11 @@ export function QueuedMessages({ queue, paused, hold, working, workingNames, end
             ) : (
               <div className="flex flex-wrap items-start gap-1">
                 <span className="min-w-0 flex-[1_1_11em] whitespace-pre-wrap break-words">{item.text}
+                  {waitsFor(item) && (
+                    <span className="mt-0.5 flex items-center gap-1 text-xs tabular-nums text-state-needs">
+                      <Clock className="size-3 shrink-0" aria-hidden />{waitsFor(item)}
+                    </span>
+                  )}
                   {item.files && (
                     <span className={`flex items-start gap-1 text-xs text-muted-foreground ${item.text ? 'mt-0.5' : ''}`}>
                       <Paperclip className="mt-0.5 size-3 shrink-0" aria-hidden />

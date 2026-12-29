@@ -31,7 +31,7 @@ import type { BoardCard, BoardLink, BoardPoint } from '../../shared/board.js';
 export type { BoardCard, BoardFile, BoardLink, BoardNote, BoardPoint } from '../../shared/board.js';
 
 import {
-  BOARD_LIMITS, BOARD_NODE_ID_FORMATS, NOT_A_BOARD_NODE as NOT_A_NODE, boardFields,
+  BOARD_LIMITS, BOARD_NODE_ID_FORMATS, boardFields,
   isBoardAreaId, isBoardId, isBoardNodeId, isBoardStepKey, isCommitAboutId, parseCommitAbout,
 } from './board-schemas.js';
 export {
@@ -302,7 +302,7 @@ async function appendLog(location: Location, entries: BoardLogEntry[]): Promise<
 // ─── Changes ────────────────────────────────────────────────────────────────
 
 const point = z.object({ x: z.number().min(-BOARD_LIMITS.coordinate).max(BOARD_LIMITS.coordinate), y: z.number().min(-BOARD_LIMITS.coordinate).max(BOARD_LIMITS.coordinate) }).strict();
-const { uuid, nodeId, area: areaId, step: stepKey, about: commitAboutId, look } = boardFields;
+const { uuid, nodeId } = boardFields;
 
 const addCardSchema = z.object({
   op: z.literal('add_card'),

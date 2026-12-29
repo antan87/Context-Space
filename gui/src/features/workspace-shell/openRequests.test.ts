@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptCodeWindowRequest, codeRequests, documentRequests, codeWindowRequests, dropCodeWindowRequestsLeftBehind, openCodeWindow, invalidateReferenceIntent, referenceIntentIsCurrent } from './openRequests.js';
+import { acceptCodeWindowRequest, artifactOpenRequests, browserRequests, codeRequests, documentRequests, codeWindowRequests, dropCodeWindowRequestsLeftBehind, openCodeWindow, openInAppBrowser, openWorkspaceArtifact, invalidateReferenceIntent, referenceIntentIsCurrent } from './openRequests.js';
 import { openReferenceTarget } from './useOpenFileReference.js';
 
 describe('open requests', () => {
@@ -52,6 +52,17 @@ describe('open requests', () => {
     documentRequests.open('ws-c', { name: 'docs/guide.md' });
     expect(documentRequests.get('ws-c')?.request).toEqual({ name: 'docs/guide.md' });
     expect(codeRequests.get('ws-c')).toBeNull();
+  });
+
+  it('tracks browser and artifact open requests independently per workspace', () => {
+    const b1 = openInAppBrowser('ws-b', { url: 'http://localhost:5173/', title: 'Vite' });
+    const a1 = openWorkspaceArtifact('ws-b', { path: 'design/mock.html', repo: 'web' });
+    expect(browserRequests.get('ws-b')).toEqual({ id: b1, request: { url: 'http://localhost:5173/', title: 'Vite' } });
+    expect(artifactOpenRequests.get('ws-b')).toEqual({ id: a1, request: { path: 'design/mock.html', repo: 'web' } });
+    browserRequests.acknowledge('ws-b', b1);
+    artifactOpenRequests.acknowledge('ws-b', a1);
+    expect(browserRequests.get('ws-b')).toBeNull();
+    expect(artifactOpenRequests.get('ws-b')).toBeNull();
   });
 });
 

@@ -54,6 +54,7 @@ describe('getUserCandidatePaths', () => {
     expect(paths).toEqual(expect.arrayContaining([
       'C:\\Users\\dev\\.local\\bin',
       'D:\\AppData\\Programs\\OpenAI\\Codex\\bin',
+      'D:\\AppData\\agy\\bin',
     ]));
   });
 

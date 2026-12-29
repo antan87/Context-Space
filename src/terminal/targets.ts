@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { findExecutable, getAugmentedPath } from '../utils/user-paths.js';
 import { resolveInstalledAgent } from '../harnesses/cliAvailability.js';
+import { testWorkerLimit } from '../utils/test-workers.js';
 import { CLI_HARNESSES, harnessPromptArgs, isCliHarnessId, type CliHarnessId } from '../harnesses/cli-harnesses.js';
 
 export type TerminalTarget = 'shell' | CliHarnessId;
@@ -61,6 +62,7 @@ export function resolveLaunch(target: string, sessionId?: string, baseEnv = term
   }
   if (!isCliHarnessId(target)) throw new Error('This harness does not have an embedded terminal target.');
   env.CTXSPACE_HARNESS = target;
+  Object.assign(env, testWorkerLimit(env));
   const harness = CLI_HARNESSES[target];
   let file: string | null | undefined;
   let missingMessage: string | undefined;

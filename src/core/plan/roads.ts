@@ -9,6 +9,7 @@
  * The log keeps what happened; whether it is a surprise depends on when the person last knew the plan, so that is decided in the view.
  */
 
+import type { StepActorInfo } from '../../shared/goal.js';
 import type { AskFirstKind, RoadGoal, RoadHeld, RoadNext, RoadStep, RoadSurprise, RoadsView, SurpriseItem } from '../../shared/roads.js';
 import { ASK_FIRST, SAID_ON_BOARD, SITTING_MS, needsAsking, saysTheSame, stepMarks, type ChangedRow, type HeldChange } from '../workspace-db/index.js';
 
@@ -210,7 +211,6 @@ export function roadsView({ dbId, revision, log, blocks, record, askFirst = [], 
     ...eventsOf(log, 'dropped').flatMap((event) => droppedOf(event, log, byId, floor)),
     ...rewrites(log, byId, floor, known),
     ...moves(log, byId, floor, known),
-    ...choices(blocks, log, floor),
     ...additions(goals, inGoal, log, floor),
   ].sort((a, b) => ms(a.at) - ms(b.at) || a.id.localeCompare(b.id));
   const isKnown = (s: RoadSurprise) => s.agreed !== undefined || Object.hasOwn(known, s.id);
@@ -238,7 +238,7 @@ export function roadsView({ dbId, revision, log, blocks, record, askFirst = [], 
       const marks = stepMarks(step.detail);
       finished.push({
         id: step.id, title: step.name, at: life.finishedAt, by: life.finishedBy ?? 'user', origin: originOf(step, goal.id, log, base),
-        ...(marks.askedFor === SAID_ON_BOARD ? { agreed: true as const } : marks.askedFor ? { askedFor: marks.askedFor } : {}), ...(marks.notTried ? { notTried: marks.notTried } : {}),
+        ...(marks.askedFor === SAID_ON_BOARD ? { agreed: true as const } : marks.askedFor ? { askedFor: marks.askedFor } : {}), ...(marks.chose ? { chose: marks.chose } : {}), ...(marks.notTried ? { notTried: marks.notTried } : {}),
       });
     }
     finished.sort((a, b) => ms(a.at) - ms(b.at));
@@ -346,19 +346,6 @@ function moves(log: RoadLog, byId: Map<string, RoadBlock>, floor: number, known:
   return [...out.values()];
 }
 
-function choices(blocks: readonly RoadBlock[], log: RoadLog, floor: number): RoadSurprise[] {
-  return blocks.flatMap((step): RoadSurprise[] => {
-    if (step.kind !== 'step' || !step.done) return [];
-    const { chose } = stepMarks(step.detail);
-    const life = log.lives.get(step.id);
-    if (!chose || !life?.finishedAt || life.finishedBy === 'user' || ms(life.finishedAt) < floor) return [];
-    return [{
-      id: `${step.id}:chose:${life.finishedAt}`, kind: 'chose', size: 'big', goal: step.goal ?? '', at: life.finishedAt, by: life.finishedBy ?? 'user',
-      items: [{ id: step.id, title: step.name }], after: chose, back: null,
-    }];
-  });
-}
-
 function originOf(step: RoadBlock, goal: string, log: RoadLog, base: number): RoadStep['origin'] {
   if (ms(step.createdAt) <= base || !joinedLate(step, goal, log)) return 'plan';
   const { askedFor } = stepMarks(step.detail);
@@ -405,6 +392,18 @@ function agentsAt(log: RoadLog, byId: Map<string, RoadBlock>, now: number): Map<
     out.set(item, [...(out.get(item) ?? []), agent]);
   }
   return out;
+}
+
+/** For every step of the plan: who finished it, or which agents say they are on it. A step without either is left out. */
+export function stepActors(log: RoadLog, blocks: readonly RoadBlock[], now: number): Record<string, StepActorInfo> {
+  const onIt = agentsAt(log, new Map(blocks.map((b) => [b.id, b])), now);
+  return Object.fromEntries(blocks.flatMap((step): Array<[string, StepActorInfo]> => {
+    if (step.kind !== 'step') return [];
+    const { finishedBy, finishedAt } = log.lives.get(step.id) ?? {};
+    if (step.done) return finishedBy && finishedAt ? [[step.id, { doneBy: finishedBy, doneAt: finishedAt }]] : [];
+    const agents = onIt.get(step.id);
+    return agents ? [[step.id, { agents }]] : [];
+  }));
 }
 
 /** What comes next: what an agent is on, then what waits for the person, then plan order. */

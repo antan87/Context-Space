@@ -73,9 +73,22 @@ export interface WorkspaceNeeds {
   failedChecks: Array<{ id: string; title: string; at?: string }>;
   /** Checkpoints an AI ticked lately, newest first. */
   closedByAi: Array<{ id: string; title: string; action: string; by: string; at: string; note?: string }>;
+  /** The open step someone said they work on, in the last day. */
+  now?: string;
   /** The checkpoint being worked on, and the one after it. */
   current?: { id: string; title: string };
   next?: { id: string; title: string; waitsFor: string[] };
+  /** An AI said that the goal of the workspace is reached, and the user has not gone on since. */
+  goal?: GoalReached;
+}
+
+/** What an AI says when the goal of its workspace is reached. */
+export interface GoalReached {
+  summary: string;
+  /** What was not tried, or is left for later. */
+  caveats?: string;
+  by: string;
+  at: string;
 }
 
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
@@ -97,7 +110,7 @@ export interface IncomingHost {
 
 export interface NewsDocument {
   name: string;
-  kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'download';
+  kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'video' | 'download';
   /** `added` when the reader's record does not list it; `changed` when it does or when that cannot be told. */
   change: 'added' | 'changed';
   at: string;

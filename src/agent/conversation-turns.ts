@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { conversationFilesNote, readPromptPictures, resolveConversationFiles } from './conversation-files.js';
 import { NOTE_END, NOTE_START, buildRoomDeltaNote, buildRoomRosterNote } from './conversation-room-relay.js';
-import type { ConversationFile, RoomEntryMeta } from './conversation-types.js';
+import { hasNextInQueue, type ConversationFile, type ConversationLimits, type RoomEntryMeta } from './conversation-types.js';
 import { CHAT_HARNESSES, reportsLimits } from './acp/catalogue.js';
 import {
   ConversationError, appendEntry, buildRoomSnapshot, clearLimitResume, finishEntries, isMultiAgentRoom,
@@ -115,6 +115,8 @@ export class ConversationTurns {
       },
     );
 
+    this.chat.personWrote(cwd);
+
     if (targets.length === 1) {
       this.start(cwd, room, targets[0]!, text, userMeta.entryId, undefined, undefined, files);
     } else if (turnMode === 'parallel') {
@@ -181,15 +183,24 @@ export class ConversationTurns {
       const last = messages.pop();
       if (!last) return;
       room.entries[last.index] = { kind: 'notice', text: notice };
+      const at = Date.now();
       failed = true;
-      participant.limits = { status: 'reached', resetsAt: null, windows: [], reportedAt: Date.now() };
+      participant.quotaReplyReachedAt = at;
+      participant.limits = { status: 'reached', resetsAt: null, windows: participant.limits?.windows ?? [], reportedAt: at };
       for (const { index } of messages.reverse()) spliceEntry(room, index);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
     const markFailed = () => { failed = true; };
     adapter.on('turn_failed', markFailed);
     let completed = false;
-    const markCompleted = () => { completed = true; };
+    let clearedQuotaReplyLimits: ConversationLimits | undefined;
+    const markCompleted = () => {
+      completed = true;
+      if (!failed && participant.status === 'working' && participant.turnId === turnId && participant.quotaReplyReachedAt !== undefined) {
+        clearedQuotaReplyLimits = participant.limits ?? undefined;
+        participant.quotaReplyReachedAt = undefined;
+      }
+    };
     adapter.on('reply_complete', markCompleted);
 
     const isSlash = text.trimStart().startsWith('/');
@@ -292,12 +303,21 @@ export class ConversationTurns {
       if (participant.status === 'working') {
         finishEntries(room, participant.id);
         participant.status = 'ready';
-        if (failed && room.queue.length && !room.queuePaused) {
+        if (failed && hasNextInQueue(room.queue) && !room.queuePaused) {
           room.queuePaused = true;
           room.queuePausedByTurn = turnId;
         }
-        if (completed && !failed && !reportsLimits(participant.agent) && participant.limits) {
-          participant.limits = null;
+        const wasQuotaReplyLimits = clearedQuotaReplyLimits !== undefined && participant.limits === clearedQuotaReplyLimits;
+        const isSyntheticQuotaLimit = Boolean(
+          participant.limits
+          && participant.limits.status === 'reached'
+          && !participant.limits.windows.length
+          && participant.limits.resetsAt === null,
+        );
+        if (completed && !failed && participant.limits && (!reportsLimits(participant.agent) || wasQuotaReplyLimits || isSyntheticQuotaLimit)) {
+          participant.limits = wasQuotaReplyLimits && participant.limits.windows.length
+            ? { ...participant.limits, status: 'ok', reportedAt: Date.now() }
+            : null;
         }
         try {
           this.chat.save(cwd, room);

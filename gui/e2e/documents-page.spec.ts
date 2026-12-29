@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, chooseTerminal, rememberTerminalChoices } from './fixtures';
+import { FIT_SCRIPT } from '../../src/http/view-routes.js';
 import type { Locator, Page } from '@playwright/test';
 import { serve } from '@hono/node-server';
 import * as fs from 'node:fs/promises';
@@ -252,6 +253,21 @@ async function mockCatalogAndPreviews(page: Page, wsId = 'demo', getCatalog = ()
   await page.route(`**/api/workspace/${wsId}/documents/file?*`, (route) =>
     route.fulfill({ status: 200, contentType: 'image/png', body: PICTURE }),
   );
+  const viewToken = 'mock-view-token-1234567890abcdef123456';
+  const defaultHtml = '<!doctype html><html><head></head><body><h1>Mock Preview</h1><p>Interactive HTML page</p></body></html>';
+  await page.route(`**/api/workspace/${wsId}/documents/view-link`, (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as { name?: string };
+    const name = body.name ?? '';
+    return route.fulfill({ json: { token: viewToken, url: `/view/${viewToken}/${name}`, scope: '' } });
+  });
+  await page.route(`**/view/${viewToken}/**`, (route) => {
+    const url = new URL(route.request().url());
+    const isFrame = url.searchParams.get('frame') === '1';
+    const html = isFrame
+      ? defaultHtml.replace(/<head([^>]*)>/i, `<head$1><script>${FIT_SCRIPT}</script>`)
+      : defaultHtml;
+    return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+  });
 }
 
 async function expectPlaceholderFits(search: Locator) {
@@ -3597,6 +3613,11 @@ test.describe('DC3 document sharing', () => {
     </body></html>`;
     await page.route('**/api/workspace/demo/documents/preview?name=design%2Fmocks%2Fdocuments.html', (route) =>
       route.fulfill({ json: { name: 'design/mocks/documents.html', kind: 'html', content: source } }));
+    await page.route('**/view/mock-view-token-1234567890abcdef123456/design/mocks/documents.html*', (route) => {
+      const isFrame = new URL(route.request().url()).searchParams.get('frame') === '1';
+      const body = isFrame ? source.replace(/<head([^>]*)>/i, `<head$1><script>${FIT_SCRIPT}</script>`) : source;
+      return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body });
+    });
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
     const reader = readerOf(docs);

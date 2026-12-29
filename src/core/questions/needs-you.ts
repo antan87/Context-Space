@@ -6,9 +6,10 @@
  */
 
 import { latestInputRequest } from './attention.js';
+import { readGoalReached } from './goal-reached.js';
 import { questionTitle } from '../plan/plan-questions.js';
 import { openDecisions, type PlanFile } from '../plan/plan-file.js';
-import { readPlanChanges, readPlanChecks, readPlanFile, type PlanFileChange } from '../plan/plan-file-store.js';
+import { readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, type PlanFileChange, type PlanNow } from '../plan/plan-file-store.js';
 import { readSwitch } from '../workspace-db-switch.js';
 import type { PlanEvidence } from '../../types.js';
 import type { WorkspaceNeeds } from '../../shared/plan.js';
@@ -16,6 +17,14 @@ export type { WorkspaceNeeds } from '../../shared/plan.js';
 
 /** How far back what an AI finished is listed. */
 export const AI_CLOSES_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** A step that was marked longer ago is not what goes on now. The app's own focus has the same limit. */
+const NOW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function stepNow(plan: PlanFile, record: PlanNow | null | undefined, now: number): string | undefined {
+  if (!record || !(now - Date.parse(record.at) <= NOW_MAX_AGE_MS)) return undefined;
+  return [...plan.checkpoints.flatMap((checkpoint) => checkpoint.steps), ...plan.steps].find((step) => step.key === record.key && !step.done)?.text;
+}
 
 /** Why a decision is asked, with its suggested answers and what happens without one, in the words the app reads. */
 function detailOf(decision: ReturnType<typeof openDecisions>[number]): string | undefined {
@@ -58,16 +67,21 @@ export async function workspaceNeeds(workspaceId: string, workspacePath: string,
   // Only the app reads this. A workspace moved to its database is read there, with its items keyed by id as the Board has them.
   const moved = readSwitch(workspacePath)?.state === 'on';
   const fromDb = moved ? await import('../plan/plan-db-app.js').then(({ planDbParts }) => planDbParts(workspacePath)).catch(() => null) : null;
-  const [read, checks, changes, request] = await Promise.all([
+  const [read, checks, changes, request, goal] = await Promise.all([
     moved ? (fromDb ? { text: fromDb.read.text, plan: fromDb.read.plan, source: 'file' as const } : null) : readPlanFile(workspacePath).catch(() => null),
     moved ? (fromDb?.checks ?? {}) : readPlanChecks(workspacePath).catch(() => ({})),
     moved ? (fromDb?.changes ?? []) : readPlanChanges(workspacePath, 300).catch(() => []),
     latestInputRequest(workspacePath, now).catch(() => null),
+    readGoalReached(workspacePath),
   ]);
   const needs: WorkspaceNeeds = {
     workspaceId,
     ...(read && read.source !== 'none' ? fromPlan(read.plan, checks, changes, now) : { questions: [], proposals: [], failedChecks: [], closedByAi: [] }),
   };
+  const step = read && read.source !== 'none'
+    ? stepNow(read.plan, fromDb ? fromDb.now : await readPlanNow(workspacePath, read.plan).catch(() => null), now) : undefined;
+  if (step) needs.now = step;
+  if (goal) needs.goal = goal;
   if (fromDb) {
     const { dbId } = fromDb.read;
     needs.proposals = fromDb.held.map((held) => ({ ...held, dbId }));

@@ -3,20 +3,16 @@
 import type { Ref } from 'react';
 import { Check, MessageCircleQuestion, Undo2 } from 'lucide-react';
 import { Button } from '../../../design/index.js';
-import type { RoadGoal, RoadStep, RoadSurprise, SurpriseItem } from '../../../../../src/shared/roads.js';
+import type { RoadGoal, RoadSurprise, SurpriseItem } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
 import { whoName } from '../../plan/planView.js';
 import { AskFirstSwitch, type AskFirst } from './AskFirst.js';
 import type { OpenStep } from './RoadLane.js';
 import { Box, Column, Frame, StepLink, Steps, Walk, When } from './RoadPanel.js';
-import { askOtherway, askWhy, momentText, plural, shortTitle, surpriseTitle, whoWithin } from './roadWords.js';
+import { askWhy, momentText, plural, shortTitle, surpriseTitle, whoWithin } from './roadWords.js';
 
 export interface SurpriseCardProps {
   surprise: RoadSurprise;
-  /** The finished step a choice came with. */
-  step?: RoadStep;
-  /** Whether its work is in the main branch, when that is known. */
-  merged?: boolean;
   now: number;
   goalTitle: (id: string) => string;
   place: number;
@@ -38,7 +34,7 @@ export interface SurpriseCardProps {
   knowRef?: Ref<HTMLButtonElement>;
 }
 
-export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, askFirst, onOpenGoal, onOpenStep, onClose, busy, error, knowRef }: SurpriseCardProps) {
+export function SurpriseCard({ surprise: s, now, goalTitle, place, of, onWalk, onKnow, onBack, answered, onAsk, askFirst, onOpenGoal, onOpenStep, onClose, busy, error, knowRef }: SurpriseCardProps) {
   const who = whoName(s.by);
   const title = goalTitle(s.goal);
   const many = s.items.length > 1;
@@ -57,7 +53,6 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
       actions={<>
         {answered && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3.5" />{s.agreed ? 'You agreed to this' : 'You answered this'}</span>}
         {s.back && onBack && <Button variant="outline" size="sm" disabled={busy} onClick={onBack}><Undo2 aria-hidden="true" />{many ? 'Put them back' : 'Put it back'}</Button>}
-        {s.kind === 'chose' && onAsk && <Button variant="outline" size="sm" onClick={() => onAsk(askOtherway(s))}>Ask for another way</Button>}
         {onKnow && <Button ref={knowRef} size="sm" disabled={busy} onClick={onKnow}><Check aria-hidden="true" />Fine by me</Button>}
       </>}
     >
@@ -68,7 +63,6 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
         <Column title={compared ? 'What happened' : 'No longer in the plan'}>
           <Box>
             {s.kind === 'rewritten' ? <StepLink title={s.after ?? ''} onOpen={(from) => open(s.items[0]!, from)} />
-              : s.kind === 'chose' ? s.after
               : s.kind === 'moved' ? <>Now under {places.map((to) => shortTitle(goalTitle(to)) || 'another goal').join(' and ')}</>
               : s.items.length ? <Steps items={s.items} gone /> : 'The goal itself'}
             {s.instead && <div className="mt-2 border-t border-border/60 pt-2"><span className="text-xs text-muted-foreground">Added at the same time</span><Steps items={s.instead} onOpen={open} /></div>}
@@ -82,13 +76,7 @@ export function SurpriseCard({ surprise: s, step, merged, now, goalTitle, place,
             </div>
           )}
           {s.agreed && <p className="mt-1 text-sm leading-5 text-muted-foreground">You said: {s.agreed}</p>}
-          {askFirst && s.kind !== 'chose' && <AskFirstSwitch kind={s.kind} ask={askFirst} className="mt-2" />}
-          {s.kind === 'chose' && (
-            <ul className="mt-2 grid gap-1 text-sm">
-              {merged !== undefined && <li className={merged ? '' : 'text-muted-foreground'}>{merged ? 'It is in the main branch' : 'Not in the main branch yet'}</li>}
-              {step?.notTried && <li className="text-state-needs">Not tried for real: {step.notTried}</li>}
-            </ul>
-          )}
+          {askFirst && <AskFirstSwitch kind={s.kind} ask={askFirst} className="mt-2" />}
         </Column>
       </div>
     </Frame>
@@ -137,6 +125,7 @@ export function FinishedSteps({ goal, merged, now, onOpenStep, onClose, all }: {
               <span className="text-xs text-muted-foreground">{[step.agreed ? 'Added on the way, with your yes' : ORIGIN[step.origin], merged.has(step.id) && 'Merged', `${whoName(step.by)}, ${momentText(step.at, now)}`].filter(Boolean).join('. ')}</span>
             </div>
             {step.askedFor && <p className="text-xs text-muted-foreground">Your words: {step.askedFor}</p>}
+            {step.chose && <p className="truncate text-xs text-muted-foreground" title={step.chose}>Chosen for you: {step.chose}</p>}
             {step.notTried && <p className="text-xs text-state-needs">Not tried for real: {step.notTried}</p>}
           </li>
         ))}

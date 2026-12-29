@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSnapshot, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import {
-  describeWindow, formatIn, formatReset, handoverOptions, limitAnnouncement, memoryLabel, memoryNotice, memoryShare, memoryTone,
-  recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageDetails, usageHeadline, usageLine, windowTone,
+  describeWindow, formatIn, formatReset, handoverOptions, limitAnnouncement, limitedIds, memoryNotice, memoryShare, memoryTone,
+  recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageHeadline, usageLine, windowTone,
 } from './chatLimits.js';
 
 const now = new Date(2026, 11, 18, 10, 0).getTime();
@@ -117,16 +117,22 @@ describe('chat limits', () => {
     expect(attention(claude, { ...codexReached, status: 'ended' })).toBeNull();
   });
 
+  it('counts an agent as limited until the reset, with everyone on the same account, but not for one model', () => {
+    const second = { ...claude, id: 'second', limits: null };
+    const reached = { ...claude, limits: weeklyReached };
+    expect([...limitedIds([reached, second, codex], now)]).toEqual(['p1', 'second']);
+    expect(limitedIds([reached, second, codex], at(3, 9) + 1).size).toBe(0);
+    expect(limitedIds([{ ...reached, status: 'ended' }, codex], now).size).toBe(0);
+    expect(limitedIds([{ ...claude, limits: limits(99) }], now).size).toBe(0);
+    const opus = { ...weeklyReached, windows: [{ ...weeklyReached.windows[1]!, label: 'Weekly Opus limit' }] };
+    expect(limitedIds([{ ...claude, limits: opus }], now).size).toBe(0);
+  });
+
   it('lists an account once, from its newest report', () => {
     const second = { ...claude, id: 'p3', alias: 'Claude 2', limits: { ...limits(5), reportedAt: 2 } };
     const accounts = usageAccounts([{ ...claude, limits: { ...limits(91), reportedAt: 1 } }, second, codex]);
     expect(accounts.map(({ name, reported }) => [name, reported])).toEqual([['Claude', true], ['Codex', false]]);
     expect(accounts[0]!.limits?.windows[0]?.usedPercent).toBe(5);
-    expect(usageDetails(accounts, now)).toEqual([
-      expect.stringMatching(/^Five-hour limit · 5% used/), expect.stringMatching(/^Weekly limit · 21% used/), "Codex doesn't report its usage limits.",
-    ]);
-    expect(usageDetails(usageAccounts([{ ...claude, limits: null }]), now)).toEqual([]);
-    expect(usageDetails(usageAccounts([{ ...claude, limits: { ...limits(91), windows: [{ ...limits(91).windows[0]!, resetsAt: at(0, 9) }] } }]), now)).toEqual(['Five-hour limit has reset']);
   });
 
   it('opens with the next reset, or with when a reached limit lets you go on', () => {
@@ -161,22 +167,16 @@ describe('chat limits', () => {
     expect(recipientLimitText([{ ...claude, limits: weeklyReached }], 'p1', now)).toMatchObject({ reached: true, text: `Claude reached its weekly limit. Resets ${formatReset(at(3, 9), now)}.` });
   });
 
-  it('labels memory and warns only when it fills up', () => {
+  it('warns about memory only when it fills up', () => {
     expect(memoryShare(null, 100_000)).toBeNull();
     expect(memoryShare(42_000, 100_000)).toBe(42);
     expect(memoryShare(120_000, 100_000)).toBe(100);
     expect([74, 75, 90].map(memoryTone)).toEqual(['normal', 'warning', 'danger']);
-    const memory = (memoryTokens: number | null, memorySize: number | null = 10_000) => memoryLabel([{ ...claude, memoryTokens, memorySize }], 'p1');
-    expect([memory(4_200), memory(1), memory(0), memory(null)]).toEqual(['Memory 42%', 'Memory <1%', 'Memory 0%', 'Memory unknown']);
-    expect(memory(500, null)).toBe('Memory 500 tokens');
-    expect(memoryLabel([], null)).toBe('Memory unknown');
-    expect(memoryLabel([claude, codex], 'p1')).toBe('Codex memory 81% (max of 2)');
     expect(memoryNotice([claude, codex])).toEqual({ danger: false, text: 'Codex memory is at 81%.' });
     expect(memoryNotice([claude])).toBeNull();
-    // An agent that ended is left out of both.
+    // An agent that ended is left out.
     const ended: RoomParticipantSnapshot = { ...codex, status: 'ended', memoryTokens: 95_000 };
     const full: RoomParticipantSnapshot = { ...claude, memoryTokens: 91_000 };
-    expect(memoryLabel([ended, full], 'p1')).toBe('Claude memory 91% (max of 1)');
     expect(memoryNotice([ended, full])).toEqual({ danger: true, text: 'Claude memory is at 91% — compact soon.' });
   });
 

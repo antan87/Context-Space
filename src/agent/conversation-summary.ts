@@ -15,12 +15,14 @@ export interface ConversationSummary {
   status: ConversationSnapshot['status'];
   /** The first thing that waits for the person. A `reply` is a question in the agent's last answer, without a card. */
   waitingFor?: 'permission' | 'question' | 'sign-in' | 'reply';
-  /** The question in that answer. */
+  /** The question in that answer, or on the card. */
   asks?: string;
   /** When its first message was written (ms); none before there is one. */
   startedAt?: number;
   /** When anything was last said in it (ms), so a list can say since when it is still. */
   lastAt?: number;
+  /** When the person last wrote in it (ms). What the agents write does not change it. */
+  saidAt?: number;
   /** Another conversation of the same workspace is at work, for a list with one line per workspace. */
   otherRunning?: true;
 }
@@ -29,12 +31,20 @@ export interface ConversationSummary {
 export interface WorkSummary extends Partial<ConversationSummary> {
   /** When a CLI last worked in a terminal of the workspace (ms). It is known also when the terminal is gone. */
   cliAt?: number;
+  /** When any AI conversation in this workspace last had a message or AI work (ms), when newer than `lastAt`. */
+  workedAt?: number;
 }
 
 /** One of the conversations of a workspace, for its menu. */
 export interface ConversationListItem extends ConversationSummary {
   /** The one the workspace shows now. */
   shown?: boolean;
+}
+
+/** When the person last wrote in a chat (ms), or 0. */
+export function lastSaidAt({ room, entries }: Pick<ConversationSnapshot, 'room' | 'entries'>): number {
+  return (room?.entryMeta ?? []).reduce((latest, meta, index) =>
+    entries[index]?.kind === 'user' ? Math.max(latest, meta?.createdAt ?? 0) : latest, 0);
 }
 
 export function summarizeConversation(snapshot: ConversationSnapshot): ConversationSummary {
@@ -44,15 +54,25 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
   const asks = waiting ? undefined : askedInWords(snapshot);
   const startedAt = first && snapshot.room?.entryMeta[snapshot.entries.indexOf(first)]?.createdAt;
   // Agents can write at the same time, so the newest words need not be in the last entry.
-  const lastAt = (snapshot.room?.entryMeta ?? []).reduce((latest, meta) => Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0), 0);
+  // Notices alone (e.g. reconnect or connection notices) are not AI work.
+  const hasWork = snapshot.entries.some((entry) => entry.kind !== 'notice');
+  const lastAt = hasWork
+    ? (snapshot.room?.entryMeta ?? []).reduce((latest, meta, index) => {
+        const entry = snapshot.entries[index];
+        if (entry?.kind === 'notice') return latest;
+        return Math.max(latest, meta?.updatedAt ?? meta?.createdAt ?? 0);
+      }, 0)
+    : 0;
+  const saidAt = lastSaidAt(snapshot);
   return {
     id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,
     agent,
     status: snapshot.status,
-    ...(waiting ? { waitingFor: waiting.kind } : asks ? { waitingFor: 'reply' as const, asks } : {}),
+    ...(waiting ? { waitingFor: waiting.kind, ...(waiting.kind === 'question' ? { asks: waiting.message } : {}) } : asks ? { waitingFor: 'reply' as const, asks } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(lastAt ? { lastAt } : {}),
+    ...(saidAt ? { saidAt } : {}),
   };
 }
 

@@ -128,6 +128,6 @@ export function resetReviewHistoryForTests(): void {
 }
 
 /** The pane that the Review window covers. */
-export type ReviewOrigin = 'board' | 'terminal' | 'conversation' | 'overview';
+export type ReviewOrigin = 'board' | 'terminal' | 'conversation' | 'overview' | 'goal';
 
-export const reviewOriginLabels: Record<ReviewOrigin, string> = { board: 'Board', terminal: 'Terminal', conversation: 'Conversation', overview: 'Overview' };
+export const reviewOriginLabels: Record<ReviewOrigin, string> = { board: 'Board', terminal: 'Terminal', conversation: 'Conversation', overview: 'Overview', goal: 'Goal' };

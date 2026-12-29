@@ -37,7 +37,7 @@ export function ReviewSlot({ workspace, section, cover, placement, roomBeside, a
       showToast={showToast}
       askInCLI={ask.askAbout}
       askAI={ask.askInChat}
-      returnTo={section === 'chat' ? inTerminal ? 'terminal' : 'conversation' : section === 'overview' ? 'overview' : 'board'}
+      returnTo={section === 'chat' ? inTerminal ? 'terminal' : 'conversation' : section === 'overview' ? 'overview' : section === 'goal' ? 'goal' : 'board'}
       onOpenStep={(step) => {
         openBoardStep(id, step);
         if (section !== 'board') onSection('board');

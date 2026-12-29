@@ -12,6 +12,7 @@ import { refreshWorkspace } from '../workspaces/refresh.js';
 import { BRAND_NAME } from '../utils/constants.js';
 import { loadFeatureConfig } from '../core/workspace/workspace.js';
 import { workspaceTestCommand } from '../core/workspace/test-command.js';
+import { describeWait } from '../core/workspace/test-turn.js';
 
 export interface VerifyCommandOptions {
   repo?: string;
@@ -53,6 +54,8 @@ export async function verifyCommand(
     command: options.command,
     allowDirty: options.allowDirty,
     timeoutMs: options.timeout ? parseInt(options.timeout, 10) * 1000 : undefined,
+    // On stderr, so --json stays one JSON document.
+    onWait: (holder) => console.error(`${describeWait(holder)} This run starts by itself after it.`),
   };
 
   if (!options.json) {

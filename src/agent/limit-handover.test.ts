@@ -106,6 +106,10 @@ describe('handing over when a limit stops an agent', () => {
     expect(agents.codex!.sent).toHaveLength(1);
     expect(agents.codex!.sent[0]).toContain('> Add the discount');
     expect(notices()).toEqual(['Claude reached its five-hour limit. Codex takes over.']);
+    expect(conversations.agentMessages(cwd).items).toMatchObject([{
+      kind: 'handover', from: 'Claude', fromHarness: 'claude', to: 'Codex', toHarness: 'codex', limitLabel: 'five-hour limit', at: expect.any(Number),
+    }]);
+    expect(view().room!.entryMeta.find((meta) => meta.handover)?.handover).toMatchObject({ limit: 'five-hour limit' });
     expect(view().room!.focusedParticipantId).toBe(codex);
     expect(status(codex)).toBe('working');
     await end('codex');
@@ -383,6 +387,23 @@ describe('handing over when a limit stops an agent', () => {
     expect(view().room!.backupParticipantId).toBe(codex);
   });
 
+  it('is still told, once, by the saved chat: beside another chat and after the app starts again', async () => {
+    chooseBackup(codex);
+    await stopAtLimit('Add the discount');
+    await end('codex');
+    const told = (shownRoom: boolean) => [expect.objectContaining({ kind: 'handover', roomId: id, roomTitle: 'Add the discount', shownRoom })];
+    expect(conversations.agentMessages(cwd).items).toEqual(told(true));
+    const other = conversations.start(cwd, 'claude', id);
+    expect(conversations.agentMessages(cwd).items).toEqual(told(false));
+    await conversations.dispose();
+    conversations = open();
+    expect(conversations.get(cwd)!.id).toBe(other);
+    expect(conversations.agentMessages(cwd)).toEqual({ items: told(false), waitingCount: 0, activeExchange: null });
+    conversations.show(cwd, id);
+    expect(conversations.agentMessages(cwd).items).toEqual(told(true));
+    expect(conversations.agentMessages('/elsewhere').items).toEqual([]);
+  });
+
   it('accepts only an agent in the chat, and forgets it when that agent leaves', async () => {
     expect(() => chooseBackup('someone')).toThrow('not in the chat');
     chooseBackup(codex);
@@ -459,5 +480,123 @@ describe('handing over when a limit stops an agent', () => {
     await end('antigravity');
     expect(agents.antigravity!.sent).toHaveLength(1);
     expect(view().queuePaused).toBe(true);
+  });
+
+  it('preserves quota-reply reached state across ok refreshQuota reports while keeping refreshed windows', async () => {
+    const antigravity = conversations.joinParticipant(cwd, id, { agent: 'antigravity', contextScope: 'fresh' });
+    await vi.waitFor(() => expect(status(antigravity)).toBe('ready'));
+    const allOk: ConversationLimits = {
+      status: 'ok',
+      resetsAt: null,
+      windows: [{ label: 'Five-hour Gemini limit', usedPercent: 12, resetsAt: start + 2 * HOUR, status: 'ok' }],
+    };
+    const oneGroupReached: ConversationLimits = {
+      status: 'ok',
+      resetsAt: null,
+      windows: [
+        { label: 'Five-hour Gemini limit', usedPercent: 16, resetsAt: start + 2 * HOUR, status: 'ok' },
+        { label: 'Weekly Claude and GPT limit', usedPercent: 100, resetsAt: start + 24 * HOUR, status: 'reached' },
+      ],
+    };
+    let refreshed: ConversationLimits = allOk;
+    vi.spyOn(agents.antigravity!.adapter, 'refreshQuota').mockImplementation(async () => {
+      agents.antigravity!.adapter.emit('limits', refreshed);
+    });
+
+    // Automatic handover when refreshed windows are all ok.
+    chooseBackup(codex);
+    conversations.send(cwd, id, 'Do the task', { targetParticipantIds: [antigravity] });
+    await pass(1);
+    agents.antigravity!.adapter.emit('message', 'Individual quota reached');
+    await end('antigravity');
+    expect(agents.codex!.sent).toHaveLength(1);
+    expect(agents.codex!.sent[0]).toContain('Antigravity reached its usage limit and stopped.');
+    const agyView = () => view().room!.participants.find((each) => each.id === antigravity);
+    expect(agyView()?.limits).toMatchObject({ status: 'reached', resetsAt: null, windows: allOk.windows });
+    await end('codex');
+
+    // Manual handover when refresh returns one exhausted model-group window.
+    refreshed = oneGroupReached;
+    await agents.antigravity!.adapter.refreshQuota();
+    expect(agyView()?.limits).toMatchObject({ status: 'reached', resetsAt: null, windows: oneGroupReached.windows });
+    await conversations.handOverAfterLimit(cwd, id, antigravity, codex);
+    expect(agents.codex!.sent).toHaveLength(2);
+    expect(agents.codex!.sent[1]).toContain('Antigravity reached its weekly claude and gpt limit and stopped.');
+    await end('codex');
+  });
+
+  it('clears the quota-reply reached override after a normal completed turn', async () => {
+    const antigravity = conversations.joinParticipant(cwd, id, { agent: 'antigravity', contextScope: 'fresh' });
+    await vi.waitFor(() => expect(status(antigravity)).toBe('ready'));
+    const agyView = () => view().room!.participants.find((each) => each.id === antigravity);
+    const geminiOk: ConversationLimits = {
+      status: 'ok',
+      resetsAt: null,
+      windows: [{ label: 'Five-hour Gemini limit', usedPercent: 12, resetsAt: start + 2 * HOUR, status: 'ok' }],
+    };
+
+    // Without windows: clears to null on a normal completed turn.
+    conversations.send(cwd, id, 'First', { targetParticipantIds: [antigravity] });
+    await pass(1);
+    agents.antigravity!.adapter.emit('message', 'Individual quota reached');
+    await end('antigravity');
+    expect(agyView()?.limits?.status).toBe('reached');
+
+    conversations.send(cwd, id, 'Retry', { targetParticipantIds: [antigravity] });
+    await pass(1);
+    agents.antigravity!.adapter.emit('message', 'Done.');
+    await end('antigravity');
+    expect(agyView()?.limits).toBeNull();
+
+    // With windows: clears status back to ok and accepts subsequent ok refreshes normally.
+    conversations.send(cwd, id, 'Second', { targetParticipantIds: [antigravity] });
+    await pass(1);
+    agents.antigravity!.adapter.emit('message', 'Individual quota reached');
+    await end('antigravity');
+    agents.antigravity!.adapter.emit('limits', geminiOk);
+    expect(agyView()?.limits).toMatchObject({ status: 'reached', windows: geminiOk.windows });
+
+    conversations.send(cwd, id, 'Retry again', { targetParticipantIds: [antigravity] });
+    await pass(1);
+    agents.antigravity!.adapter.emit('message', 'All good.');
+    await end('antigravity');
+    expect(agyView()?.limits).toMatchObject({ status: 'ok', windows: geminiOk.windows });
+
+    const laterOk: ConversationLimits = {
+      status: 'ok',
+      resetsAt: null,
+      windows: [{ label: 'Five-hour Gemini limit', usedPercent: 25, resetsAt: start + 3 * HOUR, status: 'ok' }],
+    };
+    agents.antigravity!.adapter.emit('limits', laterOk);
+    expect(agyView()?.limits).toMatchObject({ status: 'ok', windows: laterOk.windows });
+  });
+
+  it('clears the quota-reply override after five hours so Antigravity can back up again', async () => {
+    const antigravity = conversations.joinParticipant(cwd, id, { agent: 'antigravity', contextScope: 'fresh' });
+    await vi.waitFor(() => expect(status(antigravity)).toBe('ready'));
+    const okLimits: ConversationLimits = {
+      status: 'ok',
+      resetsAt: null,
+      windows: [{ label: 'Five-hour Gemini limit', usedPercent: 10, resetsAt: start + 6 * HOUR, status: 'ok' }],
+    };
+    vi.spyOn(agents.antigravity!.adapter, 'refreshQuota').mockImplementation(async () => {
+      agents.antigravity!.adapter.emit('limits', okLimits);
+    });
+
+    conversations.send(cwd, id, 'Try Antigravity', { targetParticipantIds: [antigravity] });
+    await pass(1);
+    agents.antigravity!.adapter.emit('message', 'Individual quota reached');
+    await end('antigravity');
+    await agents.antigravity!.adapter.refreshQuota();
+
+    chooseBackup(antigravity);
+    await pass(4 * HOUR);
+    await stopAtLimit('too early', 'claude', reached(start + 9 * HOUR));
+    expect(agents.antigravity!.sent).toHaveLength(1);
+
+    await pass(HOUR);
+    await stopAtLimit('after expiry', 'claude', reached(start + 9 * HOUR));
+    expect(agents.antigravity!.sent).toHaveLength(2);
+    expect(view().room!.participants.find((each) => each.id === antigravity)?.limits?.status).toBe('ok');
   });
 });

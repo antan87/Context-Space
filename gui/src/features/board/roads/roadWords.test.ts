@@ -33,7 +33,6 @@ describe('the words of the roads', () => {
     expect(surpriseTitle(surprise({ kind: 'moved', by: 'codex', items: [{ id: 'a', title: 'a' }, { id: 'b', title: 'b' }] }))).toBe('Codex moved 2 steps to another goal');
     expect(bendLabel([surprise()])).toBe('1 step dropped');
     expect(bendLabel([surprise(), surprise()])).toBe('2 surprises');
-    expect(bendLabel([surprise({ kind: 'chose', after: 'Only 2 stay open' })])).toBe('Only 2 stay open');
     expect(bendNote([surprise()])).toBe('No reason given');
     expect(bendNote([surprise({ why: 'x' })])).toBe('With a reason');
   });

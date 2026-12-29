@@ -1,4 +1,5 @@
-import { FileImage, FileText } from 'lucide-react';
+import { FileImage, FileText, Film } from 'lucide-react';
+import { HtmlThumbnail } from '../../components/HtmlThumbnail.js';
 import { cn } from '../../lib/utils.js';
 import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from './artifactAuthor.js';
 import { isSkillCopy } from './artifactFiles.js';
@@ -8,12 +9,13 @@ const CARD_SURFACE =
   'rounded-card border border-border bg-card text-left transition-all duration-120 hover:border-border-hover hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-1 cursor-pointer';
 
 /** One artifact in the list. `section` is remembered with it, so that closing the document finds the same card again. */
-export function ArtifactCard({ item, section, unsaved, now, onOpen }: {
+export function ArtifactCard({ item, section, unsaved, now, workspaceId, onOpen }: {
   item: ArtifactRow;
   section: string;
   /** The person has text in this document that is not saved. */
   unsaved: boolean;
   now: Date;
+  workspaceId?: string;
   onOpen: (item: ArtifactRow, card: HTMLElement) => void;
 }) {
     const edited = artifactEditedLabel({
@@ -28,12 +30,22 @@ export function ArtifactCard({ item, section, unsaved, now, onOpen }: {
     const group = item.repo || item.folder;
     const isSkill = isSkillCopy(item.path);
     const hasFooter = Boolean(isSkill || group || authorLabel);
-    const Icon = item.kind === 'image' ? FileImage : FileText;
+    const showHtmlThumb = item.kind === 'html' && Boolean(workspaceId);
+    const Icon = item.kind === 'image' ? FileImage : item.kind === 'video' ? Film : FileText;
     return <button type="button" data-doc-path={item.path} data-doc-repo={item.repo}
       data-doc-card-section={section} title={[authorLabel, item.repo, item.path, item.claudePath].filter(Boolean).join(' · ')}
       className={cn(CARD_SURFACE, 'grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 px-3.5 py-2.5')}
       onClick={event => onOpen(item, event.currentTarget)}>
-      <Icon aria-hidden="true" className="mt-1 size-4 text-muted-foreground" />
+      {showHtmlThumb ? (
+        <HtmlThumbnail
+          workspaceId={workspaceId!}
+          path={item.path}
+          repo={item.repo}
+          className="h-14 w-24 shrink-0 rounded-md border border-border"
+        />
+      ) : (
+        <Icon aria-hidden="true" className="mt-1 size-4 text-muted-foreground" />
+      )}
       <span className="min-w-0">
         <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
           <span className="min-w-40 flex-1 truncate text-sm font-semibold" data-artifact-title="">{item.title}</span>

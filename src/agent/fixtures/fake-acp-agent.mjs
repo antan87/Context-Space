@@ -4,6 +4,49 @@ import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 
+if (process.argv.includes('usage') && process.argv.includes('--json')) {
+  if (process.argv.includes('--no-usage')) {
+    process.stderr.write("Unknown command 'usage'\n");
+    process.exit(1);
+  }
+  if (process.argv.includes('--signed-out')) {
+    process.stderr.write('Authentication required\n');
+    process.exit(1);
+  }
+  const reached = process.argv.includes('--usage-reached');
+  process.stdout.write(JSON.stringify({
+    conversation_id: '',
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              {
+                id: 'gemini-weekly',
+                name: 'Weekly Limit Remaining',
+                window: 'weekly',
+                remaining_fraction: 0.79,
+                reset_time: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+              },
+              {
+                id: 'gemini-5h',
+                name: 'Five Hour Limit Remaining',
+                window: '5h',
+                remaining_fraction: reached ? 0 : 0.88,
+                reset_time: new Date(Date.now() + 7_200_000).toISOString(),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  }) + '\n');
+  process.exit(0);
+}
+
 // Several conversations at once need a session each, as real agents give them.
 const SESSION_ID = process.argv.includes('--own-session') ? globalThis.crypto.randomUUID() : '123e4567-e89b-12d3-a456-426614174000';
 /** Past sessions the fake can load: one replays a short history, the others fail the way real agents do. */

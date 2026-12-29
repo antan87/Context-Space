@@ -7,9 +7,13 @@ import * as featureUtils from '../../utils/feature.js';
 import * as multiGit from '../../utils/multi-git.js';
 import { execa } from 'execa';
 import { resolveTestCommand } from './test-command.js';
+import { takeTestTurn } from './test-turn.js';
+import { testWorkerLimit } from '../../utils/test-workers.js';
 
 vi.mock('node:fs/promises');
 vi.mock('execa');
+vi.mock('./test-turn.js');
+vi.mock('../../utils/test-workers.js');
 vi.mock('./workspace-state.js');
 vi.mock('./workspace.js');
 vi.mock('../../utils/feature.js');
@@ -165,7 +169,7 @@ describe('core/workspace/verify', () => {
       });
       vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify({ scripts: { test: 'vitest run' } }) as any);
       vi.mocked(multiGit.getRepoStatus).mockResolvedValue({ hasChanges: false, files: [] } as any);
-      vi.mocked(execa).mockImplementation(async (cmd: any, args: any) => {
+      vi.mocked(execa).mockImplementation(async (cmd: any) => {
         if (cmd === 'git') return { stdout: 'commit-sha-456' } as any;
         return { exitCode: 0, stdout: '48 tests passed', stderr: '' } as any;
       });
@@ -291,6 +295,59 @@ describe('core/workspace/verify', () => {
     });
   });
 
+  describe('a run that takes its turn', () => {
+    const release = vi.fn(async () => {});
+
+    beforeEach(() => {
+      vi.mocked(fs.access).mockImplementation(async (p) => {
+        if (String(p).endsWith('package.json')) return undefined;
+        throw new Error('ENOENT');
+      });
+      vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify({ scripts: { test: 'vitest' } }) as any);
+      vi.mocked(multiGit.getRepoStatus).mockResolvedValue({ hasChanges: false, files: [] } as any);
+      vi.mocked(takeTestTurn).mockResolvedValue({ waitedMs: 1200, testsStarted: vi.fn(), release });
+    });
+
+    const answer = (result: object) => vi.mocked(execa).mockImplementation(async (cmd: any) => (
+      cmd === 'git' ? { stdout: 'abc001' } : { stdout: '', stderr: '', ...result }) as any);
+
+    it('gives the turn back after a killed run, and does not guess why it was killed', async () => {
+      answer({ signal: 'SIGKILL' });
+      const report = await verifyRepo('/ws/repoA', 'repoA', {});
+      expect(takeTestTurn).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/ws/repoA', repos: ['repoA'] }));
+      expect(report.status).toBe('fail');
+      expect(report).not.toHaveProperty('outOfMemory');
+      expect(report.error).toContain('stopped from outside');
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a run during which the system killed something for lack of memory', async () => {
+      answer({ exitCode: 1 });
+      let kills = 3;
+      vi.mocked(fs.readFile).mockImplementation(async (file) => (
+        String(file) === '/proc/vmstat' ? `oom_kill ${kills++}\n` : JSON.stringify({ scripts: { test: 'vitest' } })) as any);
+      expect(await verifyRepo('/ws/repoA', 'repoA')).toMatchObject({ status: 'fail', exitCode: 1, outOfMemory: true, error: expect.stringContaining('ran out of memory') });
+    });
+
+    it('does not blame memory for a test that failed', async () => {
+      answer({ exitCode: 1 });
+      expect(await verifyRepo('/ws/repoA', 'repoA')).not.toHaveProperty('outOfMemory');
+    });
+
+    it('does not wait with a filtered run', async () => {
+      answer({ exitCode: 0 });
+      await verifyRepo('/ws/repoA', 'repoA', { filter: 'one' });
+      expect(takeTestTurn).not.toHaveBeenCalled();
+    });
+
+    it('starts nothing when the turn does not come', async () => {
+      answer({ exitCode: 0 });
+      vi.mocked(takeTestTurn).mockRejectedValueOnce(new Error('busy'));
+      await expect(verifyRepo('/ws/repoA', 'repoA')).rejects.toThrow('busy');
+      expect(vi.mocked(execa).mock.calls.some(([cmd]) => String(cmd) === 'npm')).toBe(false);
+    });
+  });
+
   describe('verifyWorkspace', () => {
     it('runs verification across workspace repos and saves state', async () => {
       vi.mocked(workspaceCore.loadFeatureConfig).mockResolvedValue({
@@ -325,6 +382,21 @@ describe('core/workspace/verify', () => {
       expect(report.repos).toHaveLength(1);
       expect(report.repos[0]!.repoName).toBe('repoA');
       expect(workspaceState.recordVerificationReport).toHaveBeenCalledWith('/ws', report);
+    });
+
+    it('takes one turn for all repositories, and limits the test workers', async () => {
+      const release = vi.fn(async () => {});
+      vi.mocked(takeTestTurn).mockResolvedValue({ waitedMs: 1200, testsStarted: vi.fn(), release });
+      vi.mocked(testWorkerLimit).mockReturnValue({ VITEST_MAX_WORKERS: '2' });
+      vi.mocked(workspaceCore.resolveRepoInfos).mockResolvedValue([
+        { name: 'repoA', path: '/ws/repoA', defaultBranch: 'main' }, { name: 'repoB', path: '/ws/repoB', defaultBranch: 'main' },
+      ]);
+      const report = await verifyWorkspace('/ws');
+      expect(report).toMatchObject({ waitedMs: 1200, repos: [{ repoName: 'repoA' }, { repoName: 'repoB' }] });
+      expect(takeTestTurn).toHaveBeenCalledTimes(1);
+      expect(takeTestTurn).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/ws', repos: ['repoA', 'repoB'] }));
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(execa).toHaveBeenCalledWith('npm', ['test'], expect.objectContaining({ env: expect.objectContaining({ VITEST_MAX_WORKERS: '2' }) }));
     });
   });
 });
