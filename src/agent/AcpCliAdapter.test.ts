@@ -949,6 +949,8 @@ describe('AcpCliAdapter', () => {
       let close!: () => void;
       const closed = new Promise<void>((resolve) => { close = resolve; });
       const { harness, getClient } = makeHarness(makeConnection({ closed }));
+      const errors: string[] = [];
+      harness.on('error', (error: Error) => errors.push(error.message));
       await harness.start('C:\\workspace');
       const ids: string[] = [];
       harness.on('approval_request', (req) => ids.push(req.requestId));
@@ -970,6 +972,8 @@ describe('AcpCliAdapter', () => {
         toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
       })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
       expect(ids).toHaveLength(1);
+      // The person hears that the agent is gone.
+      await vi.waitFor(() => expect(errors).toEqual(['GitHub Copilot CLI failed: ACP connection closed']), { timeout: 5_000 });
     });
 
     it('ignores a failure from an old connection after a restart', async () => {
