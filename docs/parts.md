@@ -47,8 +47,8 @@ something from a later part, move the piece you need to an earlier one, or let t
 | `sessions` | Earlier AI sessions on this computer |
 | `app` | The installed app: updates, the desktop app, the tools it puts in a workspace, and its measurements |
 | `health` | `ctxspace doctor`, the problem report, the list of what is stored where, and backups |
-| `forges` | Azure DevOps |
-| `ports` `adapters` `plugins` | Where files are kept, and plugins that change that |
+| `forges` | Azure DevOps, and the form every host's pull requests are read into |
+| `ports` `adapters` `plugins` | Where files and the shared knowledge are kept, and plugins that change that |
 
 A new file belongs in one of these folders; `npm run check:boundaries` fails for one beside them. Only
 `workspace-db-switch.ts` lies there, because versions that are already installed look for it at that path.

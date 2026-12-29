@@ -43,7 +43,7 @@ import { getActiveStorageProvider, isBuiltInLocalStorageProvider } from '../adap
 import { getGeneratorVersion } from '../../analyzers/analysis-cache.js';
 import { BRAND_CONFIG, resolveWorkspaceFilePath, resolveWorkspaceFilePathSync } from '../../utils/constants.js';
 import { acquireLock, type ReleaseLock } from '../../utils/locks.js';
-import { PlanFileError } from '../plan/plan-file.js';
+import { PlanFileError } from '../../shared/plan-file.js';
 import { buildMigrationDatabase, relativePosix, renderRehearsal, type RehearsalReport } from './plan-migrate-rehearsal.js';
 import { findOlderWriters, type OlderWriter } from './older-writers.js';
 import { durableWriteFile as atomicWriteFile, syncDirectory, writeFileSynced } from '../../utils/fs-safety.js';

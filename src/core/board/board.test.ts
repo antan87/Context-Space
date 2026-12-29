@@ -26,7 +26,7 @@ import {
   type Board,
   type BoardChange,
 } from './board.js';
-import { parsePlanFile } from '../plan/plan-file.js';
+import { parsePlanFile } from '../../shared/plan-file.js';
 import { ArchivedWorkspaceError } from '../workspace/archive-guard.js';
 import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { setActiveStorageProvider } from '../adapters/registry.js';

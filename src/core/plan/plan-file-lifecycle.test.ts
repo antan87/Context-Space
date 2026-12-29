@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { setActiveStorageProvider } from '../adapters/registry.js';
 import { advanceLifecycleStep, blockLifecycleStep, loadWorkspaceLifecycle, readWorkspaceLifecycle, reopenLifecycleStep, updateLifecyclePlan } from './lifecycle.js';
-import { parsePlanFile } from './plan-file.js';
+import { parsePlanFile } from '../../shared/plan-file.js';
 import { readPlanChanges } from './plan-file-store.js';
 
 const check = vi.hoisted(() => ({ result: { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def' }] } as unknown }));

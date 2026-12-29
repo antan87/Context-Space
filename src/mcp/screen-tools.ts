@@ -13,7 +13,7 @@ import {
 } from '../core/board/screen-limits.js';
 import type { PullRequestListItem } from '../core/commits/pull-request-view.js';
 import { cleanRelativePath } from '../core/board/screen-clean.js';
-import { PLAN_LINE_MAX, findPlanItem } from '../core/plan/plan-file.js';
+import { PLAN_LINE_MAX, findPlanItem } from '../shared/plan-file.js';
 import { mcpActorName } from './actor.js';
 import type { NexusFlowTool } from './tools.js';
 

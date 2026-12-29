@@ -5,7 +5,7 @@
  * the file does not: how to work with it, what each check proved, and what waits for the user.
  */
 
-import { PLAN_FILE, openDecisions, type PlanCheckpoint, type PlanDecision, type PlanFile } from './plan-file.js';
+import { PLAN_FILE, openDecisions, type PlanCheckpoint, type PlanDecision, type PlanFile } from '../../shared/plan-file.js';
 import type { PlanFileChange, PlanFileRead } from './plan-file-store.js';
 import type { PlanEvidence } from '../../types.js';
 

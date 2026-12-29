@@ -42,7 +42,7 @@ vi.mock('./merge-detection.js', async (original) => ({
   listBranchPullRequestsState: async (_path: string, name: string) => earlier.prs[name],
   forgetBranchPullRequests: (paths: string[]) => { feature.cleared.push(paths); },
 }));
-vi.mock('../board/whats-new.js', () => ({
+vi.mock('./branch-context.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind === 'azure' ? 'org/project/repo' : branch.kind ? 'o/r' : null, remoteKind: branch.kind,
     remoteUrl: 'https://github.com/o/r.git', parsedRemote: { kind: branch.kind },

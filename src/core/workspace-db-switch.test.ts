@@ -18,7 +18,7 @@ vi.mock('./workspace/verify.js', () => ({
 import { getStorageProvider, setActiveStorageProvider } from './adapters/registry.js';
 import { BoardConflictError, changeBoard, readBoard } from './board/board.js';
 import { defaultDeps, findOlderWriters } from './database/older-writers.js';
-import { PlanFileError, parsePlanFile, planItems, setDone } from './plan/plan-file.js';
+import { PlanFileError, parsePlanFile, planItems, setDone } from '../shared/plan-file.js';
 import { changePlanFile, clearPlanNow, movePlanToFile, readPlanFile, runPlanCheck, setPlanNow } from './plan/plan-file-store.js';
 import { migrateWorkspace, restoreWorkspace } from './database/plan-migrate.js';
 import { markSeen, NewsChangedError, whatsNew } from './board/whats-new.js';

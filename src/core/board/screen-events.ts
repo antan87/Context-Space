@@ -30,7 +30,7 @@ import {
 } from '../questions/attention.js';
 import { LEGACY_MANIFEST_FILE, PRIMARY_MANIFEST_FILE, resolveWorkspaceChatLedger } from '../../utils/constants.js';
 import { subscribePullRequestsSettled } from '../commits/merge-detection.js';
-import { PLAN_FILE, PLAN_NOW_FILE } from '../plan/plan-file.js';
+import { PLAN_FILE, PLAN_NOW_FILE } from '../../shared/plan-file.js';
 import { readLedgerTail } from '../questions/ledger-tail.js';
 import { getWorkspaceRepoPaths } from '../../utils/multi-git.js';
 import { resolveFeatureRepoPath } from '../../utils/feature.js';

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { assertWorkspaceActive } from '../workspace/archive-guard.js';
 import { planDbParts } from './plan-db-app.js';
-import { PlanFileError, openDecisionWarnings } from './plan-file.js';
+import { PlanFileError, openDecisionWarnings } from '../../shared/plan-file.js';
 import { planFileToJson } from './plan-file-text.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
 import { readAppDb, storeOf } from '../database/workspace-db-app.js';

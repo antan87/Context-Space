@@ -6,7 +6,7 @@ import { Command } from 'commander';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
 import { changePlan } from '../core/plan/plan.js';
-import { parsePlanFile } from '../core/plan/plan-file.js';
+import { parsePlanFile } from '../shared/plan-file.js';
 import { readPlanChanges, readPlanNow } from '../core/plan/plan-file-store.js';
 import { closeAppDb, writeAppDb } from '../core/database/workspace-db-app.js';
 
