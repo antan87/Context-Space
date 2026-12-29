@@ -338,7 +338,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         reveal(id);
         navigate(chatPath(id));
       }} />
-    <UsageMenu />
+    <UsageMenu onNavigate={() => { setSheet(false); leaveForGlobalDestination(); }} />
     <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
       onNavigate={global => {
         setSheet(false);

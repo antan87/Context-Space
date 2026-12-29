@@ -17,6 +17,7 @@ export interface AcpConnection {
   setSessionMode?(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse>;
   setConfigOption?(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse>;
   quotaStatus?(): Promise<acp.QuotaStatusResponse>;
+  authStatus?(): Promise<acp.AuthStatusResponse>;
   cancel(params: acp.CancelNotification): Promise<void>;
   close(): Promise<void>;
   readonly closed: Promise<void>;
@@ -126,6 +127,10 @@ class FluentAcpConnection implements AcpConnection {
 
   public quotaStatus(): Promise<acp.QuotaStatusResponse> {
     return this.request(acp.methods.agent.quota.status, {});
+  }
+
+  public authStatus(): Promise<acp.AuthStatusResponse> {
+    return this.request(acp.methods.agent.auth.status, {});
   }
 
   public async cancel(params: acp.CancelNotification): Promise<void> {

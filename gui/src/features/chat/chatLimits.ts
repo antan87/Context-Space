@@ -62,6 +62,15 @@ export function usageAttention(accounts: readonly UsageAccount[], now = Date.now
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** An account can be at its limit without naming a window, so an empty list does not mean that it has none. */
+export function limitsWithoutWindows(name: string, limits: ConversationLimits, now: number, resetNote: string): string {
+  const attention = limitAttention(limits, now);
+  const reset = attention?.resetsAt == null ? null : ` It resets ${formatReset(attention.resetsAt, now)}.`;
+  if (attention?.reached) return `${name} reached its usage limit.${reset ?? ' It did not say when it resets.'}`;
+  if (attention) return `${name} is close to its usage limit.${reset ?? ''}`;
+  return limits.status === 'ok' ? `${name} has no usage limits to show for this account.` : `${name}'s usage limit has reset. ${resetNote}`;
+}
+
 /** What the agent's icon says about its limit: "5-hour 91%, resets in 38m" or "Weekly limit reached, continue Thu 09:00". */
 export function usageLine(attention: LimitAttention, now = Date.now()): string {
   const { reached, window, resetsAt } = attention;

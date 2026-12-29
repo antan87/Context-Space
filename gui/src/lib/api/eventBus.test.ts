@@ -2,8 +2,10 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { conversationSummaryQuery } from '../../app/useConversationMenuState.js';
 import { workSummariesRefetchInterval } from '../../app/useWorkSummaries.js';
+import { lineNotesRefetchInterval } from '../../features/board/lineNotes.js';
 import { conversationListQuery } from '../../features/chat/conversationList.js';
 import { runningTerminalsRefetchInterval } from '../../features/chat/useRunningTerminals.js';
+import { planFileEnabled } from '../../features/plan/planFile.js';
 import { workspaceServicesRefetchInterval } from '../../features/services/serviceRequests.js';
 import {
   createAppEventBus,
@@ -149,6 +151,11 @@ describe('queryKeysForAppEvent and reactive fallback intervals', () => {
     expect(workspaceServicesRefetchInterval(true, { runningState: [], runningOrchestrators: [] })).toBe(20_000);
     expect(workspaceServicesRefetchInterval(true, { runningState: [{} as never], runningOrchestrators: [] })).toBe(15_000);
     expect(workspaceServicesRefetchInterval(false, { runningState: [], runningOrchestrators: [] })).toBe(3000);
+    // Line notes keep a 20 s safety poll when active + connected in case no workspace live feed is open.
+    expect(lineNotesRefetchInterval(true, true)).toBe(20_000);
+    expect(lineNotesRefetchInterval(true, false)).toBe(5000);
+    expect(lineNotesRefetchInterval(false, true)).toBe(false);
+    expect(lineNotesRefetchInterval(false, false)).toBe(false);
   });
 
   it('includes plan, waiting questions, agent messages, and workspace rows in RECONNECT_KEYS', () => {
@@ -398,6 +405,83 @@ describe('createAppEventBus', () => {
       expect(fetches).toBe(2);
 
       unsub();
+      stop();
+      queryClient.clear();
+    }
+
+    // 3. A passive 'first-show' plan card disables itself right after its cold load resolves,
+    // yet an event arriving during that cold load must still trigger exactly one follow-up fetch
+    // while mounted (and zero follow-up fetches if unmounted before the cold load finishes).
+    {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const sources: FakeEventSource[] = [];
+      let fetches = 0;
+      let aborted = 0;
+      const bus = createAppEventBus({
+        url: '/api/events',
+        coalesceMs: 20,
+        isHidden: () => false,
+        createChannel: null,
+        createSource: () => {
+          const s = new FakeEventSource();
+          sources.push(s);
+          return s;
+        },
+      });
+      const stop = bus.start(queryClient);
+      sources[0]!.emit('ready', { seq: 0, timestamp: '2026-12-29T00:00:00.000Z' });
+
+      const observer = new QueryObserver<string>(queryClient, {
+        queryKey: ['plan-file', 'gamma'],
+        enabled: (q) => planFileEnabled('gamma', 'first-show', q.state.status),
+        queryFn: ({ signal }) => new Promise<string>((resolve, reject) => {
+          const n = ++fetches;
+          const timer = setTimeout(() => resolve(`plan-v${n}`), 200);
+          signal.addEventListener('abort', () => {
+            aborted += 1;
+            clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          }, { once: true });
+        }),
+      });
+      const unsub = observer.subscribe(() => {});
+
+      await vi.advanceTimersByTimeAsync(80);
+      sources[0]!.emit('plan', { type: 'plan', workspace: 'gamma', seq: 1, timestamp: '2026-12-29T00:00:01.000Z' });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(fetches).toBe(1);
+
+      // Cold load settles at 200 ms -> enabled flips false, yet one follow-up fetch starts.
+      await vi.advanceTimersByTimeAsync(120);
+      expect(aborted).toBe(0);
+      expect(observer.getCurrentResult().data).toBe('plan-v1');
+      expect(fetches).toBe(2);
+
+      // Follow-up fetch finishes with the fresh plan and stops (no further fetches).
+      await vi.advanceTimersByTimeAsync(250);
+      expect(observer.getCurrentResult().data).toBe('plan-v2');
+      expect(fetches).toBe(2);
+
+      unsub();
+
+      // Unmounted cold observer must NOT fire a follow-up fetch when its cold load settles.
+      let unmountedFetches = 0;
+      const observer2 = new QueryObserver<string>(queryClient, {
+        queryKey: ['plan-file', 'delta'],
+        enabled: (q) => planFileEnabled('delta', 'first-show', q.state.status),
+        queryFn: () => new Promise<string>((resolve) => {
+          const n = ++unmountedFetches;
+          setTimeout(() => resolve(`delta-v${n}`), 200);
+        }),
+      });
+      const unsub2 = observer2.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(80);
+      sources[0]!.emit('plan', { type: 'plan', workspace: 'delta', seq: 2, timestamp: '2026-12-29T00:00:02.000Z' });
+      await vi.advanceTimersByTimeAsync(20);
+      unsub2();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(unmountedFetches).toBe(1);
+
       stop();
       queryClient.clear();
     }
