@@ -20,6 +20,7 @@ import { loadConfig, getConfigDir } from './core/workspace/config.js';
 import { takeBackGoalReached } from './core/questions/goal-reached.js';
 import { workspaceNeeds } from './core/questions/needs-you.js';
 import { drainDbWrites } from './core/database/workspace-db-write.js';
+import { serverEventBus } from './core/app/event-bus.js';
 import { dataRoutes } from './diagnostics/routes.js';
 import { CliWork } from './terminal/cli-work.js';
 import { registerTerminalRoutes, terminalManager } from './terminal/routes.js';
@@ -35,6 +36,7 @@ import { registerConfigRoutes } from './http/config-routes.js';
 import { registerConversationRoutes } from './http/conversation-routes.js';
 import { registerDeliveryRoutes } from './http/delivery-routes.js';
 import { registerDomainPackRoutes } from './http/domain-pack-routes.js';
+import { registerEventRoutes } from './http/event-routes.js';
 import { registerGoToFileRoutes } from './http/go-to-file-routes.js';
 import { registerGuards } from './http/guards.js';
 import { registerIncomingRoutes } from './http/incoming-routes.js';
@@ -150,6 +152,7 @@ registerUsageRoutes(app, new AccountUsageReader({
 }), { tokens: new TokenUsageReader(), skills: () => readGlobalSkills() });
 registerLifecycleRoutes(app);
 registerScreenRoutes(app);
+registerEventRoutes(app);
 registerStreamRoutes(app);
 registerDeliveryRoutes(app);
 registerSessionRoutes(app);
@@ -204,6 +207,7 @@ export function startServer(
     }) as http.Server;
 
     const stopSessions = () => {
+      serverEventBus.dispose();
       terminalManager.dispose();
       void Promise.allSettled([conversations.dispose(), drainDbWrites()]).then(() => process.exit(0));
     };
@@ -216,6 +220,7 @@ export function startServer(
     });
 
     server.on('close', () => {
+      serverEventBus.dispose();
       terminalManager.dispose();
       void conversations.dispose();
       void workroomManager.stopOrLeave().catch((error) => {

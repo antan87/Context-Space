@@ -63,10 +63,12 @@ function createHarness(contentSize: [number, number] = [1200, 800]) {
     })),
   };
 
+  const appZoom = { factor: 1 };
   const mainWindow = {
     isDestroyed: () => false,
     getContentSize: () => contentSize,
     webContents: {
+      getZoomFactor: () => appZoom.factor,
       send: (_channel: string, payload: Record<string, unknown>) => {
         sentStates.push(payload);
       },
@@ -91,6 +93,7 @@ function createHarness(contentSize: [number, number] = [1200, 800]) {
 
   return {
     controller,
+    appZoom,
     sentStates,
     createdViews,
     childViews,
@@ -158,6 +161,24 @@ describe('desktop browser view controller', () => {
     expect(result.aborted).toBe(true);
     expect(result.error).toBeUndefined();
     expect(h.controller.getState('ws-1').error).toBeNull();
+  });
+
+  it('places the page where the app shows its panel, also when the app itself is zoomed', async () => {
+    const h = createHarness([1200, 800]);
+    await h.controller.navigate('ws-1', 'http://localhost:5173/');
+    const view = h.createdViews[0]!;
+    const place = (viewportWidth: number | null, width = 500) => {
+      h.controller.setBounds('ws-1', { x: 701, y: 101, width, height: 600, viewportWidth } as never, true);
+      return { bounds: view.bounds[view.bounds.length - 1], zoom: view.webContents.zoomFactors[view.webContents.zoomFactors.length - 1] };
+    };
+    h.appZoom.factor = 0.8;
+    expect(place(null)).toEqual({ bounds: { x: 561, y: 81, width: 399, height: 479 }, zoom: 0.8 });
+    // A phone of 390 px stays 390 px wide for the page.
+    expect(place(390, 390).zoom).toBeCloseTo(0.8, 2);
+    h.appZoom.factor = 1.25;
+    expect(place(null, 200)).toEqual({ bounds: { x: 877, y: 127, width: 249, height: 673 }, zoom: 1.25 });
+    h.appZoom.factor = 1;
+    expect(place(null)).toEqual({ bounds: { x: 701, y: 101, width: 499, height: 600 }, zoom: 1 });
   });
 
   it('clamps bounds to content size, scales zoomFactor for fixed viewports, and reapplies on load events', async () => {

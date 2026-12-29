@@ -40,7 +40,7 @@ export function registerScreenRoutes(app: Hono): void {
           stream.writeSSE({ event: 'ping', data: '{}' }).catch(() => controller.abort());
         }, 15_000);
         try {
-          for await (const live of watchLiveEvents(workspacePath, { since, signal: controller.signal })) {
+          for await (const live of watchLiveEvents(workspacePath, { since, signal: controller.signal, workspaceId: id })) {
             await stream.writeSSE({ event: live.type, id: liveEventId(live), data: JSON.stringify(live) });
           }
         } finally {
