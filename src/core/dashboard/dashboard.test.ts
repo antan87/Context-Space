@@ -178,6 +178,8 @@ describe('widgets', () => {
   });
   it('says what went wrong at the vendor', async () => {
     const id = await allowed();
+    answer = { status: 404, headers: {}, text: '{"message":"Not Found"}' };
+    expect((await boards.run(work, id, 3)).problem!.message).toContain('Check the names');
     for (const [given, kind] of [
       [new Error('ECONNREFUSED'), 'unreachable'], [{ status: 302, headers: { location: 'https://evil.test' }, text: '' }, 'vendor-error'],
       [{ status: 200, headers: {}, text: '<html>' }, 'vendor-error'], [{ status: 403, headers: { 'x-ratelimit-remaining': '0' }, text: '{}' }, 'limited'],

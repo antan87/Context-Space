@@ -290,6 +290,7 @@ export class Dashboards {
     const said = readable ? firstMessage(data, vendor.description.errorsAt) : null;
     if (status === 401 || status === 403) return { kind: 'key-refused', message: clean(`${vendor.view.name} refused the key. ${said ?? 'It may have expired, or may not be allowed to read this.'}`) };
     if (status >= 300 && status < 400) return { kind: 'vendor-error', message: `${vendor.view.name} sends this address on to another one, which is not followed.` };
+    if (status === 404) return { kind: 'vendor-error', message: `${vendor.view.name} found nothing there. Check the names you filled in and the query. Something private can also look missing without the right key.` };
     if (status < 200 || status >= 300) return { kind: 'vendor-error', message: clean(`${vendor.view.name} answered with error ${status}. ${said ?? ''}`) };
     if (!readable) return { kind: 'vendor-error', message: `${vendor.view.name} did not answer with JSON.` };
     const errors = vendor.description.errorsAt ? readPath(data, vendor.description.errorsAt) : undefined;
