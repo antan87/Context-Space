@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useAcknowledgeQuestions, useProgressFacts, useReopenMilestone, useWorkGuidance } from './progressRequests.js';
-import { useRepoChanges } from '../changes/useRepoChanges.js';
+import { useRepoChanges } from '../../lib/requests/useRepoChanges.js';
 import { useChangePlanFile, usePlanFile, usePlanReadFailed } from '../plan/planFile.js';
 import { focusOf } from '../plan/focus.js';
 import { useClockTick } from '../../lib/useClockTick.js';

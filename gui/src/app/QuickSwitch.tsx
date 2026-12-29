@@ -7,7 +7,7 @@ import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.
 import type { Feature } from '../types.js';
 import { apiFetch } from '../lib/api/client.js';
 import { parseWorkspacePath } from '../lib/places/chatRoute.js';
-import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import { workspaceTitle } from '../lib/content/workspaceTitle.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../features/documents/documentsCatalog.js';
 import { documentRowKey, repositoryDocumentSearch } from '../features/documents/repositoryDocuments.js';
 import type { ReferenceTarget } from '../features/workspace-shell/openRequests.js';

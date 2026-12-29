@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppSidebar } from './AppSidebar.js';
-import { floatingChatStore } from '../features/chat/floatingChatStore.js';
-import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
+import { floatingChatStore } from '../lib/places/floatingChatStore.js';
+import { RUNNING_TERMINALS_KEY } from '../lib/requests/useRunningTerminals.js';
 import { needsYouKey } from '../features/overview/needsYou.js';
 import type { RunningTerminal } from '../lib/requests/terminals.js';
 import type { Feature } from '../types.js';

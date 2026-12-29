@@ -5,7 +5,7 @@ import { Spinner } from '../../components/ui/spinner.js';
 import type { Feature } from '../../types.js';
 import { chatHomeTarget } from './chatHomeTarget.js';
 import { chatPath } from '../../lib/places/chatRoute.js';
-import { useFloatingChat } from './floatingChatStore.js';
+import { useFloatingChat } from '../../lib/places/floatingChatStore.js';
 
 /** The app's front door. It opens on the chat the user was last in, and on `fallback` (the overview) when there is none. */
 export function ChatHome({ workspaces, loading, ready, fallback }: { workspaces: readonly Feature[]; loading: boolean; ready: boolean; fallback: ReactNode }) {

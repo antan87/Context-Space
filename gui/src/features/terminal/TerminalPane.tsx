@@ -7,7 +7,7 @@ import '@xterm/xterm/css/xterm.css';
 import { Button, IconButton, Menu, MenuItem, MenuPopup, MenuSearchInput, MenuTrigger } from '../../design/index.js';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
 import { History, RefreshCw, ExternalLink, Square, Search, Copy, PlugZap, WifiOff, MoreHorizontal, X } from 'lucide-react';
-import { floatingChatStore, useFloatingChat } from '../chat/floatingChatStore.js';
+import { floatingChatStore, useFloatingChat } from '../../lib/places/floatingChatStore.js';
 import { browserPath } from '../../lib/places/chatRoute.js';
 import { resolveWorkspaceShortcut } from '../workspace-shell/sessionShortcuts.js';
 import { ResumeSessions } from './ResumeSessions.js';

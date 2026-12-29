@@ -5,7 +5,7 @@ import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import type { WorkspaceAgentMessage, WorkspaceAgentMessagesResponse } from '../../../../src/shared/goal.js';
 import { Button } from '../../design/index.js';
 import { chatPath } from '../../lib/places/chatRoute.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { conversationPath } from '../chat/useConversationView.js';
 import { whenText } from '../plan/planView.js';
 import { dashboardSessionFetch } from '../../lib/requests/terminals.js';

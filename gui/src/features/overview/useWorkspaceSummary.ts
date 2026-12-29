@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
-import { repoChangesKey } from '../changes/useRepoChanges.js';
+import { repoChangesKey } from '../../lib/requests/useRepoChanges.js';
 import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
 import { progressFactsKey } from '../progress/progressRequests.js';
 import { useSkills, useWorkspaceSkills } from '../skills/skillRequests.js';

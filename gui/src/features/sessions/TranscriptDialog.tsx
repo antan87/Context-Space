@@ -22,7 +22,7 @@ import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { AISession, Feature } from '../../types.js';
 import { openDesktopSession, resumeCommand } from './openDesktopSession.js';
 import { useTranscript } from './useTranscript.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { harnessLook } from '../../harnesses/catalogue.js';
 
 interface TranscriptDialogProps {

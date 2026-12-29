@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode, Ref } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Spinner } from '../../design/index.js';
 import { StepsView } from '../../features/chat/StepsView.js';
-import { floatingChatStore } from '../../features/chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { GoalPage } from '../../features/goal/GoalPage.js';
 import { PullRequestsView } from '../../features/pulls/PullRequestsView.js';
 import { SavedSessions } from '../../features/sessions/SavedSessions.js';

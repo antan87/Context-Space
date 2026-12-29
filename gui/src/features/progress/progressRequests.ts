@@ -4,7 +4,7 @@ import { apiFetch } from '../../lib/api/client.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
 import type { ProgressFacts, WorkGuidance, WorkspaceLifecycle } from '../../types.js';
 import { workingIn } from '../chat/liveSessions.js';
-import { RUNNING_TERMINALS_KEY } from '../chat/useRunningTerminals.js';
+import { RUNNING_TERMINALS_KEY } from '../../lib/requests/useRunningTerminals.js';
 import { planFileKey } from '../plan/planFile.js';
 import type { RunningTerminal } from '../../lib/requests/terminals.js';
 

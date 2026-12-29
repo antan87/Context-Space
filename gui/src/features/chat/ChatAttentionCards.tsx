@@ -4,11 +4,11 @@ import { harnessName } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../components/ui/button.js';
 import { AgentSign } from './AgentSign.js';
 import { attentionStore } from './chatAttention.js';
-import { useFloatingChat } from './floatingChatStore.js';
+import { useFloatingChat } from '../../lib/places/floatingChatStore.js';
 import { useChatVisible } from '../../lib/places/dockPlacement.js';
 import { useChatAttention } from './useChatAttention.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
-import { workspaceTitle } from '../overview/workspaceTitle.js';
+import { workspaceTitle } from '../../lib/content/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../worktrees/worktreeStore.js';
 import type { Feature } from '../../types.js';
 

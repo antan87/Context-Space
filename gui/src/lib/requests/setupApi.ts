@@ -1,4 +1,4 @@
-import { apiFetch, ApiError } from '../../lib/api/client.js';
+import { apiFetch, ApiError } from '../api/client.js';
 import type { ContextSpaceConfig } from '../../types.js';
 import type { ConfigPathsReport } from '../../../../src/shared/setup.js';
 export type { ConfigPathsReport, FolderCheck, FolderStatus } from '../../../../src/shared/setup.js';

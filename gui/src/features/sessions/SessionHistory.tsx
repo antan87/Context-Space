@@ -36,7 +36,7 @@ import { formatCompact, formatHeaderQuota } from './usageFormat.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
 import { isTypingTarget } from '../../lib/keys/typingTarget.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 
 export type SessionSortOption =
   | 'created-desc'
