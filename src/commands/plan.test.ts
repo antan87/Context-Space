@@ -15,7 +15,7 @@ const FAILED = { overallStatus: 'fail', canProgress: false, repos: [{ headSha: '
 const check = vi.hoisted(() => ({ result: undefined as unknown, during: undefined as undefined | (() => Promise<void>) }));
 vi.mock('../core/workspace/verify.js', () => ({ verifyWorkspace: async () => { await check.during?.(); return check.result; } }));
 // The move looks for older ContextSpace processes on this machine; a test sees none (the check has its own tests).
-vi.mock('../core/database/older-writers.js', async (original) => ({ ...await original<typeof import('../core/database/older-writers.js')>(), findOlderWriters: async () => [] }));
+vi.mock('../core/migration/older-writers.js', async (original) => ({ ...await original<typeof import('../core/migration/older-writers.js')>(), findOlderWriters: async () => [] }));
 import { findByWords, planNow as planNowCommand, planAdd, planAnswer, planChangeBy, planCheck, planDone, planLog, planMigrate, planShow, type PlanCommandContext } from './plan.js';
 import { registerPlanCommand } from './plan-cli.js';
 import { readSwitch } from '../core/workspace-db-switch.js';

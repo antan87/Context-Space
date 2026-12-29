@@ -230,7 +230,7 @@ export async function closeAppDb(root?: string): Promise<void> {
  * interrupted swap). Afterwards the exports are written from the restored database.
  */
 export async function restoreBackupForApp(root: string, backup: string, options: { waitMs?: number } = {}): Promise<RestoreResult & { keptIn: string | null }> {
-  const { withWorkspaceLocks } = await import('./plan-migrate.js');
+  const { withWorkspaceLocks } = await import('../migration/plan-migrate.js');
   // The locks first (an app write holds the plan lock while it uses its connection), then the gate for new uses.
   return withWorkspaceLocks(root, async () => {
     let entry = entryOf(root);

@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { getStorageProvider, setActiveStorageProvider } from '../adapters/registry.js';
 import { createWorkspace } from '../../workspaces/create.js';
-import { migrateWorkspace, restoreWorkspace } from '../database/plan-migrate.js';
+import { migrateWorkspace, restoreWorkspace } from '../migration/plan-migrate.js';
 import { readSwitch } from '../workspace-db-switch.js';
 import { applyPlanBatch, planDbText } from '../plan/plan-db-command.js';
 import { addToPlan } from '../../shared/plan-file.js';

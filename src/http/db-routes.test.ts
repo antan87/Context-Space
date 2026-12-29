@@ -16,7 +16,7 @@ import { registerBoardRoutes } from './board-routes.js';
 import { registerNewsRoutes } from './news-routes.js';
 import { registerCommitNotesRoutes } from './commit-notes-routes.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
-import { migrateStatus, migrateWorkspace, restoreWorkspace, type MigrateOptions } from '../core/database/plan-migrate.js';
+import { migrateStatus, migrateWorkspace, restoreWorkspace, type MigrateOptions } from '../core/migration/plan-migrate.js';
 import { closeAppDb, readAppDb, restoreBackupForApp } from '../core/database/workspace-db-app.js';
 import { exportSeams } from '../core/database/workspace-db-exports.js';
 import { planDbSeams } from '../core/plan/plan-db-app.js';

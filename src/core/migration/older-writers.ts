@@ -1,5 +1,5 @@
 /**
- * @module core/database/older-writers
+ * @module core/migration/older-writers
  * Finds a ContextSpace that does not know the workspace database and could still write a workspace's old files: the
  * check `ctxspace plan migrate` makes before it moves anything (v5 DB3.2 and v6 point 2 of the design).
  *

@@ -15,7 +15,7 @@ import {
   pushWorkspaceArtifacts,
   redactRemoteUrl,
 } from './workspace-git.js';
-import { migrateWorkspace } from '../database/plan-migrate.js';
+import { migrateWorkspace } from '../migration/plan-migrate.js';
 import { dbPollToken } from '../board/screen-events.js';
 import { closeAppDb, readAppDb, restoreBackupForApp } from '../database/workspace-db-app.js';
 import { runDbWrite } from '../database/workspace-db-write.js';

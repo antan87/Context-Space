@@ -15,11 +15,11 @@ import { runsInsideAiTool } from '../utils/ai-tool.js';
 import { PlanError, type PlanActor } from '../core/plan/plan.js';
 import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisionWarnings, openDecisions, planItems, setDone, type PlanFile } from '../shared/plan-file.js';
 import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow } from '../core/plan/plan-file-store.js';
-import { rehearseMigration, renderRehearsal } from '../core/database/plan-migrate-rehearsal.js';
+import { rehearseMigration, renderRehearsal } from '../core/migration/plan-migrate-rehearsal.js';
 import {
   MoveRefusedError, migrateStatus, migrateWorkspace, recoverDatabase, renderMigrateResult, renderMigrateStatus, renderRecover, renderRestoreResult, restoreWorkspace,
   type MigrateOptions,
-} from '../core/database/plan-migrate.js';
+} from '../core/migration/plan-migrate.js';
 import { changePlanDbForApp, PlanDbChangeError, planDbParts, replayPlanAdd } from '../core/plan/plan-db-app.js';
 import { applyPlanBatch, planDbJson, planDbText, requirePlanDatabase } from '../core/plan/plan-db-command.js';
 import { requireDraftDatabase, type DraftPreview } from '../core/database/workspace-db-drafts.js';

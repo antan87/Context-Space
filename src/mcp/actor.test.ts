@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../workspaces/planning-refresh.js', () => ({ refreshPlanningContext: vi.fn(async () => ({ contextRefreshed: true })) }));
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
-import { migrateWorkspace } from '../core/database/plan-migrate.js';
+import { migrateWorkspace } from '../core/migration/plan-migrate.js';
 import { closeAppDb } from '../core/database/workspace-db-app.js';
 import { stepActorsForApp } from '../core/plan/roads-app.js';
 import { mcpActorName } from './actor.js';
