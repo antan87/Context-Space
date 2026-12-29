@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
 import { repoChangesKey } from '../changes/useRepoChanges.js';
 import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
@@ -10,6 +11,7 @@ import { summarySource, type SummarySource } from './workspaceSummaryModel.js';
 export const waitingQuestionsKey = (workspace: string) => ['workspace-waiting-questions', workspace] as const;
 
 export function useWaitingQuestions(workspace: string) {
+  const busConnected = useEventBusConnected();
   return useQuery({
     queryKey: waitingQuestionsKey(workspace),
     queryFn: async ({ signal }) => {
@@ -17,7 +19,7 @@ export function useWaitingQuestions(workspace: string) {
       if (!Array.isArray(result.openQuestions)) throw new Error('Could not read the waiting questions');
       return result.openQuestions;
     },
-    refetchInterval: 10_000,
+    refetchInterval: busConnected ? 30_000 : 10_000,
     retry: false,
   });
 }

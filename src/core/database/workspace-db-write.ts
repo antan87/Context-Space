@@ -13,6 +13,7 @@ import {
   type BatchResult, type CheckRun, type Op, type UndoResult, type WorkspaceDb, type WorkspaceDbErrorCode,
 } from '../workspace-db/index.js';
 import { doDraftAction, type DraftAction, type DraftResults } from './workspace-db-drafts.js';
+import { serverEventBus } from '../app/event-bus.js';
 import type { SeenDbChange } from '../board/whats-new.js';
 import type { RoadsChange } from '../plan/roads-app.js';
 
@@ -126,11 +127,21 @@ export async function drainDbWrites(): Promise<void> {
   await Promise.allSettled([...pendingWrites]);
 }
 
+const MUTATING_DB_WRITES = new Set<Write['type']>([
+  'batch', 'board-batch', 'plan-batch', 'undo', 'roads', 'check-start', 'check-finish', 'draft-import', 'draft-discard',
+]);
+
 export async function runDbWrite<W extends Write>(root: string, write: W): Promise<Results[W['type']]> {
   if (stopping) throw new Error('The workspace server is shutting down. Try again when it is running.');
   const pending = dispatch(root, write);
   pendingWrites.add(pending);
-  try { return await pending as Results[W['type']]; }
+  try {
+    const result = await pending as Results[W['type']];
+    if (MUTATING_DB_WRITES.has(write.type)) {
+      serverEventBus.notifyWorkspace(root, 'db');
+    }
+    return result;
+  }
   finally { pendingWrites.delete(pending); }
 }
 

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import type { IPty } from 'node-pty';
 import type { LaunchSpec } from './targets.js';
 import { nodePtyInstalled, preparePtyHelper } from './native.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import type { RunningTerminal, TerminalInfo } from '../shared/setup.js';
 export type { RunningTerminal, TerminalInfo } from '../shared/setup.js';
 
@@ -119,6 +120,7 @@ export class TerminalManager {
   private prompted(s: Session) {
     this.worked(s);
     if (s.root && s.lastWorkMs !== undefined) this.onCliPrompt?.(s.root, s.lastWorkMs);
+    serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 250);
   }
   private info(s: Session): TerminalInfo {
     const { id, workspace, target, label, cwd, sessionId, startedAt, state, exitCode, exitedAt } = s;
@@ -199,9 +201,10 @@ export class TerminalManager {
       const lastWorkMs = engaged ? Date.parse(startedAt) : undefined;
       const s: Session = { id: randomUUID(), workspace: input.workspace, root: input.root, owner: input.owner, cwd: input.cwd, target: input.target, sessionId: input.sessionId, startedAt, launchId: input.launchId, label: input.launch.label, pty, state: 'running', chunks: [], length: 0, truncated: false, typed: false, engaged, lastWorkMs, pendingLine: '', unacked: 0, paused: false };
       this.sessions.set(s.id, s);
+      serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 150);
       if (s.engaged) this.prompted(s);
       pty.onData(data => this.output(s, data));
-      pty.onExit(({ exitCode }) => { s.state = 'exited'; s.exitCode = exitCode; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode, exitedAt: s.exitedAt }); this.worked(s); this.expire(s); });
+      pty.onExit(({ exitCode }) => { s.state = 'exited'; s.exitCode = exitCode; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode, exitedAt: s.exitedAt }); this.worked(s); serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 150); this.expire(s); });
       this.expire(s);
       return this.info(s);
     })();
@@ -220,6 +223,7 @@ export class TerminalManager {
       clearTimeout(s.stall);
       s.client?.close();
       this.sessions.delete(s.id);
+      serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 150);
     }, this.graceMs);
     s.timer.unref();
   }
@@ -264,11 +268,13 @@ export class TerminalManager {
     this.send(s, { type: 'replayed' });
     if (s.state === 'exited') { this.send(s, { type: 'exit', exitCode: s.exitCode, exitedAt: s.exitedAt }); this.expire(s); }
     this.flow(s);
+    serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 150);
   }
   detach(owner: string, workspace: string, id: string, client: TerminalClient) {
     const s = this.sessions.get(id);
     if (!s || s.owner !== owner || s.workspace !== workspace || s.client !== client) return;
     s.client = undefined; s.unacked = 0; this.flow(s); this.expire(s);
+    serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 150);
   }
   control(owner: string, workspace: string, id: string, client: TerminalClient, message: unknown) {
     const s = this.owned(owner, workspace, id);
@@ -299,7 +305,7 @@ export class TerminalManager {
   }
   stop(owner: string, workspace: string, id: string) {
     const s = this.owned(owner, workspace, id);
-    if (s.state === 'running') { s.quietUntilMs = Infinity; this.terminate(s.pty); s.state = 'exited'; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode: null, exitedAt: s.exitedAt }); this.worked(s); }
+    if (s.state === 'running') { s.quietUntilMs = Infinity; this.terminate(s.pty); s.state = 'exited'; s.exitedAt = new Date().toISOString(); this.send(s, { type: 'exit', exitCode: null, exitedAt: s.exitedAt }); this.worked(s); serverEventBus.emitAppEventCoalesced('terminals', s.workspace, 150); }
     this.expire(s);
   }
   dispose() {

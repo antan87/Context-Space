@@ -7,6 +7,7 @@ import { StartArtifactsNotice } from './features/workspace-launch/StartArtifacts
 import { ToastStack } from './app/ToastStack.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { useAppConfig } from './app/useAppConfig.js';
+import { useAppEventBus } from './lib/api/useAppEventBus.js';
 import { useAppUpdate } from './app/useAppUpdate.js';
 import { useDropArchivedTabs } from './app/useDropArchivedTabs.js';
 import { useReviewExit } from './app/useReviewExit.js';
@@ -72,11 +73,13 @@ function AppInner() {
   const update = useAppUpdate(showToast);
   const settings = useAppConfig({ onLoaded: () => void update.refresh(), onSaved: () => void refresh() });
   const { config, configExists, configLoading } = settings;
+  const appReady = Boolean(config) && configExists && !configLoading;
+  useAppEventBus(appReady);
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);
 
   const {
     workspaces, activeWorkspaces, workspacesLoading, workspaceStatuses, checkedWorkspaceCount, statusesComplete, statusesError, retryStatuses, refresh,
-  } = useWorkspaceList({ ready: Boolean(config) && configExists && !configLoading, statusShown: onStatusRoute });
+  } = useWorkspaceList({ ready: appReady, statusShown: onStatusRoute });
   const { customTitles } = useWorktreeNavigationState();
   const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
   const title = namedWorkspace

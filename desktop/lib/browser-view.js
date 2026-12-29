@@ -10,6 +10,14 @@ import {
 
 const STATE_EVENT = 'browser:state';
 
+/** Rounds inward, so that the page never covers what is beside it. */
+function scaleBounds(bounds, zoom) {
+  if (zoom === 1 || !bounds || typeof bounds !== 'object') return bounds;
+  const x = Math.ceil(bounds.x * zoom);
+  const y = Math.ceil(bounds.y * zoom);
+  return { ...bounds, x, y, width: Math.floor((bounds.x + bounds.width) * zoom) - x, height: Math.floor((bounds.y + bounds.height) * zoom) - y };
+}
+
 function emptyState(workspaceId) {
   return {
     workspaceId,
@@ -43,7 +51,7 @@ function isAbortedLoadError(error) {
  * }} options
  */
 export function createBrowserViewController({ WebContentsView, session, getMainWindow, getAssignedPort, diag = (_message) => {}, maxViews = 4 }) {
-  /** @type {Map<string, { view: import('electron').WebContentsView, state: ReturnType<typeof emptyState>, lastUsed: number, attached: boolean, viewportWidth: number | null, lastBounds: { x: number, y: number, width: number, height: number } | null, lastZoom: number }>} */
+  /** @type {Map<string, { view: import('electron').WebContentsView, state: ReturnType<typeof emptyState>, lastUsed: number, attached: boolean, viewportWidth: number | null, lastBounds: { x: number, y: number, width: number, height: number } | null, lastZoom: number, appZoom: number }>} */
   const views = new Map();
   let activeWorkspaceId = null;
   let permissionPolicyApplied = false;
@@ -68,10 +76,17 @@ export function createBrowserViewController({ WebContentsView, session, getMainW
     }
   }
 
+  /** How far the person zoomed the app itself, with Ctrl + and -. */
+  function appZoomOf(mainWindow) {
+    const zoom = mainWindow.webContents.getZoomFactor?.();
+    return typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  }
+
   function syncViewportZoom(entry, force = false) {
     const wc = entry.view.webContents;
     if (!wc || wc.isDestroyed() || typeof wc.setZoomFactor !== 'function') return;
-    const targetZoom = computeViewportZoomFactor(entry.lastBounds?.width ?? 0, entry.viewportWidth);
+    // The page zooms along with the app around it, so that a fixed viewport is as many pixels wide for the page as it says.
+    const targetZoom = computeViewportZoomFactor((entry.lastBounds?.width ?? 0) / entry.appZoom, entry.viewportWidth) * entry.appZoom;
     if (force || entry.lastZoom !== targetZoom) {
       entry.lastZoom = targetZoom;
       wc.setZoomFactor(targetZoom);
@@ -160,6 +175,7 @@ export function createBrowserViewController({ WebContentsView, session, getMainW
       viewportWidth: null,
       lastBounds: null,
       lastZoom: 1,
+      appZoom: 1,
     };
     views.set(workspaceId, entry);
     evictIfNeeded(workspaceId);
@@ -285,7 +301,9 @@ export function createBrowserViewController({ WebContentsView, session, getMainW
       for (const [otherId, other] of views) {
         if (otherId !== workspaceId) detachView(other);
       }
-      const safe = sanitizeBrowserBounds(bounds);
+      // The app measures in its own zoomed pixels, but a native view is placed in the window's pixels.
+      entry.appZoom = appZoomOf(mainWindow);
+      const safe = sanitizeBrowserBounds(scaleBounds(bounds, entry.appZoom));
       const contentSize = typeof mainWindow.getContentSize === 'function' ? mainWindow.getContentSize() : null;
       const clamped = clampBoundsToWindow(safe, contentSize);
       entry.viewportWidth = sanitizeViewportWidth(bounds?.viewportWidth);

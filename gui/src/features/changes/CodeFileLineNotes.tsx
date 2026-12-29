@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
@@ -29,11 +30,12 @@ export function CodeFileLineNotes({ editor, workspace, path, repo, content, acti
   const panel = useRef<HTMLElement>(null);
   const markerList = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
+  const busConnected = useEventBusConnected();
   const now = useClockTick();
   const query = useQuery({
     queryKey: ['line-notes', workspace],
     queryFn: ({ signal }) => apiFetch<{ notes: LineNote[] }>(`/api/workspace/${encodeURIComponent(workspace)}/line-notes`, { signal }),
-    enabled: active, refetchInterval: active ? 5000 : false, retry: false,
+    enabled: active, refetchInterval: active && !busConnected ? 5000 : false, retry: false,
   });
   const notes = (query.data?.notes ?? []).filter(n => !n.doneAt && n.path === path && (n.repo ?? '') === (repo ?? ''));
   const placed = notes.map(note => ({ note, ...placeLineNote(note, content) }));

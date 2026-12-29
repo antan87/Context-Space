@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { asksToShip } from '../../../src/agent/asks-to-ship.js';
+import { useEventBusConnected } from '../lib/api/useAppEventBus.js';
 import { waitingPrompts, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js';
@@ -15,10 +16,11 @@ type LivePrompt = Prompt & { workspaceId: string };
 export const waitingKey = ['waiting-conversations'];
 
 export function useWaitingPrompts(ids: string[], enabled: boolean) {
+  const busConnected = useEventBusConnected();
   return useQuery({
     queryKey: [...waitingKey, ids],
     enabled: enabled && ids.length > 0,
-    refetchInterval: 5_000,
+    refetchInterval: busConnected ? false : 5_000,
     retry: false,
     queryFn: async ({ signal }) => {
       const prompts: LivePrompt[] = [];
