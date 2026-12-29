@@ -177,6 +177,17 @@ describe('commands an agent leaves running', () => {
       expect(conversations.get(cwd, room)!.model!.current).toBe(other);
     });
 
+    it('a late answer about the model is not replaced by an older report when the mode is set', async () => {
+      const { room, adapter, confirm } = await changing('setMode');
+      const model = conversations.get(cwd, room)!.model!;
+      const other = model.options.find(({ value }) => value !== model.current)!.value;
+      const report = (currentValue: string) => [{ id: 'model', category: 'model', name: 'Model', type: 'select', currentValue, options: model.options.map(({ value, label }) => ({ value, name: label })) }];
+      adapter.emit('config', report(model.current));
+      adapter.emit('config', report(other), other);
+      await confirm();
+      expect(conversations.get(cwd, room)!.model!.current).toBe(other);
+    });
+
     it('an agent that is connected again does not wait for a change of the session before', async () => {
       const { room, adapter, changed, fail } = await changing('setConfigOption');
       changed.catch(() => undefined);

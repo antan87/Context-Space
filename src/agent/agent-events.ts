@@ -260,6 +260,8 @@ function listenForState(agent: AgentInRoom): void {
       participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
       return;
     }
+    // This report is newer than one that still waits for a change to finish.
+    delete participant.pendingModel;
     participant.modelConfigId = config.id;
     participant.effortConfigId = effortConfig?.id;
     participant.model = model;
