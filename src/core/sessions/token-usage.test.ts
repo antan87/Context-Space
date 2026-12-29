@@ -118,6 +118,21 @@ describe('TokenUsageReader', () => {
     expect(of(await reading.report('24h'), 'claude')).toMatchObject({ calls: 0, sessions: 0 });
   });
 
+  it('starts over when a longer log takes the place of the one it read', async () => {
+    const file = await log('claude/projects/p/live.jsonl', [claudeCall('r1', ago(3), 3)]);
+    const reading = reader();
+    expect(of(await reading.report('24h'), 'claude').output).toBe(3);
+    await fs.rename(await log('claude/new.jsonl', [claudeCall('r2', ago(2), 100), claudeCall('r3', ago(1), 100)]), file);
+    expect(of(await reading.report('24h'), 'claude')).toMatchObject({ calls: 2, output: 200 });
+  });
+
+  it('knows a helper of Claude by its lines too, but not a session that holds some of a helper', async () => {
+    const helper = (id: string) => ({ ...claudeCall(id, ago(1), 1), isSidechain: true });
+    await log('claude/projects/p/helper.jsonl', [helper('r1')]);
+    await log('claude/projects/p/session.jsonl', [helper('r2'), claudeCall('r3', ago(1), 1)]);
+    expect(of(await reader().report('24h'), 'claude')).toMatchObject({ calls: 3, sessions: 1, subagents: 1 });
+  });
+
   it('joins a line longer than one read, and passes over a damaged one', async () => {
     const file = await log('claude/projects/p/big.jsonl', [claudeCall('r1', ago(2), 1, { content: 'é'.repeat(1_500_000) })]);
     await fs.appendFile(file, '{"usage": broken\n' + lines([claudeCall('r2', ago(1), 1)]));

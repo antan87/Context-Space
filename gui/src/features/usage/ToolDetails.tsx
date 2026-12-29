@@ -3,6 +3,7 @@ import { allTokens, type UsageRange } from '../../../../src/shared/token-usage.j
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { AgentSign } from '../chat/AgentSign.js';
+import { limitsWithoutWindows } from '../chat/chatLimits.js';
 import { LimitRow } from '../chat/UsagePanel.js';
 import { NOT_REPORTED, Plan, StatusWord } from './parts.js';
 import { checkedText, formatShare, formatTokens, isWaiting, kindParts, RANGE_NAMES, skillTokens, TOKEN_KINDS, type ToolRow } from './tokenUsage.js';
@@ -16,7 +17,7 @@ export function Limits({ row, now, checking }: { row: ToolRow; now: number; chec
     {windows.map((window, index) => <LimitRow key={`${window.label}-${index}`} window={window} now={now} resetNote="Check again for new numbers." />)}
     {!account?.problem && !windows.length && (
       <p className="text-xs text-muted-foreground">
-        {isWaiting(row, checking) ? 'Checking…' : account?.limits ? 'No usage limits for this account.' : 'Limits and reset times: not reported.'}
+        {isWaiting(row, checking) ? 'Checking…' : account?.limits ? limitsWithoutWindows(row.name, account.limits, now, 'Check again for new numbers.') : 'Limits and reset times: not reported.'}
       </p>
     )}
   </>;

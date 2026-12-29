@@ -13,7 +13,11 @@ interface ChartProps { rows: readonly ToolRow[]; report: TokenUsageReport }
 
 /** All tokens for each day (or hour), stacked by tool. */
 function DailyChart({ rows, report: { buckets, range } }: ChartProps) {
-  const [picked, setPicked] = useState<number | null>(null);
+  // A moment in the picked bar, because new counts can move the bars. Its last one: the first bar loses its beginning over time.
+  const [moment, setMoment] = useState<number | null>(null);
+  const at = moment === null ? -1 : buckets.findIndex(({ start, end }) => start <= moment && moment < end);
+  const picked = at < 0 ? null : at;
+  const setPicked = (index: number | null) => setMoment(index === null ? null : buckets[index]!.end - 1);
   const totals = buckets.map((_, index) => rows.reduce((sum, row) => sum + (row.usage!.perBucket[index] ?? 0), 0));
   const amount = (row: ToolRow) => (picked === null ? row.usage!.perBucket.reduce((a, b) => a + b, 0) : row.usage!.perBucket[picked] ?? 0);
   const every = Math.ceil(buckets.length / 8);
@@ -40,7 +44,10 @@ function DailyChart({ rows, report: { buckets, range } }: ChartProps) {
 
 /** One bar for each tool: what its tokens are made of, or how much of its input came from the cache. */
 function ToolChart({ rows, report: { range }, cache }: ChartProps & { cache: boolean }) {
-  const [picked, setPicked] = useState<number | null>(null);
+  const [id, setId] = useState<string | null>(null);
+  const at = rows.findIndex((each) => each.id === id);
+  const picked = at < 0 ? null : at;
+  const setPicked = (index: number | null) => setId(index === null ? null : rows[index]!.id);
   const row = picked === null ? null : rows[picked]!;
   const totals = row?.usage ?? sumUsage(rows);
   const share = formatShare(totals);

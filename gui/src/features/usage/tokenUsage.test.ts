@@ -34,6 +34,13 @@ it('adds up what is reported, and keeps "nobody said" apart from zero', () => {
   expect(formatShare(usage({ input: 5 }))).toBeNull();
 });
 
+it('knows no number of subagents when no tool that worked tells it', () => {
+  const total = (own: Partial<Record<string, TokenUsage>>) => sumUsage(toolRows([], report(own), new Set())).subagents;
+  expect(total({ pi: usage({}) })).toBeNull();
+  expect(total({ pi: usage({}), claude: usage({ calls: 0, subagents: 0 }) })).toBeNull();
+  expect(total({ pi: usage({}), claude: usage({ subagents: 0 }) })).toBe(0);
+});
+
 it('shows the fullest limit that has not reset since', () => {
   expect(tightestWindow(account([['Old', 99, 50], ['Five-hour limit', 10, 200], ['Weekly limit', 60, null], ['Unknown', null, 200]]), 100)?.label).toBe('Weekly limit');
   expect(tightestWindow(undefined, 100)).toBeNull();

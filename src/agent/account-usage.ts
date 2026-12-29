@@ -113,6 +113,7 @@ export class AccountUsageReader {
 
   private async read(agent: ConversationAgent, harness: ChatHarness): Promise<Read> {
     const quota = harness.accountQuota;
+    let known: { limits: ConversationLimits | undefined; at: number } | undefined;
     try {
       const found = await harness.find({}, quota !== undefined);
       if (!found.ok) {
@@ -127,29 +128,35 @@ export class AccountUsageReader {
         if (!result.ok) return { installed: true, problem: result.problem };
         return this.answered(result.limits);
       }
-      const { limits, plan } = await inspectAgent(agent, found.launch, cwd, async (connection, initialized) => {
+      const plan = await inspectAgent(agent, found.launch, cwd, async (connection, initialized) => {
         // The plan is asked for beside the limits, so that waiting for it takes no extra time.
-        const [limits, plan] = await Promise.all([
+        const [, plan] = await Promise.all([
           (async () => {
-            if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return undefined;
+            if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return;
             if (quota.needsSession) await connection.newSession({ cwd, mcpServers: [] });
-            return quota.read(await connection.quotaStatus());
+            const limits = quota.read(await connection.quotaStatus());
+            known = { limits, at: this.now() };
           })(),
           readPlan(connection, initialized),
         ]);
-        return { limits, plan };
+        return plan;
       }, this.deps);
-      return this.answered(limits, plan);
+      return this.answered(known?.limits, plan, known?.at);
     } catch {
+      // The time ran out on the plan: the limits had already come.
+      if (known) return this.answered(known.limits, undefined, known.at);
       return { installed: true, problem: `Could not read ${harness.name}'s usage. Check again in a moment.` };
     }
   }
 
-  private answered(limits: ConversationLimits | undefined, plan?: string): Read {
-    const checkedAt = (this.deps.now ?? Date.now)();
+  private now() { return (this.deps.now ?? Date.now)(); }
+
+  /** The limits carry the time they came, not the time the plan did, so that a chat's newer report still wins. */
+  private answered(limits: ConversationLimits | undefined, plan?: string, limitsAt?: number): Read {
+    const checkedAt = this.now();
     return {
       installed: true, checkedAt, ...(plan ? { plan } : {}),
-      limits: limits ? { ...limits, reportedAt: checkedAt } : { status: 'ok', resetsAt: null, windows: [] },
+      limits: limits ? { ...limits, reportedAt: limitsAt ?? checkedAt } : { status: 'ok', resetsAt: null, windows: [] },
     };
   }
 }

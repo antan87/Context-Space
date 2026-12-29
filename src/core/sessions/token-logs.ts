@@ -54,13 +54,17 @@ const claude: TokenLog = {
   files: () => jsonlFiles(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')),
   marks: ['"usage"'],
   tellsSubagents: true,
-  parser: (file) => ({
-    subagent: path.basename(file).startsWith('agent-'),
-    line(entry) {
+  parser: (file) => {
+    const named = path.basename(file).startsWith('agent-');
+    let ownCalls = false;
+    const parser: LogParser = { subagent: named, line(entry) {
       const message = record(entry.message);
       const usage = record(message?.usage);
       // "<synthetic>" is a message Claude Code wrote itself, without a model.
       if (entry.type !== 'assistant' || !message || !usage || message.model === '<synthetic>') return null;
+      // A session can hold a helper's lines beside its own; a helper's log holds nothing else.
+      ownCalls ||= entry.isSidechain !== true;
+      parser.subagent = named || !ownCalls;
       return {
         at: time(entry.timestamp), model: text(message.model),
         // Each part of one answer repeats the usage of the whole request.
@@ -69,8 +73,9 @@ const claude: TokenLog = {
         input: count(usage.input_tokens), output: count(usage.output_tokens),
         reasoning: countOrNull(record(usage.output_tokens_details)?.thinking_tokens),
       };
-    },
-  }),
+    } };
+    return parser;
+  },
 };
 
 const CODEX_FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'] as const;

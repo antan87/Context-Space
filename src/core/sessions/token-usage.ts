@@ -18,6 +18,8 @@ const AT_ONCE = 4;
 const LINE_END = 10;
 
 interface ReadLog {
+  /** Which file it is: another one can take its name. */
+  ino: number;
   size: number;
   mtimeMs: number;
   /** The end of the last whole line: a tool may be writing the next one. */
@@ -176,12 +178,12 @@ export class TokenUsageReader {
   }
 
   private async readLog(file: string, log: TokenLog, oldest: number): Promise<ReadLog | null> {
-    const { size, mtimeMs } = await fs.stat(file);
+    const { ino, size, mtimeMs } = await fs.stat(file);
     if (mtimeMs < oldest) { this.known.delete(file); return null; }
     let state = this.known.get(file);
-    if (state && state.size === size && state.mtimeMs === mtimeMs) return state;
+    if (state && state.ino === ino && state.size === size && state.mtimeMs === mtimeMs) return state;
     // A log only grows. One that did not was written anew, so nothing that was read of it counts.
-    if (!state || size <= state.size) state = { size, mtimeMs, offset: 0, parser: log.parser(file), calls: [] };
+    if (!state || state.ino !== ino || size <= state.size) state = { ino, size, mtimeMs, offset: 0, parser: log.parser(file), calls: [] };
     state.calls = state.calls.filter((call) => call.at >= oldest);
     await readFrom(file, log, state, oldest);
     Object.assign(state, { size, mtimeMs });

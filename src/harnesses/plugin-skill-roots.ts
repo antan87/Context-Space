@@ -34,6 +34,28 @@ async function folders(dir: string): Promise<string[]> {
   return entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => entry.name).sort();
 }
 
+/** The variables that move a tool's own folder. Folders that tools share stay where they are. */
+const HOMES: Partial<Record<HarnessId, { folder: string; variable: string }>> = {
+  claude: { folder: '~/.claude', variable: 'CLAUDE_CONFIG_DIR' },
+  codex: { folder: '~/.codex', variable: 'CODEX_HOME' },
+  pi: { folder: '~/.pi/agent', variable: 'PI_CODING_AGENT_DIR' },
+};
+
+/** One of a tool's `globalRoots`, in the folder the person moved it to. */
+export function movedHome(id: HarnessId, root: string, env: Env): string {
+  const own = HOMES[id];
+  const moved = own && env[own.variable];
+  return moved && root.startsWith(`${own.folder}/`) ? moved + root.slice(own.folder.length) : root;
+}
+
+/** Whether a Claude plugin is on while no setting names it. The marketplace's word goes before the plugin's own. */
+async function startsOn(plugins: string, key: string, installPath: string): Promise<boolean> {
+  const at = key.lastIndexOf('@');
+  const market = await read(path.join(plugins, 'marketplaces', key.slice(at + 1), '.claude-plugin', 'marketplace.json'));
+  const listed = (Array.isArray(market.plugins) ? market.plugins : []).map(fields).find(({ name }) => name === key.slice(0, at));
+  return (listed?.defaultEnabled ?? (await read(path.join(installPath, '.claude-plugin', 'plugin.json'))).defaultEnabled) !== false;
+}
+
 async function claude(home: string, env: Env): Promise<PluginSkillRoot[]> {
   const base = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const plugins = path.join(base, 'plugins');
@@ -44,7 +66,10 @@ async function claude(home: string, env: Env): Promise<PluginSkillRoot[]> {
     if (enabled[key] === false || !Array.isArray(installs)) continue;
     // An install for one project is not global.
     const install = installs.map(fields).find((each) => each.scope === 'user' && typeof each.installPath === 'string');
-    if (install) found.push({ plugin: key.split('@')[0]!, dir: path.join(install.installPath as string, 'skills') });
+    if (!install) continue;
+    const installPath = install.installPath as string;
+    if (enabled[key] === undefined && !await startsOn(plugins, key, installPath)) continue;
+    found.push({ plugin: key.split('@')[0]!, dir: path.join(installPath, 'skills') });
   }
 
   // Plugins switched on in the person's claude.ai account: synced/<account>/<id>, or <id>~g<n> for a later copy of it.

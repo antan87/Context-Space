@@ -121,12 +121,12 @@ export function sortRows(rows: readonly ToolRow[], { key, descending }: Sort, no
 
 const plus = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : a + b);
 
-export function sumUsage(rows: readonly ToolRow[]): TokenTotals & { sessions: number; subagents: number; calls: number } {
+export function sumUsage(rows: readonly ToolRow[]): TokenTotals & { sessions: number; subagents: number | null; calls: number } {
   return rows.reduce((sum, { usage }) => (usage ? {
     cacheRead: plus(sum.cacheRead, usage.cacheRead), cacheWrite: plus(sum.cacheWrite, usage.cacheWrite), reasoning: plus(sum.reasoning, usage.reasoning),
     input: sum.input + usage.input, output: sum.output + usage.output,
-    sessions: sum.sessions + usage.sessions, subagents: sum.subagents + (usage.subagents ?? 0), calls: sum.calls + usage.calls,
-  } : sum), { cacheRead: null, cacheWrite: null, reasoning: null, input: 0, output: 0, sessions: 0, subagents: 0, calls: 0 } as ReturnType<typeof sumUsage>);
+    sessions: sum.sessions + usage.sessions, subagents: plus(sum.subagents, usage.calls ? usage.subagents : null), calls: sum.calls + usage.calls,
+  } : sum), { cacheRead: null, cacheWrite: null, reasoning: null, input: 0, output: 0, sessions: 0, subagents: null, calls: 0 } as ReturnType<typeof sumUsage>);
 }
 
 /** "873.1M", "1.64B". */

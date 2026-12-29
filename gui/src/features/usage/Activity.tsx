@@ -31,7 +31,7 @@ function Workload({ rows }: { rows: readonly ToolRow[] }) {
     <dl aria-label="Workload highlights" className="mt-4 grid grid-cols-2 gap-4 border-t border-border pt-4 text-sm lg:grid-cols-4">
       <Highlight label="Average tokens per session" value={tokens === null ? '–' : formatTokens(tokens)} detail="With cached tokens" />
       <Highlight label="Average calls per session" value={calls === null ? '–' : calls.toLocaleString(undefined, { maximumFractionDigits: 1 })} detail={`${sum.calls.toLocaleString()} calls in all`} />
-      <Highlight label="Subagents" value={sum.subagents.toLocaleString()} detail={reportedBy(rows, (row) => row.usage!.subagents !== null)} />
+      <Highlight label="Subagents" value={sum.subagents === null ? '–' : sum.subagents.toLocaleString()} detail={reportedBy(rows, (row) => row.usage!.subagents !== null)} />
       <Highlight label="Reasoning tokens" value={sum.reasoning === null ? '–' : formatTokens(sum.reasoning)} detail={reportedBy(rows, (row) => row.usage!.reasoning !== null)} />
     </dl>
   );
@@ -61,7 +61,7 @@ function CacheEfficiency({ rows }: { rows: readonly ToolRow[] }) {
 function Models({ rows }: { rows: readonly ToolRow[] }) {
   const models = rows.flatMap((row) => (row.usage?.models ?? []).map((each) => ({ ...each, row })))
     .sort((a, b) => b.calls - a.calls).slice(0, 6);
-  if (!models.length) return <p className="text-sm text-muted-foreground">No model calls in this time.</p>;
+  if (!models.length) return <p className="text-sm text-muted-foreground">{rows.some((row) => row.usage?.calls) ? 'Not reported.' : 'No model calls in this time.'}</p>;
   return (
     <ol className="space-y-3">
       {models.map(({ model, calls, row }) => (

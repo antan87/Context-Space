@@ -25,7 +25,9 @@ function readNotes(): Record<string, Note> {
 export function LimitsTab({ rows, now, checking }: { rows: readonly ToolRow[]; now: number; checking: boolean }) {
   const [notes, setNotes] = useState(readNotes);
   function write(id: string, note: Note) {
-    const next = { ...notes, [id]: { ...notes[id], ...note } };
+    // Another tab may have saved since this one was opened.
+    const saved = readNotes();
+    const next = { ...notes, ...saved, [id]: { ...notes[id], ...saved[id], ...note } };
     setNotes(next);
     try { localStorage.setItem(ACCOUNT_NOTES_KEY, JSON.stringify(next)); } catch { /* It stays until the page closes. */ }
   }

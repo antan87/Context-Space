@@ -5,6 +5,7 @@ import { dashboardSessionFetch } from '../terminal/client.js';
 
 const usageKey = ['account-usage'];
 const checkedKey = ['account-usage-checked'];
+const failedKey = ['account-usage-failed'];
 const checkKey = ['account-usage-check'];
 /** Opening Usage again this soon after a check shows those numbers instead of asking the agents once more. */
 const FRESH_MS = 30_000;
@@ -22,6 +23,8 @@ export function useAccountUsage() {
   // Every minute, what is already known: the last check and the reports of open chats. This starts no agent.
   const usage = useQuery({ queryKey: usageKey, queryFn: ({ signal }) => request('/api/usage', 'GET', signal), refetchInterval: 60_000, retry: false });
   const { data: checkedAt } = useQuery<number>({ queryKey: checkedKey, queryFn: () => 0, enabled: false, gcTime: Infinity });
+  // Kept beside the answer, because every place that shows it must say the same.
+  const { data: failed = false } = useQuery<boolean>({ queryKey: failedKey, queryFn: () => false, enabled: false, gcTime: Infinity });
   const mutation = useMutation({
     mutationKey: checkKey,
     mutationFn: () => request('/api/usage/check', 'POST'),
@@ -30,14 +33,16 @@ export function useAccountUsage() {
       await client.cancelQueries({ queryKey: usageKey });
       client.setQueryData(usageKey, accounts);
       client.setQueryData(checkedKey, Date.now());
+      client.setQueryData(failedKey, false);
     },
+    onError: () => { client.setQueryData(failedKey, true); },
   });
   const checking = useIsMutating({ mutationKey: checkKey }) > 0;
   const accounts = usage.data ?? [];
   const now = accounts.reduce((latest, account) => Math.max(latest, account.limits?.reportedAt ?? 0), Math.max(tick, checkedAt ?? 0));
   const check = () => { if (!client.isMutating({ mutationKey: checkKey })) mutation.mutate(); };
   return {
-    accounts, now, checkedAt, checking, failed: mutation.isError && !checking, check,
+    accounts, now, checkedAt, checking, failed: failed && !checking, check,
     checkIfOld: () => { if (Date.now() - (client.getQueryData<number>(checkedKey) ?? 0) > FRESH_MS) check(); },
   };
 }

@@ -3,7 +3,7 @@ import { ChevronRight, Gauge, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { AccountUsage } from '../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
-import { usageHeadline } from '../features/chat/chatLimits.js';
+import { limitsWithoutWindows, usageHeadline } from '../features/chat/chatLimits.js';
 import { LimitRow } from '../features/chat/UsagePanel.js';
 import { agoText } from '../features/plan/whatsNew.js';
 import { useAccountUsage } from '../features/usage/accountUsage.js';
@@ -22,7 +22,7 @@ function Account({ account, now }: { account: AccountUsage; now: number }) {
       {!problem && !limits?.windows.length && (
         <p className="text-xs text-muted-foreground">
           {!reported ? `${name} doesn't report its usage limits.`
-            : limits ? `${name} has no usage limits to show for this account.`
+            : limits ? limitsWithoutWindows(name, limits, now, 'Check again for new numbers.')
               : `${name} has not reported its usage yet.`}
         </p>
       )}

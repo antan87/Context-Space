@@ -72,6 +72,31 @@ describe('readGlobalSkills', () => {
     expect((await read()).names).toEqual(['claude plugin design:new', 'claude plugin on:on-skill']);
   });
 
+  it('takes a Claude plugin without a setting as on, unless its author or marketplace starts it off', async () => {
+    const plugins = '.claude/plugins';
+    const names = ['plain', 'quiet', 'chosen', 'listed-off', 'listed-on'];
+    for (const name of names) {
+      await skill(`${plugins}/cache/market/${name}/1/skills/${name}-skill`);
+      const quiet = ['quiet', 'chosen', 'listed-on'].includes(name);
+      await write(`${plugins}/cache/market/${name}/1/.claude-plugin/plugin.json`, JSON.stringify({ name, ...(quiet ? { defaultEnabled: false } : {}) }));
+    }
+    await write(`${plugins}/installed_plugins.json`, JSON.stringify({ plugins: Object.fromEntries(names.map((name) =>
+      [`${name}@market`, [{ scope: 'user', installPath: path.join(home, plugins, 'cache/market', name, '1') }]])) }));
+    await write(`${plugins}/marketplaces/market/.claude-plugin/marketplace.json`, JSON.stringify({ plugins: [
+      { name: 'plain' }, { name: 'listed-off', defaultEnabled: false }, { name: 'listed-on', defaultEnabled: true },
+    ] }));
+    await write('.claude/settings.json', JSON.stringify({ enabledPlugins: { 'chosen@market': true } }));
+    expect((await read()).names).toEqual(['chosen', 'listed-on', 'plain'].map((name) => `claude plugin ${name}:${name}-skill`));
+  });
+
+  it('looks where a tool keeps its files when that folder was moved', async () => {
+    for (const dir of ['.claude/skills/old', 'c/skills/one', '.codex/skills/old', 'x/skills/two', '.pi/agent/skills/old', 'p/skills/three', '.agents/skills/shared']) await skill(dir);
+    const env = { CLAUDE_CONFIG_DIR: path.join(home, 'c'), CODEX_HOME: path.join(home, 'x'), PI_CODING_AGENT_DIR: path.join(home, 'p') };
+    const { names } = await read(env);
+    expect(names).toEqual(expect.arrayContaining(['claude personal one', 'codex personal two', 'pi personal three', 'pi personal shared']));
+    expect(names.filter((name) => name.endsWith('old'))).toEqual([]);
+  });
+
   it('counts the Codex plugins that are on or came with the account, in their newest version', async () => {
     const cache = 'codex-home/plugins/cache/market';
     for (const name of ['on', 'off', 'account', 'left-over']) await skill(`${cache}/${name}/1/skills/${name}-skill`);

@@ -55,6 +55,7 @@ export function UsagePage() {
   const attention = usageAttention(accounts, now);
   const unreadable = rows.filter((row) => row.unreadable);
   const share = formatShare(sum);
+  const unknownCache = sum.cacheRead === null && sum.calls > 0;
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-4">
@@ -92,9 +93,9 @@ export function UsagePage() {
             {tokens.data && (
               <dl className="grid gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-2 xl:grid-cols-5">
                 <Figure label="Accounts and limits" value={`${rows.length - hidden} of ${rows.length} installed`} detail={fullestLimit(rows, now) ?? (checking ? 'Checking limits…' : 'Limits: not reported')} />
-                <Figure label="Cached tokens read" value={formatTokens(sum.cacheRead ?? 0)} detail={share ? `${share} of all input` : 'No input in this time'} />
+                <Figure label="Cached tokens read" value={unknownCache ? NOT_REPORTED : formatTokens(sum.cacheRead ?? 0)} detail={share ? `${share} of all input` : unknownCache ? 'No tool told how much' : 'No input in this time'} />
                 <Figure label="Fresh input / output" value={`${formatTokens(sum.input)} / ${formatTokens(sum.output)}`} detail={sum.reasoning === null ? 'Reasoning: not reported' : `${formatTokens(sum.reasoning)} of the output was reasoning`} />
-                <Figure label="Sessions" value={sum.sessions.toLocaleString()} detail={`${sum.calls.toLocaleString()} model calls, ${sum.subagents.toLocaleString()} subagents`} />
+                <Figure label="Sessions" value={sum.sessions.toLocaleString()} detail={`${sum.calls.toLocaleString()} model calls${sum.subagents !== null ? `, ${sum.subagents.toLocaleString()} subagents` : sum.calls ? ', subagents: not reported' : ''}`} />
                 <Figure label="Global skills" value={skills.data ? uniqueSkills(skills.data).toLocaleString() : skills.isPending ? '…' : NOT_REPORTED}
                   detail={skills.data ? `${skills.data.skills.length.toLocaleString()} files, ~${formatTokens(skillTokens(skills.data.skills, 'indexTokens'))} index tokens` : 'Different names'} />
               </dl>

@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { createRoot, type Root } from 'react-dom/client';
-import type { UsageRange } from '../../../src/shared/token-usage.js';
+import type { TokenUsageReport, UsageRange } from '../../../src/shared/token-usage.js';
+import { ACCOUNT_NOTES_KEY } from '../features/usage/LimitsTab.js';
 import { UsagePage } from './UsagePage.js';
 
 const DAY = 86_400_000;
@@ -24,7 +25,8 @@ const accounts = () => [{
 
 let root: Root | undefined;
 let pane: HTMLElement | undefined;
-function visit(tokens: (range: UsageRange) => Response = (range) => Response.json(report(range))) {
+let client: QueryClient;
+function visit(tokens: (range: UsageRange) => Response = (range) => Response.json(report(range)), known: () => unknown[] = accounts) {
   const asked: string[] = [];
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(url, location.origin);
@@ -33,13 +35,14 @@ function visit(tokens: (range: UsageRange) => Response = (range) => Response.jso
     if (pathname === '/api/usage/tokens') return tokens(searchParams.get('range') as UsageRange);
     if (pathname === '/api/usage/skills') return Response.json(skills);
     if (pathname === '/api/usage') return Response.json([]);
-    if (pathname === '/api/usage/check') return Response.json(accounts());
+    if (pathname === '/api/usage/check') return Response.json(known());
     return Response.json([{ name: 'pi', displayName: 'Pi', detected: true }]);
   });
   pane = document.createElement('div');
   document.body.append(pane);
   root = createRoot(pane);
-  root.render(<QueryClientProvider client={new QueryClient()}><UsagePage /></QueryClientProvider>);
+  client = new QueryClient();
+  root.render(<QueryClientProvider client={client}><UsagePage /></QueryClientProvider>);
   return asked;
 }
 beforeEach(() => localStorage.clear());
@@ -140,4 +143,58 @@ it('keeps a cost that a person wrote down', async () => {
   visit();
   await page.getByRole('tab', { name: 'Limits' }).click();
   await expect.element(cost).toHaveValue('€20');
+});
+
+it('keeps what another tab saved in the meantime', async () => {
+  visit();
+  await page.getByRole('tab', { name: 'Limits' }).click();
+  const claude = page.getByRole('region', { name: 'Claude limits' });
+  await expect.element(claude).toBeVisible();
+  localStorage.setItem(ACCOUNT_NOTES_KEY, JSON.stringify({ codex: { cost: '€10' }, claude: { renews: '2027-01-05' } }));
+  await claude.getByRole('textbox', { name: 'Monthly cost, added by you' }).fill('€20');
+  expect(JSON.parse(localStorage.getItem(ACCOUNT_NOTES_KEY)!)).toEqual({ codex: { cost: '€10' }, claude: { renews: '2027-01-05', cost: '€20' } });
+});
+
+it('keeps the picked day when new counts come, and lets go of one that is no longer there', async () => {
+  let first = 0;
+  visit((range) => {
+    const { buckets, harnesses, ...rest } = report(range);
+    return Response.json({ ...rest, buckets: buckets.slice(first), harnesses: harnesses.map((each) =>
+      (each.usage ? { ...each, usage: { ...each.usage, perBucket: each.usage.perBucket.slice(first) } } : each)) });
+  });
+  await expect.element(page.getByText('4.2M', { exact: true })).toBeVisible();
+  const chart = () => (page.getByRole('group', { name: 'Tokens per day' }).element() as HTMLElement).focus();
+  chart();
+  await userEvent.keyboard('{End}');
+  await expect.element(page.getByText('on Tue, Dec 29')).toBeVisible();
+  first = 1;
+  await client.invalidateQueries({ queryKey: ['token-usage'] });
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-token-bar]')).toHaveLength(1));
+  await expect.element(page.getByText('on Tue, Dec 29')).toBeVisible();
+
+  first = 0;
+  await client.invalidateQueries({ queryKey: ['token-usage'] });
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-token-bar]')).toHaveLength(2));
+  await userEvent.keyboard('{Home}');
+  await expect.element(page.getByText('on Mon, Dec 28')).toBeVisible();
+  first = 1;
+  await client.invalidateQueries({ queryKey: ['token-usage'] });
+  await expect.element(page.getByText(/^3M\s*tokens in all/).first()).toBeVisible();
+});
+
+it('does not turn what no tool reported into zero or none', async () => {
+  const usage = { cacheRead: null, cacheWrite: null, input: 5_000, output: 100, reasoning: null, sessions: 1, subagents: null, calls: 3, models: [], perBucket: [100, 5_000] };
+  visit((range) => Response.json({ ...report(range), harnesses: [{ id: 'pi', unreadable: 0, usage }] } as unknown as TokenUsageReport));
+  const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Pi details' }) });
+  await expect.element(row).toMatchTextContent(/3 calls.*Not reported$/);
+  await expect.element(page.getByText('Cached tokens read').first().element().parentElement!).toMatchTextContent(/Cached tokens readNot reported/);
+  await expect.element(page.getByText('3 model calls, subagents: not reported')).toBeVisible();
+  await expect.element(page.getByText('Subagents', { exact: true }).element().parentElement!).toMatchTextContent(/Subagents–Not reported/);
+  await expect.element(page.getByText('No model calls in this time.')).not.toBeInTheDocument();
+});
+
+it('says that a limit is reached when the tool names no window', async () => {
+  visit(undefined, () => [{ agent: 'codex', name: 'Codex', reported: true, checkedAt: Date.now(), limits: { status: 'reached', resetsAt: null, windows: [], reportedAt: Date.now() } }]);
+  await page.getByRole('tab', { name: 'Limits' }).click();
+  await expect.element(page.getByRole('region', { name: 'Codex limits' })).toMatchTextContent(/Limit reached.*Codex reached its usage limit\. It did not say when it resets\./);
 });

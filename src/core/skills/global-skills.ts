@@ -6,7 +6,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { pluginSkillRoots } from '../../harnesses/plugin-skill-roots.js';
+import { movedHome, pluginSkillRoots } from '../../harnesses/plugin-skill-roots.js';
 import { HARNESS_SKILL_SOURCES } from '../../harnesses/harness-skill-sources.js';
 import { getUserSkillsDir, parseSkillMarkdown } from '../../resources/skills-catalog.js';
 import { estimateTokens, type GlobalSkill, type GlobalSkillsReport, type GlobalSkillSource } from '../../shared/global-skills.js';
@@ -63,7 +63,7 @@ async function skillsOf(harness: HarnessId, home: string, env: NodeJS.ProcessEnv
   const files: (Found & { source: GlobalSkillSource; plugin?: string })[] = [];
   const builtin = new Set<string>();
   for (const root of roots) {
-    for (const found of await findSkills(root.replace(/^~(?=\/)/, home), maxDepth)) {
+    for (const found of await findSkills(movedHome(harness, root, env).replace(/^~(?=\/)/, home), maxDepth)) {
       const source = sourceOf(root, found);
       // A tool can keep its own skills once for its app and once for its terminal version. They are the same ones.
       if (source.source === 'builtin') {

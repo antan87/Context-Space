@@ -14,7 +14,7 @@ const window = (label: string, usedPercent: number) => ({ label, usedPercent, re
 const limits = (reportedAt: number, ...windows: ReturnType<typeof window>[]): ConversationLimits =>
   ({ status: 'ok', resetsAt: null, windows, reportedAt });
 
-function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; needsSession?: boolean; answer?: () => Promise<unknown>; authStatus?: () => Promise<unknown>; timeoutMs?: number } = {}) {
+function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; needsSession?: boolean; answer?: () => Promise<unknown>; authStatus?: () => Promise<unknown>; timeoutMs?: number; now?: () => number } = {}) {
   const newSession = vi.fn(async () => ({ sessionId: 's' }));
   const prompt = vi.fn();
   const end = vi.fn();
@@ -34,7 +34,7 @@ function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; need
   })) as unknown as NonNullable<AccountUsageDeps['transport']>;
   const reports: { agent: string; limits: ConversationLimits }[] = [];
   const reader = new AccountUsageReader({
-    cwd: () => join(root, 'usage'), chatReports: () => reports, harnesses: { claude: harness }, transport, timeoutMs: options.timeoutMs ?? 50, now: () => 1_000,
+    cwd: () => join(root, 'usage'), chatReports: () => reports, harnesses: { claude: harness }, transport, timeoutMs: options.timeoutMs ?? 50, now: options.now ?? (() => 1_000),
   });
   return { reader, reports, transport, newSession, prompt, end, answer };
 }
@@ -166,6 +166,25 @@ describe('the plan', () => {
     await reader.refresh();
     fail = true;
     expect((await reader.refresh())[0]).toMatchObject({ plan: 'ChatGPT Plus', checkedAt: 1_000, problem: expect.any(String) });
+  });
+
+  it('that takes too long does not cost the limits that were already read', async () => {
+    const got = await setup({ authStatus: () => new Promise(() => {}) }).reader.refresh();
+    expect(got[0]).toMatchObject({ limits: { windows: [window('Weekly limit', 40)] } });
+    expect(got[0]!.problem).toBeUndefined();
+  });
+
+  it('does not make older limits look newer than what a chat reported while it was read', async () => {
+    let now = 1_000;
+    const authStatus = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      now = 3_000;
+      return { state: 'authenticated', accounts: [account] };
+    });
+    const { reader, reports } = setup({ authStatus, timeoutMs: 5_000, now: () => now });
+    reports.push({ agent: 'claude', limits: limits(2_000, window('Weekly limit', 90)) });
+    const [claude] = await reader.refresh();
+    expect(claude).toMatchObject({ plan: 'ChatGPT Plus', checkedAt: 3_000, limits: { reportedAt: 2_000, windows: [window('Weekly limit', 90)] } });
   });
 
   it('is never an email address', () => {

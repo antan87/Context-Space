@@ -86,7 +86,7 @@ export function AccountsTable({ rows, now, checking, reading, readingSkills, onO
                   {skills ? skills.length : <Muted>{readingSkills ? '…' : NOT_REPORTED}</Muted>}
                   {skills?.length ? <Sub>~{formatTokens(skillTokens(skills, 'indexTokens'))} index tokens</Sub> : null}
                 </td>
-                <td className={cn(cell, 'break-words')}>{usage?.models[0]?.model ?? <Muted>{usage ? 'None' : missing}</Muted>}</td>
+                <td className={cn(cell, 'break-words')}>{usage?.models[0]?.model ?? <Muted>{usage && !usage.calls ? 'None' : missing}</Muted>}</td>
               </tr>
             );
           })}
