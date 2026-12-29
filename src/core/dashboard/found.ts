@@ -14,8 +14,23 @@ const PER_VENDOR = 3;
 
 /** The host and the parts of the path of a Git address, written as a web address or as `git@host:path`. */
 export function readGitAddress(address: string): { host: string; parts: string[] } | null {
-  const match = /^(?:[a-z+]+:\/\/)?(?:[^@/\s]+@)?([A-Za-z0-9.-]+)(?::\d+(?=\/))?[:/](.+?)(?:\.git)?\/?$/.exec(address.trim());
-  return match ? { host: match[1]!.toLowerCase(), parts: match[2]!.split('/').filter(Boolean) } : null;
+  const remote = address.trim();
+  // Only the host and path belong in the picker and in dashboard_sources. URL options may carry credentials.
+  let host: string, pathname: string;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(remote)) {
+    const url = URL.parse(remote);
+    if (!url?.hostname) return null;
+    host = url.hostname;
+    pathname = url.pathname;
+  } else {
+    // In scp shorthand the colon starts the path, even when the owner is a number.
+    const match = /^(?:[^@/\s?#]+@)?([A-Za-z0-9.-]+)[:/]([^?#]+)/.exec(remote);
+    if (!match) return null;
+    host = match[1]!;
+    pathname = match[2]!;
+  }
+  const parts = pathname.replace(/\.git\/?$/, '').split('/').filter(Boolean);
+  return parts.length ? { host: host.toLowerCase(), parts } : null;
 }
 
 export async function findSources(vendors: VendorDescription[], projects: string[], remoteOf = remoteAddress): Promise<FoundSource[]> {
