@@ -287,9 +287,10 @@ export class AcpCliAdapter extends EventEmitter {
     void transport.connection.closed.then(
       () => {
         own = null;
-        if (this.transport === transport) {
-          this.requests.cancelAll();
-        }
+        if (this.transport !== transport) return;
+        this.requests.cancelAll();
+        // Nothing more can come from it, also when its process goes on.
+        if (!this.stopped) this.reportConnectionFailure(new Error('ACP connection closed'));
       },
       (error) => {
         own = null;

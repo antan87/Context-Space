@@ -109,8 +109,8 @@ describe('commands an agent leaves running', () => {
   });
 
   describe('while a setting changes', () => {
-    const changing = async (change: 'setMode' | 'setConfigOption') => {
-      const room = conversations.start(cwd, 'claude', null);
+    const changing = async (change: 'setMode' | 'setConfigOption', started?: string) => {
+      const room = started ?? conversations.start(cwd, 'claude', null);
       await ready();
       const adapter = adapters[0]!;
       const confirmed = Promise.withResolvers<void>();
@@ -125,7 +125,7 @@ describe('commands an agent leaves running', () => {
       adapter.emit('message', 'The build ');
       expect(conversations.get(cwd, room)!.status).toBe('working');
       const current = () => conversations.get(cwd, room)![change === 'setMode' ? 'mode' : 'model']!.current;
-      return { room, adapter, wanted, changed, current, confirm: () => { confirmed.resolve(); return changed; } };
+      return { room, adapter, wanted, changed, current, confirm: () => { confirmed.resolve(); return changed; }, fail: () => confirmed.reject(new Error('refused')) };
     };
 
     it.each(['setMode', 'setConfigOption'] as const)('%s: what the agent says by itself stays, also after the change', async (change) => {
@@ -149,6 +149,51 @@ describe('commands an agent leaves running', () => {
       await vi.waitFor(() => expect(texts(room).at(-1)).toContain('One test fails.'), { timeout: 10_000 });
       await ready(room);
       expect(current()).toBe(wanted);
+    });
+
+    it('the mode before is set again when the person chose it while another was being set', async () => {
+      const room = conversations.start(cwd, 'claude', null);
+      await ready();
+      const before = conversations.get(cwd, room)!.mode!.current;
+      const { adapter, wanted, confirm } = await changing('setMode', room);
+      await conversations.changeMode(cwd, room, before);
+      adapter.emit('own_turn_ended');
+      await confirm();
+      expect(wanted).not.toBe(before);
+      await vi.waitFor(() => expect(conversations.get(cwd, room)).toMatchObject({ status: 'ready', mode: { current: before } }), { timeout: 10_000 });
+      expect(vi.mocked(adapter.setMode).mock.calls.map(([value]) => value)).toEqual([wanted, before]);
+    });
+
+    it.each([true, false])('what the agent says about its model while a mode is set holds, confirmed: %s', async (works) => {
+      const { room, adapter, changed, confirm, fail } = await changing('setMode');
+      const model = conversations.get(cwd, room)!.model!;
+      const other = model.options.find(({ value }) => value !== model.current)!.value;
+      adapter.emit('config', [{ id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: other, options: model.options.map(({ value, label }) => ({ value, name: label })) }]);
+      if (works) await confirm();
+      else {
+        fail();
+        await expect(changed).rejects.toThrow();
+      }
+      expect(conversations.get(cwd, room)!.model!.current).toBe(other);
+    });
+
+    it('an agent that is connected again does not wait for a change of the session before', async () => {
+      const { room, adapter, changed, fail } = await changing('setConfigOption');
+      changed.catch(() => undefined);
+      adapter.emit('connection_error');
+      expect(conversations.get(cwd, room)!.status).toBe('ended');
+      const { id } = conversations.get(cwd, room)!.room!.participants[0]!;
+      conversations.joinParticipant(cwd, room, { agent: 'claude', reconnectParticipantId: id });
+      await ready(room);
+      const next = adapters.at(-1)!;
+      expect(next).not.toBe(adapter);
+      next.emit('own_turn_started');
+      next.emit('message', 'The build is done.');
+      next.emit('own_turn_ended');
+      expect(conversations.get(cwd, room)!.status).toBe('ready');
+      fail();
+      await expect(changed).rejects.toThrow();
+      expect(conversations.get(cwd, room)!.status).toBe('ready');
     });
 
     it('a mode chosen during the turn is set after both are over', async () => {

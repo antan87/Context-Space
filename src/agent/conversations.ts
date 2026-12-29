@@ -1280,6 +1280,9 @@ export class Conversations {
     participant.canReceive = false;
     participant.inFlightTurn = undefined;
     participant.turnId = undefined;
+    // It belongs to the session that is over: the next one must not wait for it.
+    participant.settingChange = undefined;
+    delete participant.pendingModel;
     participant.status = 'ended';
     finishSubagents(participant);
     this.tokens.revoke(participant);

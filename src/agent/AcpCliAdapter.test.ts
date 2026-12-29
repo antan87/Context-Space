@@ -2489,8 +2489,8 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   });
 
   describe('a turn the agent begins by itself', () => {
-    const open = async (harness: 'claude' | 'codex' = 'claude') => {
-      const fixture = makeHarness(makeConnection(), { harness });
+    const open = async (harness: 'claude' | 'codex' = 'claude', connection = makeConnection()) => {
+      const fixture = makeHarness(connection, { harness });
       const seen: string[] = [];
       fixture.harness.on('own_turn_started', () => seen.push('started'));
       fixture.harness.on('message', (text: string) => seen.push(text));
@@ -2519,6 +2519,24 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       const codex = await open('codex');
       await codex.says('late');
       expect(codex.seen).toEqual(['late']);
+    });
+
+    it('is over when the agent closes the connection and its process goes on', async () => {
+      const closed = Promise.withResolvers<void>();
+      const { send, adapter } = await open('claude', makeConnection({ closed: closed.promise }));
+      adapter.on('error', () => undefined);
+      const broken = vi.fn();
+      adapter.on('connection_error', broken);
+      vi.useFakeTimers();
+      try {
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        closed.resolve();
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(broken).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('leaves no timer behind when the connection breaks in the middle of a step', async () => {

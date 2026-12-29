@@ -286,7 +286,8 @@ export class AgentSettings {
       if (!working.mode?.options.some((option) => option.value === value)) {
         throw new ConversationError('Choose a mode the agent offers.', 400);
       }
-      working.nextMode = value === working.mode.current ? undefined : value;
+      // While another mode is being set, the current one is a choice too: it is what the person wants afterwards.
+      working.nextMode = value === working.mode.current && !working.settingChange ? undefined : value;
       this.chat.trySave(cwd, room);
       this.chat.changed(cwd, room);
       return;
@@ -318,8 +319,11 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
+      // What the agent said meanwhile about its model and effort holds, whatever became of the mode.
+      if (isSameSession() && participant.settingChange === change && participant.pendingModel) this.applyPendingConfig(participant);
       if (participant.settingChange === change) participant.settingChange = undefined;
       if (isSameSession()) {
+        delete participant.pendingModel;
         // Only now: an agent that disconnected meanwhile gets the mode when it is back.
         if (chosenEarlier && participant.canReceive && participant.nextMode === value) participant.nextMode = undefined;
         if (participant.status === 'changing-model') participant.status = 'ready';
