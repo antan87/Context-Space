@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import type { WorkspaceAgentMessage, WorkspaceAgentMessagesResponse } from '../../../../src/shared/goal.js';
 import { Button } from '../../design/index.js';
 import { chatPath } from '../chat/chatRoute.js';
@@ -41,6 +42,7 @@ function Message({ workspace, item }: { workspace: string; item: WorkspaceAgentM
 }
 
 export function AgentMessages({ workspace }: { workspace: string }) {
+  const busConnected = useEventBusConnected();
   const feed = useQuery({
     queryKey: ['agent-messages', workspace],
     queryFn: async ({ signal }): Promise<WorkspaceAgentMessagesResponse> => {
@@ -48,7 +50,7 @@ export function AgentMessages({ workspace }: { workspace: string }) {
       if (!response.ok) throw new Error('Could not read agent messages.');
       return response.json();
     },
-    refetchInterval: 30_000,
+    refetchInterval: busConnected ? 60_000 : 30_000,
     retry: 1,
   });
   const [all, setAll] = useState(false);

@@ -28,6 +28,7 @@ import { COLOR_THEMES, useTheme } from './ThemeProvider.js';
 import { sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
 import { ChatStatus } from '../features/chat/RunningSign.js';
 import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
+import { useEventBusConnected } from '../lib/api/useAppEventBus.js';
 import type { AppSidebarProps } from './AppSidebar.js';
 
 const SORT_OPTIONS: Record<WorkspaceSortOption, string> = {
@@ -77,8 +78,9 @@ function WorkspaceRow({ workspace, title, selected, to, tab, shortcut, place, te
     return () => observer.disconnect();
   }, [shown, archivedAt]);
 
+  const busConnected = useEventBusConnected();
   const plan = usePlanFile(archivedAt ? null : branchName, selected || tab ? 'live' : shown ? 'first-show' : 'cache-only');
-  const chat = useQuery({ ...conversationSummaryQuery(branchName), enabled: !archivedAt && (shown || selected || Boolean(tab)) });
+  const chat = useQuery({ ...conversationSummaryQuery(branchName, busConnected), enabled: !archivedAt && (shown || selected || Boolean(tab)) });
   const conversation = useConversationMenuState(workspace, chat.data);
   const focus = focusOf(plan.data, undefined, now);
   const milestones = plan.data?.checkpoints.map(checkpoint => ({

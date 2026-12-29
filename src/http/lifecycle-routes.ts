@@ -6,6 +6,7 @@
 import type { Hono } from 'hono';
 
 import { loadConfig } from '../core/workspace/config.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { loadWorkspaceState } from '../core/workspace/workspace-state.js';
 import { acknowledgeInputRequests } from '../core/questions/attention.js';
 import { answerChatQuestionsInPlan } from '../core/plan/plan-questions.js';
@@ -60,6 +61,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       }
       const { advanceLifecycleStep } = await import('../core/plan/lifecycle.js');
       const lifecycle = await advanceLifecycleStep(workspacePath, body.stepId, body.action, { by: 'user' });
+      serverEventBus.emitAppEventCoalesced('plan', id, 75);
       return c.json({ lifecycle });
     } catch (error) {
       return errorResponse(c, error);
@@ -110,6 +112,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       const { reopenLifecycleStep, LifecycleStepError } = await import('../core/plan/lifecycle.js');
       try {
         const lifecycle = await reopenLifecycleStep(workspacePath, body.stepId, { reason: body.reason, by: 'user' });
+        serverEventBus.emitAppEventCoalesced('plan', id, 75);
         return c.json({ lifecycle });
       } catch (error) {
         if (error instanceof LifecycleStepError) {
@@ -137,6 +140,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
       const { acknowledged, timestamp, requests } = await acknowledgeInputRequests(workspacePath);
       const planAnswered = await answerChatQuestionsInPlan(workspacePath, requests.map((request) => request.message)).catch(() => []);
+      serverEventBus.notifyWorkspace(workspacePath, 'answered', id);
       return c.json({ acknowledged, timestamp, planAnswered });
     } catch (error) {
       return errorResponse(c, error);

@@ -36,6 +36,8 @@ import { getWorkspaceRepoPaths } from '../../utils/multi-git.js';
 import { resolveFeatureRepoPath } from '../../utils/feature.js';
 import { createCommitWatcher } from '../workspace/repo-watch.js';
 import { workspaceFileScope, workspaceFilesSignature } from '../documents/workspace-files.js';
+import { resolveWorkspaceId, serverEventBus } from '../app/event-bus.js';
+import { createWorkspaceFsWatcher } from './workspace-fs-watch.js';
 import {
   cleanLineNumber as lineNumber,
   cleanRelativePath as relativePath,
@@ -63,8 +65,10 @@ export const SCREEN_EVENTS_MAX_BYTES = 2 * 1024 * 1024;
 export const BOARD_EVENTS_MAX_BYTES = 512 * 1024;
 /** How much of a ledger's end each read looks at. */
 const TAIL_BYTES = 256 * 1024;
-/** How often the live feed looks for new lines. */
+/** Fallback poll interval when OS `fs.watch` is unavailable. */
 export const SCREEN_FEED_POLL_MS = 1000;
+/** Safety sweep interval while OS `fs.watch` and the server EventBus drive wakeups. */
+export const SCREEN_FEED_FALLBACK_POLL_MS = 15_000;
 /** How often the live feed looks for new or changed documents: a walk of the workspace's folders, so less often than the ledgers. */
 export const SCREEN_FILES_POLL_MS = 3000;
 
@@ -304,6 +308,7 @@ export async function appendScreenEvent(
       await fs.rename(file, `${file}.1`).catch(() => {});
       await fs.appendFile(file, line, 'utf8');
     }
+    serverEventBus.notifyWorkspace(workspaceRoot, input.event === 'board' ? 'board' : 'screen');
     return { status: 'shown' as const, event };
   };
   const result = appendQueue.then(run, run);
@@ -402,11 +407,18 @@ function forgetLeft(remembered: Set<string>, window: ReadonlySet<string>): void 
 }
 
 const lastExportScan = new Map<string, string>();
+const exportRetryAfter = new Map<string, number>();
+export const DB_EXPORT_FAILURE_BACKOFF_MS = 15_000;
 
 /** A moved workspace's revision, questions to the person, finished checks and pending drafts. A busy poll keeps the last token. */
-export async function dbPollToken(workspaceRoot: string, last: string | null | undefined = null): Promise<string | null> {
+export async function dbPollToken(
+  workspaceRoot: string,
+  last: string | null | undefined = null,
+  nowMs: number = Date.now(),
+): Promise<string | null> {
   if (readSwitch(workspaceRoot)?.state !== 'on') {
     lastExportScan.delete(workspaceRoot);
+    exportRetryAfter.delete(workspaceRoot);
     return null;
   }
   const { readAppDb } = await import('../database/workspace-db-app.js');
@@ -423,15 +435,25 @@ export async function dbPollToken(workspaceRoot: string, last: string | null | u
   });
   const state = await read().catch(() => null);
   if (!state) return last ?? null;
+  const retryAt = exportRetryAfter.get(workspaceRoot);
+  if (retryAt !== undefined && nowMs < retryAt) return state.token;
   try {
-    const signature = `${state.revision}/${await exportDiskSignature(workspaceRoot)}`;
-    if (lastExportScan.get(workspaceRoot) === signature) return state.token;
-    if (!await runDbWrite(workspaceRoot, { type: 'draft-refresh' })) return state.token;
-    // Cache the pre-scan inputs. A save that races the scan still changes the next signature.
+    const signature = `${state.revision}/${await manifestSignature(workspaceRoot)}/${await exportDiskSignature(workspaceRoot)}`;
+    if (lastExportScan.get(workspaceRoot) === signature) {
+      exportRetryAfter.delete(workspaceRoot);
+      return state.token;
+    }
+    const refreshed = await runDbWrite(workspaceRoot, { type: 'draft-refresh' });
+    exportRetryAfter.delete(workspaceRoot);
+    // Cache the pre-scan inputs even when draft-refresh returns false (archived workspaces),
+    // so repeated wakeups never re-run draft-refresh and spin on lock-file churn.
     if (lastExportScan.size >= 256) lastExportScan.delete(lastExportScan.keys().next().value!);
     lastExportScan.set(workspaceRoot, signature);
+    if (!refreshed) return state.token;
     return (await read()).token;
   } catch {
+    if (exportRetryAfter.size >= 256) exportRetryAfter.delete(exportRetryAfter.keys().next().value!);
+    exportRetryAfter.set(workspaceRoot, nowMs + DB_EXPORT_FAILURE_BACKOFF_MS);
     return state.token;
   }
 }
@@ -440,9 +462,9 @@ export async function dbPollToken(workspaceRoot: string, last: string | null | u
  * The live feed for one workspace: what the AI told the screen, the questions it
  * asked and when they were answered, oldest first. It first replays what is
  * recent (since `since`, at most the last {@link SCREEN_EVENT_REPLAY_LIMIT}), then yields
- * each new line as it is written. It polls for changes, which is cheap because a
- * poll with nothing new costs only a `stat`. A burst of more than a few hundred
- * kilobytes between two polls loses its oldest lines. Stops when `signal` aborts.
+ * each new line as it is written. Driven by the in-process server EventBus and OS-native
+ * `fs.watch`, with a low-frequency fallback sweep ({@link SCREEN_FEED_FALLBACK_POLL_MS})
+ * for environments where OS watchers miss nested edits. Stops when `signal` aborts.
  */
 export async function* watchLiveEvents(
   workspaceRoot: string,
@@ -452,13 +474,20 @@ export async function* watchLiveEvents(
     pollMs?: number;
     /** How often documents are looked at; only tests change it. */
     filesPollMs?: number;
+    /** Explicit full workspace ID (e.g. `user/alice/work`); falls back to manifest resolution. */
+    workspaceId?: string;
     now?: () => number;
     /** Called after each read of the files with how many events it held and how many the feed remembers. For tests and diagnostics. */
     onRead?: (state: { window: number; remembered: number }) => void;
+    /** Called once per feed iteration (even when ledgers are unchanged). For tests and diagnostics. */
+    onCycle?: () => void;
   } = {},
 ): AsyncGenerator<LiveEvent> {
   const clock = options.now ?? Date.now;
-  const pollMs = options.pollMs ?? SCREEN_FEED_POLL_MS;
+  const explicitPollMs = options.pollMs;
+  const filesPollMs = options.filesPollMs ?? SCREEN_FILES_POLL_MS;
+  const minFilesScanGapMs = Math.min(filesPollMs, 1_000);
+  const explicitWorkspaceId = options.workspaceId;
   // What was sent, and what was left out of the first replay: both only as far as the files can still be read.
   const seen = new Set<string>();
   const heldBack = new Set<string>();
@@ -467,7 +496,9 @@ export async function* watchLiveEvents(
   const planFile = path.join(workspaceRoot, PLAN_FILE);
   // Saying which step is being worked on reads the plan again too.
   const nowFile = path.join(workspaceRoot, PLAN_NOW_FILE);
+  const lineNotesFile = path.join(workspaceRoot, '.contextspace', 'line-notes.json');
   let planLast: string | undefined;
+  let lineNotesLast: string | undefined;
   let dbLast: string | null | undefined;
   const pendingPrRepos = new Set<string>();
   // Commits and documents are noticed from `stat`s alone: no `git`, no file read. Which repositories and folders to
@@ -476,8 +507,8 @@ export async function* watchLiveEvents(
   let scope: { signature: string; value: Awaited<ReturnType<typeof workspaceFileScope>> | null } | undefined;
   let commitsLast: string | undefined;
   let filesLast: string | undefined;
-  let polls = 0;
-  const filesEvery = Math.max(1, Math.round((options.filesPollMs ?? SCREEN_FILES_POLL_MS) / Math.max(1, pollMs)));
+  let lastFilesCheckMs = -Infinity;
+  let pendingFilesScan = false;
   const currentScope = async () => {
     const signature = await manifestSignature(workspaceRoot);
     if (!scope || scope.signature !== signature) {
@@ -485,11 +516,42 @@ export async function* watchLiveEvents(
     }
     return scope.value;
   };
+  const currentWorkspaceId = (wsScope?: Awaited<ReturnType<typeof workspaceFileScope>> | null): string | undefined =>
+    explicitWorkspaceId
+    ?? wsScope?.feature.branchName
+    ?? wsScope?.feature.id
+    ?? resolveWorkspaceId(workspaceRoot);
   let wakePause: (() => void) | null = null;
+  let wakePending = false;
+  let wokeByFs = false;
+  let wokeByFilesEvent = false;
+  let nestedDocDirs: string[] = [];
+  const MAX_NESTED_DOC_WATCHES = 64;
+  const requestWake = (source: 'fs' | 'files' | 'other') => {
+    wakePending = true;
+    if (source === 'fs') wokeByFs = true;
+    else if (source === 'files') wokeByFilesEvent = true;
+    wakePause?.();
+  };
+  const unsubscribeBus = serverEventBus.subscribeWorkspace(workspaceRoot, (kind) => {
+    requestWake(kind === 'files' ? 'files' : 'other');
+  });
+  const fsWatcher = createWorkspaceFsWatcher(() => {
+    requestWake('fs');
+  }, { debounceMs: explicitPollMs !== undefined ? Math.min(50, Math.max(5, explicitPollMs)) : 50 });
   const unsubscribePrs = subscribePullRequestsSettled((repoPath) => {
     pendingPrRepos.add(path.resolve(repoPath));
-    wakePause?.();
+    requestWake('other');
   });
+  // Attach initial watches BEFORE the first scan so edits arriving during startup wake immediately.
+  fsWatcher.update([
+    workspaceRoot,
+    path.join(workspaceRoot, '.contextspace'),
+    path.join(workspaceRoot, 'explain'),
+    path.join(workspaceRoot, 'design'),
+    path.join(workspaceRoot, 'plans'),
+    path.join(workspaceRoot, 'docs'),
+  ]);
 
   const drainSettledCommitsEvent = async (now: number): Promise<LiveEvent | null> => {
     if (pendingPrRepos.size === 0) return null;
@@ -508,31 +570,62 @@ export async function* watchLiveEvents(
 
   try {
     while (!options.signal?.aborted) {
+      options.onCycle?.();
+      wakePending = false;
+      const shouldScanFiles = wokeByFs || wokeByFilesEvent;
+      if (shouldScanFiles) pendingFilesScan = true;
+      wokeByFs = false;
+      wokeByFilesEvent = false;
       const now = clock();
+      const wallNow = Date.now();
       const commitsEvent = await drainSettledCommitsEvent(now);
       if (commitsEvent) yield commitsEvent;
       const commitsYielded = Boolean(commitsEvent);
-      // A plan written by any tool is on screen within a poll, not at the next read of the plan.
-      const planNow = await signature([planFile, nowFile]);
-      if (planLast !== undefined && planNow !== planLast) yield { type: 'plan', timestamp: new Date(now).toISOString() };
-      planLast = planNow;
       const workspaceScope = await currentScope();
+      const workspaceId = currentWorkspaceId(workspaceScope);
+      // A plan written by any tool is on screen within a wake, not at the next read of the plan.
+      const planNow = await signature([planFile, nowFile]);
+      if (planLast !== undefined && planNow !== planLast) {
+        serverEventBus.emitAppEventCoalesced('plan', workspaceId, 75);
+        yield { type: 'plan', timestamp: new Date(now).toISOString() };
+      }
+      planLast = planNow;
+      const lineNotesNow = await signature([lineNotesFile]);
+      if (lineNotesLast !== undefined && lineNotesNow !== lineNotesLast) {
+        serverEventBus.emitAppEventCoalesced('line-notes', workspaceId, 75);
+      }
+      lineNotesLast = lineNotesNow;
+      let repoPaths: string[] = [];
       if (workspaceScope) {
-        const repoPaths = workspaceScope.feature.repos.map((repo) => path.resolve(resolveFeatureRepoPath(workspaceScope.feature, workspaceRoot, repo)));
+        repoPaths = workspaceScope.feature.repos.map((repo) => path.resolve(resolveFeatureRepoPath(workspaceScope.feature, workspaceRoot, repo)));
         const commitsNow = await commitWatcher.signature(repoPaths);
-        if (commitsLast !== undefined && commitsNow !== commitsLast && !commitsYielded) yield { type: 'commits', timestamp: new Date(now).toISOString() };
+        if (commitsLast !== undefined && commitsNow !== commitsLast && !commitsYielded) {
+          serverEventBus.emitAppEventCoalesced('commits', workspaceId, 75);
+          yield { type: 'commits', timestamp: new Date(now).toISOString() };
+        }
         commitsLast = commitsNow;
-        if (polls % filesEvery === 0) {
-          const filesNow = await workspaceFilesSignature(workspaceRoot, workspaceScope);
-          if (filesLast !== undefined && filesNow !== filesLast) yield { type: 'files', timestamp: new Date(now).toISOString() };
+        const filesGapElapsed = wallNow - lastFilesCheckMs >= minFilesScanGapMs;
+        if (first || (filesGapElapsed && (pendingFilesScan || wallNow - lastFilesCheckMs >= filesPollMs))) {
+          lastFilesCheckMs = wallNow;
+          pendingFilesScan = false;
+          const discovered: string[] = [];
+          const filesNow = await workspaceFilesSignature(workspaceRoot, workspaceScope, (dir) => {
+            if (discovered.length < MAX_NESTED_DOC_WATCHES) discovered.push(dir);
+          });
+          nestedDocDirs = discovered;
+          if (filesLast !== undefined && filesNow !== filesLast) {
+            serverEventBus.emitAppEventCoalesced('files', workspaceId, 75);
+            yield { type: 'files', timestamp: new Date(now).toISOString() };
+          }
           filesLast = filesNow;
         }
       }
-      polls += 1;
       // A database edit, check, or restore makes the open screen read the plan and board again.
-      const token = await dbPollToken(workspaceRoot, dbLast);
+      const token = await dbPollToken(workspaceRoot, dbLast, wallNow);
       if (dbLast !== undefined && token !== null && token !== dbLast) {
         const timestamp = new Date(now).toISOString();
+        serverEventBus.emitAppEventCoalesced('plan', workspaceId, 75);
+        serverEventBus.emitAppEventCoalesced('board', workspaceId, 75);
         yield { type: 'plan', timestamp };
         const revision = Number(token.split(':', 2)[1]);
         yield { type: 'screen', event: { id: `db-${token}`, timestamp, harness: 'contextspace', event: 'board', payload: { revision, changes: 0 } } };
@@ -540,6 +633,18 @@ export async function* watchLiveEvents(
       dbLast = token;
       // Re-read which files exist every time: a ledger that appears after the feed started must still be seen.
       const files = await liveFiles(workspaceRoot);
+      // Keep OS directory watches aligned with the workspace root, ledger dirs, nested doc dirs, and git dirs.
+      fsWatcher.update([
+        workspaceRoot,
+        path.dirname(files.screen),
+        ...files.chat.map((chatFile) => path.dirname(chatFile)),
+        path.join(workspaceRoot, 'explain'),
+        path.join(workspaceRoot, 'design'),
+        path.join(workspaceRoot, 'plans'),
+        path.join(workspaceRoot, 'docs'),
+        ...nestedDocDirs,
+        ...commitWatcher.watchedDirs(repoPaths),
+      ]);
       const current = await signature([files.screen, files.board, ...files.chat]);
       if (first || current !== last) {
         last = current;
@@ -560,18 +665,28 @@ export async function* watchLiveEvents(
         for (const entry of events) {
           if (seen.has(entry.key) || heldBack.has(entry.key)) continue;
           seen.add(entry.key);
+          if (!first && (entry.event.type === 'question' || entry.event.type === 'answered')) {
+            serverEventBus.emitAppEventCoalesced('attention', workspaceId, 75);
+          }
           yield entry.event;
         }
         options.onRead?.({ window: window.size, remembered: seen.size + heldBack.size });
         first = false;
       }
-      if (pendingPrRepos.size === 0) {
-        await pause(pollMs, options.signal, (wake) => { wakePause = wake; });
+      if (pendingPrRepos.size === 0 && !wakePending) {
+        let sleepMs = explicitPollMs ?? (fsWatcher.active ? SCREEN_FEED_FALLBACK_POLL_MS : SCREEN_FEED_POLL_MS);
+        if (pendingFilesScan && workspaceScope) {
+          const remaining = Math.max(10, minFilesScanGapMs - (Date.now() - lastFilesCheckMs));
+          sleepMs = Math.min(sleepMs, remaining);
+        }
+        await pause(sleepMs, options.signal, (wake) => { wakePause = wake; });
       }
       wakePause = null;
     }
   } finally {
     wakePause = null;
+    fsWatcher.close();
+    unsubscribeBus();
     unsubscribePrs();
   }
 }

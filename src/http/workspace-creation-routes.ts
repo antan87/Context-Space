@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 
 import { loadConfig } from '../core/workspace/config.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { toErrorMessage } from '../utils/errors.js';
 import { isValidProjectName } from '../core/workspace/new-repo.js';
 import { slugifyProjectName } from '../core/workspace/projects.js';
@@ -119,6 +120,7 @@ function updateJobStep(
   if (isLastStep && status === 'completed') {
     job.status = 'completed';
     job.progress = 100;
+    serverEventBus.emitAppEvent('workspaces', job.feature?.branchName);
   } else if (status === 'failed') {
     job.status = 'failed';
     job.error = message;

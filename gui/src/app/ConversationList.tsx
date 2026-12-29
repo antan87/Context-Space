@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { MessageSquare, SquarePen } from 'lucide-react';
 import { IconButton } from '../design/index.js';
 import { conversationListQuery } from '../features/chat/conversationList.js';
+import { useEventBusConnected } from '../lib/api/useAppEventBus.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { cn } from '../lib/utils.js';
 import { HarnessIcon } from '../components/icons/HarnessIcon.js';
@@ -31,7 +32,8 @@ export function ConversationList({ workspace, shown, asked, current: open, tab, 
   onNew: () => void;
 }) {
   const branch = workspace.branchName;
-  const list = useQuery(conversationListQuery(branch));
+  const busConnected = useEventBusConnected();
+  const list = useQuery(conversationListQuery(branch, busConnected));
   const unsent = useUnsentDrafts(workspaceDraftKeys(workspace).current).split('\n');
   const [all, setAll] = useState(false);
   const rows = listedConversations(list.data ?? [], shown)

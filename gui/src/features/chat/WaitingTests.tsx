@@ -29,6 +29,8 @@ function WaitingRuns({ workspaceId }: { workspaceId: string }) {
     queryFn: () => apiFetch<{ waiting: WaitingTestRun[]; holder: TestTurnHolder | null }>(base),
     // What waited during an earlier answer says nothing about this one.
     gcTime: 0,
+    // Mounted only while an AI turn is running; CLI test locks live out-of-process,
+    // so keep the 5 s poll while watching (EventBus still pushes immediate "Run now" clicks).
     refetchInterval: POLL_MS,
     retry: false,
   });
