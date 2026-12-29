@@ -1,0 +1,95 @@
+{
+  "id": "new-relic",
+  "name": "New Relic",
+  "description": "Anything you can ask with NRQL",
+  "addresses": [
+    {
+      "id": "us",
+      "label": "United States",
+      "origin": "https://api.newrelic.com"
+    },
+    {
+      "id": "eu",
+      "label": "Europe",
+      "origin": "https://api.eu.newrelic.com"
+    },
+    {
+      "id": "jp",
+      "label": "Japan",
+      "origin": "https://api.jp.newrelic.com"
+    }
+  ],
+  "fields": [
+    {
+      "id": "account",
+      "label": "Account ID",
+      "as": "number"
+    }
+  ],
+  "signIn": {
+    "kind": "header",
+    "header": "API-Key",
+    "label": "User key",
+    "help": "Make a key of the type User. It can do what you can do in New Relic; ContextSpace only sends NRQL, which reads.",
+    "createUrl": "https://one.newrelic.com/api-keys"
+  },
+  "language": "text",
+  "request": {
+    "path": "/graphql",
+    "body": {
+      "query": "query($account: Int!, $nrql: Nrql!) { actor { account(id: $account) { nrql(query: $nrql) { results } } } }",
+      "variables": {
+        "account": {
+          "$": "field",
+          "id": "account"
+        },
+        "nrql": {
+          "$": "query"
+        }
+      }
+    }
+  },
+  "errorsAt": "errors",
+  "test": "SELECT count(*) FROM Transaction SINCE 5 minutes ago",
+  "starters": [
+    {
+      "id": "slowest-pages",
+      "title": "Slowest transactions",
+      "description": "Average time, slowest first",
+      "query": "SELECT average(duration) AS seconds FROM Transaction FACET name SINCE $since_ms UNTIL $until_ms LIMIT 10",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.actor.account.nrql.results",
+        "columns": {
+          "name": "name",
+          "seconds": "seconds"
+        }
+      },
+      "draw": {
+        "kind": "bars",
+        "label": "name",
+        "value": "seconds",
+        "unit": "s"
+      }
+    },
+    {
+      "id": "requests",
+      "title": "Requests",
+      "description": "Requests over time",
+      "query": "SELECT count(*) AS requests FROM Transaction TIMESERIES SINCE $since_ms UNTIL $until_ms",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.actor.account.nrql.results",
+        "columns": {
+          "time": "beginTimeSeconds",
+          "requests": "requests"
+        }
+      },
+      "draw": {
+        "kind": "line",
+        "label": "time",
+        "value": "requests"
+      }
+    }
+  ]
+}

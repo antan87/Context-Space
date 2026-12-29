@@ -1,0 +1,410 @@
+/**
+ * @module core/dashboard
+ * Dashboards: a person's connections to vendors, the widgets in a workspace, and running a widget's query. Three rules hold here,
+ * whatever the screens or an agent ask for:
+ * - a key is only sent to the address it was given for, and never handed out;
+ * - a widget's query runs only after this person allowed exactly that query with that connection;
+ * - a widget file names a vendor, never a connection, so it can be shared.
+ */
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { z } from 'zod';
+import type {
+  Cell, Connection, ConnectionInput, DashboardProblem, DashboardRange, DashboardView, QueryPreview, Vendor, Widget, WidgetContent, WidgetResult,
+  WidgetRow, WidgetShape,
+} from '../../shared/dashboard.js';
+import { resolveBrandHomeDir } from '../../utils/brand-config.js';
+import { assertNoLinkedPathComponents, atomicWriteFile, atomicWriteJson } from '../../utils/fs-safety.js';
+import { AddressBlockedError, sendRequest, type SendRequest, type VendorAnswer } from './request.js';
+import {
+  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, queryProblem, readJsonFile, sha256, whatIsWrong, widgetSchema, writeVendor,
+  type LoadedVendor,
+} from './vendors.js';
+
+/** A request the person can put right. Its message is made to be shown. */
+export class DashboardError extends Error {
+  constructor(message: string, readonly kind: 'invalid' | 'missing' | 'changed' = 'invalid') { super(message); }
+}
+
+const MAX_ROWS = 500;
+const KEPT_ANSWERS = 200;
+
+const keySchema = z.discriminatedUnion('from', [
+  z.strictObject({ from: z.literal('none') }),
+  z.strictObject({ from: z.literal('saved'), value: z.string().trim().min(1).max(8192).regex(/^[\x21-\x7e]+$/, 'the key has a space or a character that no key has') }),
+  z.strictObject({ from: z.literal('env'), name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'that is not the name of an environment variable') }),
+]);
+const inputSchema = z.strictObject({
+  id: idSchema.optional(), vendor: idSchema, name: z.string().trim().min(1).max(80), origin: z.string().max(300),
+  fields: z.record(z.string(), z.string().trim().max(300)), key: keySchema.optional(), allowPrivate: z.boolean().optional(),
+  test: z.string().trim().min(1).max(5000).optional(),
+});
+const savedSchema = z.object({
+  id: idSchema, vendor: idSchema, vendorDigest: z.string(), name: z.string(), origin: z.string(), fields: z.record(z.string(), z.string()),
+  key: keySchema, allowPrivate: z.boolean(), stamp: z.string(),
+});
+type SavedConnection = z.infer<typeof savedSchema>;
+const connectionsFile = z.object({ version: z.literal(1), connections: z.array(savedSchema) });
+const allowedFile = z.object({ version: z.literal(1), allowed: z.record(z.string(), z.object({ digest: z.string(), connection: z.string(), at: z.string() })) });
+
+interface Answer { data: unknown; at: number }
+interface Remembered { answer?: Answer; problem?: WidgetResult['problem']; nextAt: number; running?: Promise<void> }
+
+/** Follows a path such as `data.items.0.name`. Only what the answer itself holds, nothing every object has. */
+export function readPath(value: unknown, at: string): unknown {
+  let here = value;
+  for (const part of at ? at.split('.') : []) {
+    if (!here || typeof here !== 'object' || !Object.hasOwn(here, part)) return undefined;
+    here = (here as Record<string, unknown>)[part];
+  }
+  return here;
+}
+
+function toCell(value: unknown): Cell {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 500);
+}
+
+export function shapeRows(data: unknown, shape: WidgetShape): { rows: WidgetRow[]; cut?: boolean } {
+  const found = readPath(data, shape.rows);
+  const list = Array.isArray(found) ? found : found === undefined || found === null ? [] : [found];
+  const rows = list.slice(0, MAX_ROWS).map((row) => Object.fromEntries(Object.entries(shape.columns).map(([name, at]) => [name, toCell(readPath(row, at))])));
+  return list.length > MAX_ROWS ? { rows, cut: true } : { rows };
+}
+
+export interface DashboardOptions { home?: string; send?: SendRequest; now?: () => number; env?: NodeJS.ProcessEnv }
+
+export class Dashboards {
+  private readonly home: string;
+  private readonly send: SendRequest;
+  private readonly now: () => number;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly answers = new Map<string, Remembered>();
+  private writing: Promise<unknown> = Promise.resolve();
+
+  constructor(options: DashboardOptions = {}) {
+    this.home = path.join(options.home ?? resolveBrandHomeDir(), 'dashboard');
+    this.send = options.send ?? sendRequest;
+    this.now = options.now ?? Date.now;
+    this.env = options.env ?? process.env;
+  }
+
+  // ---- Vendors
+
+  async vendors(): Promise<{ vendors: Vendor[]; broken: { file: string; message: string }[] }> {
+    const { vendors, broken } = await this.loadVendors();
+    return { vendors: [...vendors.values()].map((v) => v.view).sort((a, b) => a.name.localeCompare(b.name)), broken };
+  }
+
+  /** Adds or changes one of the person's own vendors. Connections made for the earlier description stop until they connect again. */
+  async saveVendor(value: unknown): Promise<Vendor> {
+    return this.oneAtATime(async () => (await this.asked(() => writeVendor(this.vendorFolder, value))).view);
+  }
+
+  // ---- Connections
+
+  async connections(): Promise<Connection[]> {
+    const [{ vendors }, saved] = await Promise.all([this.loadVendors(), this.readConnections()]);
+    return saved.map((c) => ({
+      id: c.id, vendor: c.vendor, name: c.name, origin: c.origin, fields: c.fields, allowPrivate: c.allowPrivate,
+      key: c.key.from === 'saved' ? { from: 'saved' } : c.key, outdated: vendors.get(c.vendor)?.view.digest !== c.vendorDigest,
+    }));
+  }
+
+  /** Tries what the person filled in with the vendor's test query. Saves nothing. */
+  async testConnection(input: unknown): Promise<QueryPreview> {
+    const { connection, vendor, test: query } = await this.readInput(input);
+    return this.once(vendor, connection, query, 3, { rows: '', columns: {} });
+  }
+
+  /** Tests, and saves only when the test went well. */
+  async saveConnection(input: unknown): Promise<{ connection: Connection | null; test: QueryPreview }> {
+    const { connection, vendor, test: query } = await this.readInput(input);
+    const test = await this.once(vendor, connection, query, 3, { rows: '', columns: {} });
+    if (test.problem) return { connection: null, test };
+    await this.oneAtATime(async () => {
+      const others = (await this.readConnections()).filter((c) => c.id !== connection.id);
+      await this.writeConnections([...others, connection]);
+    });
+    return { connection: (await this.connections()).find((c) => c.id === connection.id) ?? null, test };
+  }
+
+  /** Forgets a connection and its key on this computer. The key still works at the vendor until it is removed there. */
+  async removeConnection(id: string): Promise<void> {
+    await this.oneAtATime(async () => {
+      const saved = await this.readConnections();
+      if (!saved.some((c) => c.id === id)) throw new DashboardError('That connection is already gone.', 'missing');
+      await this.writeConnections(saved.filter((c) => c.id !== id));
+    });
+  }
+
+  // ---- Widgets
+
+  async view(workspace: string): Promise<DashboardView> {
+    const folder = await this.widgetFolder(workspace);
+    const [{ vendors }, connections, allowed, names] = await Promise.all([this.loadVendors(), this.connections(), this.readAllowed(), listJson(folder)]);
+    const view: DashboardView = { widgets: [], broken: [] };
+    for (const name of names) {
+      try {
+        const widget = await this.readWidget(workspace, name.slice(0, -'.json'.length));
+        const digest = widgetDigest(vendors.get(widget.vendor), widget);
+        const mine = connections.filter((c) => c.vendor === widget.vendor && !c.outdated);
+        const given = allowed[allowedKey(workspace, widget.id)];
+        const usable = given?.digest === digest && mine.some((c) => c.id === given.connection);
+        view.widgets.push({ widget, digest, allowed: usable, connection: usable ? given.connection : mine.length === 1 ? mine[0]!.id : null });
+      } catch (error) { view.broken.push({ file: `dashboard/widgets/${name}`, message: whatIsWrong(error) }); }
+    }
+    return view;
+  }
+
+  async saveWidget(workspace: string, value: unknown, id?: string): Promise<Widget> {
+    const content = await this.checkWidget(value);
+    return this.oneAtATime(async () => {
+      const folder = await this.widgetFolder(workspace);
+      const slug = content.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'widget';
+      const used = id === undefined ? await listJson(folder) : [];
+      const chosen = id === undefined ? (used.includes(`${slug}.json`) ? `${slug}-${randomUUID().slice(0, 8)}` : slug) : this.widgetId(id);
+      await atomicWriteJson(path.join(folder, `${chosen}.json`), content);
+      return { ...content, id: chosen };
+    });
+  }
+
+  async removeWidget(workspace: string, id: string): Promise<void> {
+    await this.oneAtATime(async () => {
+      const file = path.join(await this.widgetFolder(workspace), `${this.widgetId(id)}.json`);
+      try { await fs.unlink(file); }
+      catch (error) { throw (error as NodeJS.ErrnoException).code === 'ENOENT' ? new DashboardError('That widget is already gone.', 'missing') : error; }
+      const allowed = await this.readAllowed();
+      delete allowed[allowedKey(workspace, id)];
+      await atomicWriteJson(this.allowedPath, { version: 1, allowed });
+    });
+  }
+
+  /** The person allows the query they were shown (`digest`) with one of their connections. */
+  async allow(workspace: string, id: string, digest: string, connection: string): Promise<void> {
+    await this.oneAtATime(async () => {
+      const [{ vendors }, widget, connections] = await Promise.all([this.loadVendors(), this.readWidget(workspace, id), this.connections()]);
+      if (widgetDigest(vendors.get(widget.vendor), widget) !== digest) throw new DashboardError('The widget changed while you were looking at it. Look at its query again.', 'changed');
+      if (!connections.some((c) => c.id === connection && c.vendor === widget.vendor && !c.outdated)) throw new DashboardError('Connect the vendor first.');
+      const allowed = await this.readAllowed();
+      allowed[allowedKey(workspace, id)] = { digest, connection, at: new Date(this.now()).toISOString() };
+      await atomicWriteJson(this.allowedPath, { version: 1, allowed });
+    });
+  }
+
+  /** Runs a draft because the person pressed Run. For screens only: an agent must never be able to call this. */
+  async preview(value: unknown, connectionId: string, range: DashboardRange): Promise<QueryPreview> {
+    const content = await this.checkWidget(value);
+    const vendor = (await this.loadVendors()).vendors.get(content.vendor)!;
+    const connection = (await this.readConnections()).find((c) => c.id === connectionId && c.vendor === content.vendor);
+    if (!connection || connection.vendorDigest !== vendor.view.digest) return { ...problem('not-connected', `Connect ${vendor.view.name} first.`), sample: null };
+    return this.once(vendor, connection, content.query, range, content.shape);
+  }
+
+  /** A widget's answer: a kept one while it is fresh, else a new one. Widgets with the same query share it. `fresh` is the person's Refresh. */
+  async run(workspace: string, id: string, range: DashboardRange, fresh = false): Promise<WidgetResult> {
+    let widget: Widget;
+    try { widget = await this.readWidget(workspace, id); }
+    catch (error) {
+      if (error instanceof DashboardError && error.kind === 'missing') throw error;
+      return problem('invalid', whatIsWrong(error));
+    }
+    const [{ vendors }, connections, allowed] = await Promise.all([this.loadVendors(), this.readConnections(), this.readAllowed()]);
+    const vendor = vendors.get(widget.vendor);
+    if (!vendor) return problem('no-vendor', `This computer has no description of "${widget.vendor}".`);
+    const mine = connections.filter((c) => c.vendor === widget.vendor && c.vendorDigest === vendor.view.digest);
+    if (!mine.length) return problem('not-connected', `Connect your own ${vendor.view.name} to see this widget.`);
+    const given = allowed[allowedKey(workspace, id)];
+    const connection = mine.find((c) => c.id === given?.connection);
+    if (!given || !connection || given.digest !== widgetDigest(vendor, widget)) return problem('not-allowed', 'Look at what this widget reads, and allow it.');
+
+    const key = sha256([given.digest, connection.id, connection.stamp, range]);
+    const kept: Remembered = this.answers.get(key) ?? { nextAt: 0 };
+    this.answers.delete(key);
+    this.answers.set(key, kept);
+    for (const [old, entry] of this.answers) { if (this.answers.size <= KEPT_ANSWERS) break; if (!entry.running) this.answers.delete(old); }
+    // After "too many requests" a Refresh waits too: asking again only makes the wait longer.
+    const due = this.now() >= kept.nextAt || (fresh && kept.problem?.kind !== 'limited');
+    if (due || kept.running) {
+      kept.running ??= this.refresh(kept, vendor, connection, widget, range).finally(() => { kept.running = undefined; });
+      await kept.running;
+    }
+    return {
+      ...(kept.answer ? { ...shapeRows(kept.answer.data, widget.shape), at: new Date(kept.answer.at).toISOString() } : { rows: null, at: null }),
+      ...(kept.problem ? { problem: kept.problem } : {}),
+    };
+  }
+
+  // ---- Inside
+
+  private async refresh(kept: Remembered, vendor: LoadedVendor, connection: SavedConnection, widget: Widget, range: DashboardRange): Promise<void> {
+    const outcome = await this.ask(vendor, connection, widget.query, range);
+    const now = this.now();
+    if ('data' in outcome) {
+      kept.answer = { data: outcome.data, at: now };
+      kept.problem = undefined;
+      kept.nextAt = now + widget.everyMinutes * 60_000;
+      return;
+    }
+    const wait = Math.min(Math.max(outcome.waitMs ?? 60_000, 60_000), 24 * 3_600_000);
+    kept.nextAt = now + wait;
+    kept.problem = { kind: outcome.kind, message: outcome.message, retryAt: new Date(kept.nextAt).toISOString() };
+  }
+
+  private async once(vendor: LoadedVendor, connection: SavedConnection, query: string, range: DashboardRange, shape: WidgetShape): Promise<QueryPreview> {
+    const outcome = await this.ask(vendor, connection, query, range);
+    if (!('data' in outcome)) return { ...problem(outcome.kind, outcome.message), sample: null };
+    return { ...shapeRows(outcome.data, shape), at: new Date(this.now()).toISOString(), sample: (JSON.stringify(outcome.data, null, 2) ?? '').slice(0, 4000) };
+  }
+
+  private async ask(vendor: LoadedVendor, connection: SavedConnection, query: string, hours: DashboardRange): Promise<{ data: unknown } | { kind: DashboardProblem; message: string; waitMs?: number }> {
+    const { signIn } = vendor.description;
+    const headers: Record<string, string> = {};
+    const key = connection.key.from === 'saved' ? connection.key.value : connection.key.from === 'env' ? this.env[connection.key.name]?.trim() : undefined;
+    if (connection.key.from === 'env' && !key) return { kind: 'key-refused', message: `The environment variable ${connection.key.name} is empty. Set it, and start ContextSpace again.` };
+    if (key && signIn.kind === 'bearer') headers.authorization = `Bearer ${key}`;
+    if (key && signIn.kind === 'header') headers[signIn.header!.toLowerCase()] = key;
+    const clean = (text: string) => (key ? text.split(key).join('•••') : text).replace(/\s+/g, ' ').trim().slice(0, 300);
+    const refused = queryProblem(vendor.description, query);
+    if (refused) return { kind: 'invalid', message: refused };
+
+    let answer: VendorAnswer;
+    try {
+      // Whole minutes: widgets that are drawn together ask for the same time.
+      const until = new Date(Math.floor(this.now() / 60_000) * 60_000);
+      const built = buildRequest(vendor.description, query, connection.fields, { since: new Date(until.getTime() - hours * 3_600_000), until });
+      answer = await this.send({ origin: connection.origin, ...built, headers, allowPrivate: connection.allowPrivate });
+    } catch (error) {
+      if (error instanceof AddressBlockedError) return { kind: 'address-blocked', message: error.message };
+      return { kind: 'unreachable', message: clean(`${vendor.view.name} could not be reached. ${error instanceof Error ? error.message : ''}`) };
+    }
+    const { status, headers: got } = answer;
+    if (status === 429 || (status === 403 && (got['x-ratelimit-remaining'] === '0' || got['retry-after']))) {
+      return { kind: 'limited', message: `${vendor.view.name} allows no more requests for now.`, waitMs: this.waitFor(got) };
+    }
+    let data: unknown;
+    let readable = true;
+    try { data = JSON.parse(answer.text); } catch { readable = false; }
+    const said = readable ? firstMessage(data, vendor.description.errorsAt) : null;
+    if (status === 401 || status === 403) return { kind: 'key-refused', message: clean(`${vendor.view.name} refused the key. ${said ?? 'It may have expired, or may not be allowed to read this.'}`) };
+    if (status >= 300 && status < 400) return { kind: 'vendor-error', message: `${vendor.view.name} sends this address on to another one, which is not followed.` };
+    if (status < 200 || status >= 300) return { kind: 'vendor-error', message: clean(`${vendor.view.name} answered with error ${status}. ${said ?? ''}`) };
+    if (!readable) return { kind: 'vendor-error', message: `${vendor.view.name} did not answer with JSON.` };
+    const errors = vendor.description.errorsAt ? readPath(data, vendor.description.errorsAt) : undefined;
+    if (Array.isArray(errors) ? errors.length : errors) return { kind: 'vendor-error', message: clean(`${vendor.view.name} could not answer the query. ${said ?? ''}`) };
+    return { data };
+  }
+
+  private waitFor(headers: VendorAnswer['headers']): number | undefined {
+    const after = headers['retry-after'];
+    if (after) return /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - this.now() || undefined;
+    const reset = Number(headers['x-ratelimit-reset']);
+    // Seconds since 1970 at some vendors, seconds from now at others.
+    return reset > 0 ? (reset > 1_000_000_000 ? reset * 1000 - this.now() : reset * 1000) : undefined;
+  }
+
+  private async readInput(value: unknown): Promise<{ connection: SavedConnection; vendor: LoadedVendor; test: string }> {
+    const input: ConnectionInput = await this.asked(() => inputSchema.parse(value));
+    const vendor = (await this.loadVendors()).vendors.get(input.vendor);
+    if (!vendor) throw new DashboardError('There is no such vendor.', 'missing');
+    const { addresses, fields: wanted, signIn } = vendor.description;
+    const origin = cleanOrigin(input.origin);
+    if (!origin) throw new DashboardError('Write only the start of the address, such as https://api.example.com.');
+    if (addresses.length && !addresses.some((a) => a.origin === origin)) throw new DashboardError(`That is not an address of ${vendor.view.name}.`);
+    const fields: Record<string, string> = {};
+    for (const field of wanted) {
+      const given = input.fields[field.id];
+      if (!given) throw new DashboardError(`Fill in ${field.label}.`);
+      if (field.as === 'number' && !/^\d{1,15}$/.test(given)) throw new DashboardError(`${field.label} is a number.`);
+      fields[field.id] = given;
+    }
+    const before = input.id ? (await this.readConnections()).find((c) => c.id === input.id) : undefined;
+    if (input.id && before?.vendor !== input.vendor) throw new DashboardError('That connection is gone.', 'missing');
+    // A kept key only goes where it went before: a new address or a changed description needs the key again.
+    const keeps = before && before.origin === origin && before.vendorDigest === vendor.view.digest;
+    if (!input.key && before && !keeps && before.key.from !== 'none') throw new DashboardError('The address or the vendor changed. Give the key again.');
+    const key = input.key ?? before?.key ?? { from: 'none' as const };
+    if (key.from === 'none' && signIn.kind !== 'none' && !signIn.optional) throw new DashboardError(`Give the ${signIn.label ?? 'key'}.`);
+    if (key.from !== 'none' && signIn.kind === 'none') throw new DashboardError(`${vendor.view.name} takes no key.`);
+    const parsed = keySchema.parse(key);
+    return {
+      vendor,
+      test: input.test ?? vendor.description.test,
+      connection: { id: input.id ?? `c-${randomUUID()}`, vendor: input.vendor, vendorDigest: vendor.view.digest, name: input.name, origin, fields, key: parsed, allowPrivate: input.allowPrivate ?? false, stamp: randomUUID() },
+    };
+  }
+
+  private async checkWidget(value: unknown): Promise<WidgetContent> {
+    const content = await this.asked(() => widgetSchema.parse(value));
+    const { draw, shape } = content;
+    for (const name of [draw.label, draw.value]) if (name && !Object.hasOwn(shape.columns, name)) throw new DashboardError(`There is no column "${name}".`);
+    if (draw.kind !== 'table' && !draw.value && !draw.formula) throw new DashboardError('Choose the column to show, or write a formula.');
+    const vendor = (await this.loadVendors()).vendors.get(content.vendor);
+    if (!vendor) throw new DashboardError('There is no such vendor on this computer.', 'missing');
+    const wrong = queryProblem(vendor.description, content.query);
+    if (wrong) throw new DashboardError(wrong);
+    return content;
+  }
+
+  private async readWidget(workspace: string, id: string): Promise<Widget> {
+    const file = path.join(await this.widgetFolder(workspace), `${this.widgetId(id)}.json`);
+    const value = await readJsonFile(file);
+    if (value === undefined) throw new DashboardError('That widget is gone.', 'missing');
+    return { ...widgetSchema.parse(value), id };
+  }
+
+  private widgetId(id: string): string {
+    if (!idSchema.safeParse(id).success) throw new DashboardError('That is not the name of a widget.');
+    return id;
+  }
+
+  private async widgetFolder(workspace: string): Promise<string> {
+    const folder = path.join(workspace, 'dashboard', 'widgets');
+    await assertNoLinkedPathComponents(workspace, folder);
+    return folder;
+  }
+
+  private get vendorFolder(): string { return path.join(this.home, 'vendors'); }
+  private get connectionsPath(): string { return path.join(this.home, 'connections.json'); }
+  private get allowedPath(): string { return path.join(this.home, 'allowed.json'); }
+  private loadVendors() { return loadVendors(this.vendorFolder); }
+
+  /** A damaged file is an error and not an empty list: the next save would otherwise throw every key away. */
+  private async readConnections(): Promise<SavedConnection[]> {
+    const value = await readJsonFile(this.connectionsPath);
+    return value === undefined ? [] : connectionsFile.parse(value).connections;
+  }
+  private async writeConnections(connections: SavedConnection[]): Promise<void> {
+    await fs.mkdir(this.home, { recursive: true, mode: 0o700 });
+    await atomicWriteFile(this.connectionsPath, `${JSON.stringify({ version: 1, connections }, null, 2)}\n`, undefined, { mode: 0o600 });
+  }
+  private async readAllowed(): Promise<z.infer<typeof allowedFile>['allowed']> {
+    const value = await readJsonFile(this.allowedPath);
+    return value === undefined ? {} : allowedFile.parse(value).allowed;
+  }
+
+  private async asked<T>(read: () => T | Promise<T>): Promise<T> {
+    try { return await read(); } catch (error) { throw new DashboardError(whatIsWrong(error)); }
+  }
+  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.writing.then(work, work);
+    this.writing = next.catch(() => {});
+    return next;
+  }
+}
+
+/** What the person allows: this query, sent the way this description says. How it is drawn is not part of it. */
+const widgetDigest = (vendor: LoadedVendor | undefined, widget: Widget): string => sha256([vendor?.view.digest ?? null, widget.vendor, widget.query]);
+const allowedKey = (workspace: string, id: string): string => `${path.resolve(workspace)}\n${id}`;
+const problem = (kind: DashboardProblem, message: string): WidgetResult => ({ rows: null, at: null, problem: { kind, message } });
+
+/** The first message in an error answer, in the few places vendors put it. */
+function firstMessage(data: unknown, errorsAt?: string): string | null {
+  for (const at of [errorsAt && `${errorsAt}.0.message`, 'errors.0.message', 'error.message', 'message', 'error']) {
+    const found = at ? readPath(data, at) : undefined;
+    if (typeof found === 'string' && found) return found;
+  }
+  return null;
+}

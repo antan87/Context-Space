@@ -1,0 +1,70 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "description": "Workflow runs, issues and releases of a repository",
+  "addresses": [
+    {
+      "id": "main",
+      "label": "GitHub",
+      "origin": "https://api.github.com"
+    }
+  ],
+  "fields": [
+    {
+      "id": "owner",
+      "label": "Owner",
+      "help": "The first part of owner/repository"
+    },
+    {
+      "id": "repo",
+      "label": "Repository"
+    }
+  ],
+  "signIn": {
+    "kind": "bearer",
+    "label": "Token",
+    "optional": true,
+    "help": "Only needed for a private repository, or for more than 60 requests an hour. Choose a fine-grained token that can only read.",
+    "createUrl": "https://github.com/settings/personal-access-tokens/new"
+  },
+  "language": "path",
+  "test": "/repos/$owner/$repo",
+  "starters": [
+    {
+      "id": "workflow-runs",
+      "title": "Latest workflow runs",
+      "description": "What ran, and how it ended",
+      "query": "/repos/$owner/$repo/actions/runs?per_page=10",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "workflow_runs",
+        "columns": {
+          "workflow": "name",
+          "branch": "head_branch",
+          "result": "conclusion",
+          "started": "run_started_at"
+        }
+      },
+      "draw": {
+        "kind": "table"
+      }
+    },
+    {
+      "id": "open-issues",
+      "title": "Open issues and pull requests",
+      "description": "One number",
+      "query": "/repos/$owner/$repo",
+      "everyMinutes": 15,
+      "shape": {
+        "rows": "",
+        "columns": {
+          "open": "open_issues_count"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "open"
+      }
+    }
+  ]
+}
