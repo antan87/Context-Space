@@ -38,3 +38,14 @@ test('the top bar asks for limits only when Usage is opened, and says when one i
   await page.getByRole('button', { name: 'Only in Claude' }).click();
   await expect(page.getByRole('button', { name: 'review' })).toBeVisible();
 });
+
+test('the app stays when the contents of Usage cannot be loaded', async ({ page }) => {
+  await page.route(/UsageMenuContents/, (route) => route.abort());
+  await page.route('**/api/usage', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/usage/check', (route) => route.fulfill({ json: [] }));
+  await page.goto('/');
+  await page.locator('[data-usage-button]').click();
+  await expect(page.getByRole('dialog', { name: 'Usage' }).getByRole('button', { name: 'Reload' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-usage-button]')).toBeVisible();
+});

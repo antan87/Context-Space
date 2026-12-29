@@ -20,6 +20,7 @@ import { BRAND_NAME, GITHUB_RELEASE_URL } from './brand.js';
 import { Spinner } from './design/index.js';
 import { ChatAttentionCards } from './features/chat/ChatAttentionCards.js';
 import { ChatDock } from './features/chat/ChatDock.js';
+import { LoadFailed } from './components/LoadFailed.js';
 import { ChatHome } from './features/chat/ChatHome.js';
 import { parseWorkspacePath } from './features/chat/chatRoute.js';
 import { floatingChatStore } from './features/chat/floatingChatStore.js';
@@ -52,7 +53,9 @@ const AgentsPage = page(() => import('./pages/AgentsPage.js').then((m) => m.Agen
 const WorkroomsPage = page(() => import('./pages/WorkroomsPage.js').then((m) => m.WorkroomsPage));
 const UsagePage = page(() => import('./pages/UsagePage.js').then((m) => m.UsagePage));
 // Seen once, on a new computer. It takes the whole window, outside the pages' Suspense.
-const SetupPage = loadWhenShown(() => import('./features/setup/SetupPage.js').then((m) => m.SetupPage), { loading: pageSpinner });
+const SetupPage = loadWhenShown(() => import('./features/setup/SetupPage.js').then((m) => m.SetupPage), {
+  loading: pageSpinner, failed: <div className="mx-auto max-w-sm py-20"><LoadFailed /></div>,
+});
 const StartWorkPage = page(() => import('./pages/StartWorkPage.js').then((m) => m.StartWorkPage));
 // The design page: every piece and card in each state. Hidden: nothing links to it.
 const DesignPage = page(() => import('./pages/DesignPage.js').then((m) => m.DesignPage));

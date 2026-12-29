@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Input } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { AgentSign } from '../chat/AgentSign.js';
@@ -21,20 +21,26 @@ function readNotes(): Record<string, Note> {
   }
 }
 
+/** What the browser refused to store. It stays until the window closes, or until a later save takes it along. */
+let unsaved: Record<string, Note> = {};
+
+/** The stored notes, with the unsaved ones over them. Read each time, because another tab may have saved. */
+function currentNotes(): Record<string, Note> {
+  const notes = readNotes();
+  for (const [tool, own] of Object.entries(unsaved)) notes[tool] = { ...notes[tool], ...own };
+  return notes;
+}
+
 /** One card for each tool. No tool tells its price or renewal date, so a person can write them down; they stay in this browser. */
 export function LimitsTab({ rows, now, checking }: { rows: readonly ToolRow[]; now: number; checking: boolean }) {
-  const [notes, setNotes] = useState(readNotes);
-  /** What the browser refused to store. It stays until the page closes, or until a later save takes it along. */
-  const unsaved = useRef<Record<string, Note>>({});
+  const [notes, setNotes] = useState(currentNotes);
   function write(id: string, note: Note) {
-    unsaved.current = { ...unsaved.current, [id]: { ...unsaved.current[id], ...note } };
-    // Another tab may have saved since this one was opened.
-    const next = readNotes();
-    for (const [tool, own] of Object.entries(unsaved.current)) next[tool] = { ...next[tool], ...own };
+    unsaved = { ...unsaved, [id]: { ...unsaved[id], ...note } };
+    const next = currentNotes();
     setNotes(next);
     try {
       localStorage.setItem(ACCOUNT_NOTES_KEY, JSON.stringify(next));
-      unsaved.current = {};
+      unsaved = {};
     } catch { /* Kept in `unsaved`. */ }
   }
   return (

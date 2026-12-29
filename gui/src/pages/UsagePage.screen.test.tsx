@@ -166,6 +166,9 @@ it('keeps a note on the page while the browser cannot save, and saves it with th
     await cost.fill('€20');
     await claude.getByLabelText('Renewal date, added by you').fill('2027-01-05');
     await expect.element(cost).toHaveValue('€20');
+    await page.getByRole('tab', { name: 'Overview' }).click();
+    await page.getByRole('tab', { name: 'Limits' }).click();
+    await expect.element(cost).toHaveValue('€20');
   } finally {
     full.mockRestore();
   }

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Gauge, X } from 'lucide-react';
+import { LoadFailed } from '../components/LoadFailed.js';
 import { IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { useAccountUsage } from '../features/usage/accountUsage.js';
 import { loadWhenShown } from '../lib/loadWhenShown.js';
@@ -9,6 +10,7 @@ import { usageButton } from './usageButton.js';
 /** Most people open the app without opening this, so its contents are not among what the window loads at its start. */
 const UsageMenuContents = loadWhenShown(() => import('./UsageMenuContents.js').then((m) => m.UsageMenuContents), {
   loading: <p role="status" className="py-3 text-xs text-muted-foreground">Loading…</p>,
+  failed: <LoadFailed />,
 });
 
 /** Usage without a chat, in the top bar. The agents are asked for their limits only when this is opened. */
