@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft, Play, Plus, Trash2 } from 'lucide-react';
 import type { Connection, QueryPreview, Vendor, WidgetContent, WidgetDrawing } from '../../../../src/shared/dashboard.js';
 import { Button, Composer, IconButton, Input } from '../../design/index.js';
-import { compileFormula, fieldExpression } from './formula.js';
+import { compileFormula, fieldExpression } from '../../../../src/shared/dashboard-formula.js';
 import { WidgetChart } from './WidgetChart.js';
 
 import { chartValues, fieldClass, selectClass, surface } from './widget.js';

@@ -34,6 +34,7 @@ const widgetFields = {
     value: columnName.optional(),
     formula: words(500).optional(),
     unit: z.string().max(20).optional(),
+    good: z.enum(['high', 'low']).optional(),
     code: words(20_000).optional(),
   }),
 };
@@ -67,6 +68,11 @@ const vendorSchema = z.strictObject({
   readsOnly: z.boolean().optional(),
   /** Where the answer lists errors although the request itself went well, as GraphQL does. */
   errorsAt: z.string().max(200).optional(),
+  /** How a project shows that it uses this vendor: a file in its main folder, or the host of its Git address with the fields in the path. */
+  foundBy: z.strictObject({
+    files: z.array(z.string().regex(/^[A-Za-z0-9._-]{1,80}$/)).max(10).optional(),
+    git: z.strictObject({ host: z.string().regex(/^[a-z0-9.-]{1,100}$/), path: z.array(z.string()).min(1).max(5) }).optional(),
+  }).optional(),
   /** Run when the person connects. */
   test: words(5000),
   starters: z.array(z.strictObject({ ...widgetFields, id: idSchema, description: words(200) })).max(30),
@@ -103,10 +109,10 @@ export function readVendor(value: unknown, builtIn: boolean): LoadedVendor {
   return { description, view: { id, name, description: about, builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: sha256(description) } };
 }
 
-export async function readJsonFile(file: string): Promise<unknown> {
+export async function readJsonFile(file: string, limit = MAX_FILE): Promise<unknown> {
   const read = await readRegularFile(file);
   if (!read) return undefined;
-  if (read.bytes.length > MAX_FILE) throw new Error('the file is too large');
+  if (read.bytes.length > limit) throw new Error('the file is too large');
   return JSON.parse(read.bytes.toString('utf8'));
 }
 

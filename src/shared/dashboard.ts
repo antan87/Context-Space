@@ -5,7 +5,7 @@
  */
 
 /** The hours a dashboard can look back. */
-export const DASHBOARD_RANGES = [3, 24, 168] as const;
+export const DASHBOARD_RANGES = [3, 24, 168, 672] as const;
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number];
 
 /** Something the person fills in when they connect, such as an account id. */
@@ -41,6 +41,8 @@ export interface WidgetDrawing {
   /** Arithmetic on column names, such as `hits / requests * 100`. Never run as JavaScript. */
   formula?: string;
   unit?: string;
+  /** Which way is good, so that an unusual value can be called bad. Left out: nobody said. */
+  good?: 'high' | 'low';
   /**
    * For `code`: the body of a JavaScript function that gets `rows`, `width`, `height` and `colors`, and returns SVG text. It runs
    * in a worker without network or page, and the SVG is shown as a picture, so nothing in it runs either.
@@ -177,4 +179,63 @@ export interface DashboardView {
 /** An answer to a test or a preview: a little of the raw answer too, to pick columns from. */
 export interface QueryPreview extends WidgetResult {
   sample: string | null;
+  /** A first guess at the rows, columns and chart. It can pick a number that does not matter, so someone must confirm it. */
+  suggested?: Suggestion;
+}
+
+export interface Suggestion extends WidgetShape {
+  draw: WidgetDrawing;
+  /** Other columns with numbers that could be the value. */
+  otherValues?: string[];
+}
+
+export const WIDGET_SIZES = ['S', 'M', 'L'] as const;
+export type WidgetSize = (typeof WIDGET_SIZES)[number];
+
+/** A dashboard of the whole app: a page of widgets that the person named. */
+export interface Board {
+  id: string;
+  name: string;
+}
+
+export interface BoardItem {
+  widget: string;
+  size: WidgetSize;
+}
+
+/** The number a widget showed on a day of this computer's calendar. */
+export interface DayReading {
+  /** Such as 2026-12-29. */
+  day: string;
+  value: number;
+  /** The widget counts in another way from this day on, so earlier days cannot be compared with it. */
+  changed?: true;
+}
+
+export interface BoardView extends DashboardView, Board {
+  /** Every widget once, in the order and size the person chose. */
+  layout: BoardItem[];
+  readings: Record<string, DayReading[]>;
+  requests: SourceRequest[];
+}
+
+/** An agent needs a source that it cannot read yet. Only the person can answer: they give the key and the permission. */
+export interface SourceRequest {
+  id: string;
+  /** The dashboard it is for. */
+  board: string;
+  /** The workspace whose agent asked, so that it can go on there. */
+  workspace: string | null;
+  why: string;
+  vendor: Vendor;
+  /** The agent wrote the vendor's description. Nothing of it is saved or used before the person agrees. */
+  proposed: boolean;
+}
+
+/** A service that the person's projects already use, found in files on this computer. */
+export interface FoundSource {
+  vendor: string;
+  /** The file or address it was found in, and the project. */
+  where: string;
+  fields: Record<string, string>;
 }

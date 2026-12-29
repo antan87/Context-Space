@@ -11,13 +11,16 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { z } from 'zod';
+import { inTimeOrder } from '../../shared/dashboard-reading.js';
 import type {
-  Cell, Connection, ConnectionInput, DashboardProblem, DashboardRange, DashboardView, QueryPreview, Vendor, Widget, WidgetContent, WidgetResult,
-  WidgetRow, WidgetShape,
+  Cell, Connection, ConnectionInput, DashboardProblem, DashboardRange, DashboardView, FoundSource, QueryPreview, Vendor, Widget, WidgetContent, WidgetResult,
+  WidgetDrawing, WidgetRow, WidgetShape,
 } from '../../shared/dashboard.js';
 import { resolveBrandHomeDir } from '../../utils/brand-config.js';
 import { assertNoLinkedPathComponents, atomicWriteFile, atomicWriteJson } from '../../utils/fs-safety.js';
 import { acquireLock } from '../../utils/locks.js';
+import { findSources } from './found.js';
+import { suggestShape } from './suggest.js';
 import { AddressBlockedError, sendRequest, type SendRequest, type VendorAnswer } from './request.js';
 import {
   buildRequest, cleanOrigin, idSchema, listJson, loadVendors, queryProblem, readJsonFile, sha256, whatIsWrong, widgetSchema, writeVendor,
@@ -31,6 +34,8 @@ export class DashboardError extends Error {
 
 const MAX_ROWS = 500;
 const KEPT_ANSWERS = 200;
+/** Together, in characters. The oldest go first. */
+const KEPT_SIZE = 32 * 1024 * 1024;
 /** How much of an answer an agent gets to see at once. */
 const AGENT_SAMPLE = 12_000;
 const AGENT_ROWS = 100;
@@ -60,7 +65,7 @@ const allowedFile = z.object({
 });
 type Permissions = z.infer<typeof allowedFile>;
 
-interface Answer { data: unknown; at: number }
+interface Answer { data: unknown; at: number; size: number }
 interface Remembered { answer?: Answer; problem?: WidgetResult['problem']; nextAt: number; running?: Promise<void> }
 
 /** Follows a path such as `data.items.0.name`. Only what the answer itself holds, nothing every object has. */
@@ -79,11 +84,12 @@ function toCell(value: unknown): Cell {
   return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 500);
 }
 
-export function shapeRows(data: unknown, shape: WidgetShape): { rows: WidgetRow[]; cut?: boolean } {
+export function shapeRows(data: unknown, shape: WidgetShape, draw?: WidgetDrawing): { rows: WidgetRow[]; cut?: boolean } {
   const found = readPath(data, shape.rows);
   const list = Array.isArray(found) ? found : found === undefined || found === null ? [] : [found];
   const rows = list.slice(0, MAX_ROWS).map((row) => Object.fromEntries(Object.entries(shape.columns).map(([name, at]) => [name, toCell(readPath(row, at))])));
-  return list.length > MAX_ROWS ? { rows, cut: true } : { rows };
+  const ordered = draw ? inTimeOrder(draw, rows) : rows;
+  return list.length > MAX_ROWS ? { rows: ordered, cut: true } : { rows: ordered };
 }
 
 /** A connection as an agent sees it: no key, and what to write queries in. */
@@ -91,18 +97,22 @@ export interface AgentConnection {
   id: string; name: string; vendor: string; vendorName: string; origin: string; language: Vendor['language'];
   /** Words that a query can use as `$word`. */
   words: string[];
-  examples: { title: string; query: string; rows: string; columns: Record<string, string> }[];
+  /** `readyMade` is the name to add one by. */
+  examples: { readyMade: string; title: string; query: string; rows: string; columns: Record<string, string> }[];
 }
 export interface AgentWidget { widget: Widget; result: WidgetResult }
 
 export interface DashboardOptions { home?: string; send?: SendRequest; now?: () => number; env?: NodeJS.ProcessEnv }
 
 export class Dashboards {
-  private readonly home: string;
+  /** Everything of this computer: connections, permissions, vendors, and the app's own dashboards. */
+  readonly home: string;
   private readonly send: SendRequest;
   private readonly now: () => number;
   private readonly env: NodeJS.ProcessEnv;
   private readonly answers = new Map<string, Remembered>();
+  /** Connections whose vendor allows no more requests until then. All widgets on one share its limit. */
+  private readonly paused = new Map<string, number>();
   private writing: Promise<unknown> = Promise.resolve();
 
   constructor(options: DashboardOptions = {}) {
@@ -117,6 +127,11 @@ export class Dashboards {
   async vendors(): Promise<{ vendors: Vendor[]; broken: { file: string; message: string }[] }> {
     const { vendors, broken } = await this.loadVendors();
     return { vendors: [...vendors.values()].map((v) => v.view).sort((a, b) => a.name.localeCompare(b.name)), broken };
+  }
+
+  /** The vendors that the given projects already use. Reads file names and Git addresses on this computer, and asks no vendor. */
+  async found(projects: string[]): Promise<FoundSource[]> {
+    return findSources([...(await this.loadVendors()).vendors.values()].map((v) => v.description), projects);
   }
 
   /** Adds or changes one of the person's own vendors. Connections made for the earlier description stop until they connect again. */
@@ -137,13 +152,13 @@ export class Dashboards {
   /** Tries what the person filled in with the vendor's test query. Saves nothing. */
   async testConnection(input: unknown): Promise<QueryPreview> {
     const { connection, vendor, test: query } = await this.readInput(input);
-    return this.once(vendor, connection, query, 3, { rows: '', columns: {} });
+    return shown(await this.once(vendor, connection, query, 3, { rows: '', columns: {} }));
   }
 
   /** Tests, and saves only when the test went well. */
   async saveConnection(input: unknown): Promise<{ connection: Connection | null; test: QueryPreview }> {
     const { connection, vendor, test: query } = await this.readInput(input);
-    const test = await this.once(vendor, connection, query, 3, { rows: '', columns: {} });
+    const test = shown(await this.once(vendor, connection, query, 3, { rows: '', columns: {} }));
     if (test.problem) return { connection: null, test };
     await this.oneAtATime(async () => {
       const others = (await this.readConnections()).filter((c) => c.id !== connection.id);
@@ -168,8 +183,8 @@ export class Dashboards {
     await this.oneAtATime(async () => {
       if (on) this.mayWriteQueries(await this.usableConnection(connection));
       const permissions = await this.readPermissions();
-      const others = agentsOf(permissions, workspace).filter((id) => id !== connection);
-      permissions.agents[path.resolve(workspace)] = on ? [...others, connection] : others;
+      const others = this.agentsOf(permissions, workspace).filter((id) => id !== connection);
+      permissions.agents[this.agentsKey(workspace)] = on ? [...others, connection] : others;
       await atomicWriteJson(this.allowedPath, permissions);
     });
   }
@@ -177,7 +192,7 @@ export class Dashboards {
   /** What an agent can read here, and how many connections it could ask the person for. */
   async forAgents(workspace: string): Promise<{ connections: AgentConnection[]; notShared: { name: string; vendor: string }[] }> {
     const [{ vendors }, saved, permissions] = await Promise.all([this.loadVendors(), this.connections(), this.readPermissions()]);
-    const may = agentsOf(permissions, workspace);
+    const may = this.agentsOf(permissions, workspace);
     const usable = saved.filter((c) => !c.outdated);
     return {
       connections: usable.filter((c) => may.includes(c.id)).map((c) => {
@@ -185,7 +200,7 @@ export class Dashboards {
         return {
           id: c.id, name: c.name, vendor: c.vendor, vendorName: view.name, origin: c.origin, language: view.language,
           words: [...(view.language === 'path' ? view.fields.map((f) => f.id) : []), ...(view.language === 'graphql' ? [] : ['since', 'until', 'since_ms', 'until_ms'])],
-          examples: view.starters.map((s) => ({ title: s.title, query: s.query, rows: s.shape.rows, columns: s.shape.columns })),
+          examples: view.starters.map((s) => ({ readyMade: s.id, title: s.title, query: s.query, rows: s.shape.rows, columns: s.shape.columns })),
         };
       }),
       notShared: usable.filter((c) => !may.includes(c.id)).map((c) => ({ name: c.name, vendor: c.vendor })),
@@ -196,9 +211,14 @@ export class Dashboards {
   async agentQuery(workspace: string, connectionId: string, query: string, range: DashboardRange, shape?: WidgetShape): Promise<QueryPreview> {
     const { vendor, connection } = await this.agentConnection(workspace, connectionId);
     const result = await this.once(vendor, connection, query, range, shape ?? { rows: '', columns: {} }, AGENT_SAMPLE);
-    if (!shape) return { ...result, rows: null };
+    if (!shape) {
+      const suggested = result.problem ? undefined : suggestShape(result.data);
+      const { data: _data, ...said } = result;
+      return { ...said, rows: null, ...(suggested ? { suggested } : {}) };
+    }
+    const { data: _data, ...rest } = result;
     const cut = result.cut || (result.rows?.length ?? 0) > AGENT_ROWS;
-    return { ...result, rows: result.rows?.slice(0, AGENT_ROWS) ?? null, ...(cut ? { cut } : {}), sample: result.rows?.length ? null : result.sample };
+    return { ...rest, rows: result.rows?.slice(0, AGENT_ROWS) ?? null, ...(cut ? { cut } : {}), sample: result.rows?.length ? null : result.sample };
   }
 
   /** An agent adds or changes a widget. Its query is tried first, so that no broken widget lands on the person's dashboard. */
@@ -206,7 +226,7 @@ export class Dashboards {
     const { vendor, connection } = await this.agentConnection(workspace, connectionId);
     const content = await this.checkWidget({ ...value, vendor: vendor.view.id });
     if (id !== undefined) await this.readWidget(workspace, id);
-    const { sample: _sample, ...tried } = await this.once(vendor, connection, content.query, 24, content.shape);
+    const { sample: _sample, data: _data, ...tried } = await this.once(vendor, connection, content.query, 24, content.shape, 4000, content.draw);
     if (tried.problem) throw new DashboardError(`Nothing was saved. ${tried.problem.message}`);
     if (tried.rows?.length && tried.rows.every((row) => Object.values(row).every((cell) => cell === null))) {
       throw new DashboardError('Nothing was saved. The columns found nothing in the answer: check "rows" and "columns" with dashboard_query.');
@@ -214,7 +234,7 @@ export class Dashboards {
     const widget = await this.saveWidget(workspace, content, id);
     await this.oneAtATime(async () => {
       const permissions = await this.readPermissions();
-      if (!agentsOf(permissions, workspace).includes(connectionId)) return;
+      if (!this.agentsOf(permissions, workspace).includes(connectionId)) return;
       permissions.allowed[allowedKey(workspace, widget.id)] = { digest: widgetDigest(vendor, widget), connection: connectionId, at: new Date(this.now()).toISOString(), agent: true };
       await atomicWriteJson(this.allowedPath, permissions);
     });
@@ -224,7 +244,7 @@ export class Dashboards {
   /** The widgets with their numbers. A widget on a connection that is not shared with agents says so instead. */
   async agentWidgets(workspace: string, range: DashboardRange, only?: string): Promise<AgentWidget[]> {
     const [{ widgets }, permissions] = await Promise.all([this.view(workspace), this.readPermissions()]);
-    const may = agentsOf(permissions, workspace);
+    const may = this.agentsOf(permissions, workspace);
     if (only !== undefined && !widgets.some((w) => w.widget.id === only)) throw new DashboardError('That widget is gone.', 'missing');
     return Promise.all(widgets.filter((w) => only === undefined || w.widget.id === only).map(async ({ widget, allowed, connection }) => {
       if (!connection || !may.includes(connection)) return { widget, result: problem('not-allowed', 'The person has not let agents read with this connection.') };
@@ -239,13 +259,13 @@ export class Dashboards {
   async view(workspace: string): Promise<DashboardView> {
     const folder = await this.widgetFolder(workspace);
     const [{ vendors }, connections, permissions, names] = await Promise.all([this.loadVendors(), this.connections(), this.readPermissions(), listJson(folder)]);
-    const view: DashboardView = { widgets: [], agents: agentsOf(permissions, workspace), broken: [] };
+    const view: DashboardView = { widgets: [], agents: this.agentsOf(permissions, workspace), broken: [] };
     for (const name of names) {
       try {
         const widget = await this.readWidget(workspace, name.slice(0, -'.json'.length));
         const digest = widgetDigest(vendors.get(widget.vendor), widget);
         const mine = connections.filter((c) => c.vendor === widget.vendor && !c.outdated);
-        const given = standing(permissions, workspace, widget.id);
+        const given = this.standing(permissions, workspace, widget.id);
         const usable = given?.digest === digest && mine.some((c) => c.id === given.connection);
         view.widgets.push({ widget, digest, allowed: usable, connection: usable ? given.connection : mine.length === 1 ? mine[0]!.id : null });
       } catch (error) { view.broken.push({ file: `dashboard/widgets/${name}`, message: whatIsWrong(error) }); }
@@ -262,6 +282,42 @@ export class Dashboards {
       const chosen = id === undefined ? (used.includes(`${slug}.json`) ? `${slug}-${randomUUID().slice(0, 8)}` : slug) : this.widgetId(id);
       await atomicWriteJson(path.join(folder, `${chosen}.json`), content);
       return { ...content, id: chosen };
+    });
+  }
+
+  /** The person picks ready-made widgets of a source they connected. What each one reads comes with the vendor's description. */
+  async addStarters(root: string, connectionId: string, only?: string[]): Promise<Widget[]> {
+    const { vendor } = await this.usableConnection(connectionId);
+    const made: Widget[] = [];
+    for (const starter of this.starters(vendor, only)) {
+      const widget = await this.saveWidget(root, starter);
+      await this.allow(root, widget.id, widgetDigest(vendor, widget), connectionId);
+      made.push(widget);
+    }
+    return made;
+  }
+
+  /** The same for an agent, which may only do it with a connection it can read with. */
+  async agentAddStarters(root: string, connectionId: string, only: string[]): Promise<AgentWidget[]> {
+    const { vendor } = await this.agentConnection(root, connectionId);
+    const made: AgentWidget[] = [];
+    for (const { vendor: _vendor, ...starter } of this.starters(vendor, only)) made.push(await this.agentSaveWidget(root, connectionId, starter));
+    return made;
+  }
+
+  private starters(vendor: LoadedVendor, only?: string[]): WidgetContent[] {
+    const { starters, name, id } = vendor.view;
+    const missing = only?.find((wanted) => !starters.some((s) => s.id === wanted));
+    if (missing !== undefined) throw new DashboardError(`${name} has no ready-made widget "${missing}". It has: ${starters.map((s) => s.id).join(', ') || 'none'}.`);
+    return starters.filter((s) => !only || only.includes(s.id)).map(({ id: _id, description: _description, ...content }) => ({ ...content, vendor: id }));
+  }
+
+  /** Forgets every permission for the widgets of a dashboard that is gone. */
+  async forget(root: string): Promise<void> {
+    await this.oneAtATime(async () => {
+      const permissions = await this.readPermissions();
+      for (const key of Object.keys(permissions.allowed)) if (key.startsWith(allowedKey(root, ''))) delete permissions.allowed[key];
+      await atomicWriteJson(this.allowedPath, permissions);
     });
   }
 
@@ -294,7 +350,7 @@ export class Dashboards {
     const vendor = (await this.loadVendors()).vendors.get(content.vendor)!;
     const connection = (await this.readConnections()).find((c) => c.id === connectionId && c.vendor === content.vendor);
     if (!connection || connection.vendorDigest !== vendor.view.digest) return { ...problem('not-connected', `Connect ${vendor.view.name} first.`), sample: null };
-    return this.once(vendor, connection, content.query, range, content.shape);
+    return shown(await this.once(vendor, connection, content.query, range, content.shape, 4000, content.draw));
   }
 
   /** A widget's answer: a kept one while it is fresh, else a new one. Widgets with the same query share it. `fresh` is the person's Refresh. */
@@ -310,7 +366,7 @@ export class Dashboards {
     if (!vendor) return problem('no-vendor', `This computer has no description of "${widget.vendor}".`);
     const mine = connections.filter((c) => c.vendor === widget.vendor && c.vendorDigest === vendor.view.digest);
     if (!mine.length) return problem('not-connected', `Connect your own ${vendor.view.name} to see this widget.`);
-    const given = standing(permissions, workspace, id);
+    const given = this.standing(permissions, workspace, id);
     const connection = mine.find((c) => c.id === given?.connection);
     if (!given || !connection || given.digest !== widgetDigest(vendor, widget)) return problem('not-allowed', 'Look at what this widget reads, and allow it.');
 
@@ -318,20 +374,43 @@ export class Dashboards {
     const kept: Remembered = this.answers.get(key) ?? { nextAt: 0 };
     this.answers.delete(key);
     this.answers.set(key, kept);
-    for (const [old, entry] of this.answers) { if (this.answers.size <= KEPT_ANSWERS) break; if (!entry.running) this.answers.delete(old); }
     // After "too many requests" a Refresh waits too: asking again only makes the wait longer.
     const due = this.now() >= kept.nextAt || (fresh && kept.problem?.kind !== 'limited');
     if (due || kept.running) {
       kept.running ??= this.refresh(kept, vendor, connection, widget, range).finally(() => { kept.running = undefined; });
       await kept.running;
     }
+    this.forgetOldest(kept);
     return {
-      ...(kept.answer ? { ...shapeRows(kept.answer.data, widget.shape), at: new Date(kept.answer.at).toISOString() } : { rows: null, at: null }),
+      ...(kept.answer ? { ...shapeRows(kept.answer.data, widget.shape, widget.draw), at: new Date(kept.answer.at).toISOString() } : { rows: null, at: null }),
       ...(kept.problem ? { problem: kept.problem } : {}),
     };
   }
 
   // ---- Inside
+
+  private forgetOldest(keep: Remembered): void {
+    let size = 0;
+    for (const { answer } of this.answers.values()) size += answer?.size ?? 0;
+    for (const [key, entry] of this.answers) {
+      if (this.answers.size <= KEPT_ANSWERS && size <= KEPT_SIZE) break;
+      if (entry.running || entry === keep) continue;
+      size -= entry.answer?.size ?? 0;
+      this.answers.delete(key);
+    }
+  }
+
+  /** The app's own dashboards share one switch for each connection. A workspace has its own. */
+  private agentsKey(root: string): string {
+    const at = path.resolve(root), boards = path.join(this.home, 'boards');
+    return path.dirname(at) === boards ? boards : at;
+  }
+  private agentsOf(permissions: Permissions, root: string): string[] { return permissions.agents[this.agentsKey(root)] ?? []; }
+  /** The permission for a widget's query. One that an agent's query got ends when the person stops the agents. */
+  private standing(permissions: Permissions, root: string, id: string): Permissions['allowed'][string] | undefined {
+    const given = permissions.allowed[allowedKey(root, id)];
+    return given?.agent && !this.agentsOf(permissions, root).includes(given.connection) ? undefined : given;
+  }
 
   private async usableConnection(id: string): Promise<{ vendor: LoadedVendor; connection: SavedConnection }> {
     const [{ vendors }, saved] = await Promise.all([this.loadVendors(), this.readConnections()]);
@@ -349,7 +428,7 @@ export class Dashboards {
   }
 
   private async agentConnection(workspace: string, id: string): Promise<{ vendor: LoadedVendor; connection: SavedConnection }> {
-    if (!agentsOf(await this.readPermissions(), workspace).includes(id)) {
+    if (!this.agentsOf(await this.readPermissions(), workspace).includes(id)) {
       throw new DashboardError('The person has not let agents in this workspace read with that connection. Ask them to switch it on under Insights, Data connections.');
     }
     const found = await this.usableConnection(id);
@@ -361,7 +440,7 @@ export class Dashboards {
     const outcome = await this.ask(vendor, connection, widget.query, range);
     const now = this.now();
     if ('data' in outcome) {
-      kept.answer = { data: outcome.data, at: now };
+      kept.answer = { data: outcome.data, at: now, size: outcome.size };
       kept.problem = undefined;
       kept.nextAt = now + widget.everyMinutes * 60_000;
       return;
@@ -371,13 +450,15 @@ export class Dashboards {
     kept.problem = { kind: outcome.kind, message: outcome.message, retryAt: new Date(kept.nextAt).toISOString() };
   }
 
-  private async once(vendor: LoadedVendor, connection: SavedConnection, query: string, range: DashboardRange, shape: WidgetShape, sample = 4000): Promise<QueryPreview> {
+  private async once(vendor: LoadedVendor, connection: SavedConnection, query: string, range: DashboardRange, shape: WidgetShape, sample = 4000, draw?: WidgetDrawing): Promise<QueryPreview & { data?: unknown }> {
     const outcome = await this.ask(vendor, connection, query, range);
     if (!('data' in outcome)) return { ...problem(outcome.kind, outcome.message), sample: null };
-    return { ...shapeRows(outcome.data, shape), at: new Date(this.now()).toISOString(), sample: (JSON.stringify(outcome.data, null, 2) ?? '').slice(0, sample) };
+    return { data: outcome.data, ...shapeRows(outcome.data, shape, draw), at: new Date(this.now()).toISOString(), sample: (JSON.stringify(outcome.data, null, 2) ?? '').slice(0, sample) };
   }
 
-  private async ask(vendor: LoadedVendor, connection: SavedConnection, query: string, hours: DashboardRange): Promise<{ data: unknown } | { kind: DashboardProblem; message: string; waitMs?: number }> {
+  private async ask(vendor: LoadedVendor, connection: SavedConnection, query: string, hours: DashboardRange): Promise<{ data: unknown; size: number } | { kind: DashboardProblem; message: string; waitMs?: number }> {
+    const wait = (this.paused.get(connection.stamp) ?? 0) - this.now();
+    if (wait > 0) return { kind: 'limited', message: `${vendor.view.name} allows no more requests for now.`, waitMs: wait };
     const { signIn } = vendor.description;
     const headers: Record<string, string> = {};
     const key = connection.key.from === 'saved' ? connection.key.value : connection.key.from === 'env' ? this.env[connection.key.name]?.trim() : undefined;
@@ -400,7 +481,9 @@ export class Dashboards {
     }
     const { status, headers: got } = answer;
     if (status === 429 || (status === 403 && (got['x-ratelimit-remaining'] === '0' || got['retry-after']))) {
-      return { kind: 'limited', message: `${vendor.view.name} allows no more requests for now.`, waitMs: this.waitFor(got) };
+      const waitMs = this.waitFor(got);
+      this.paused.set(connection.stamp, this.now() + Math.min(Math.max(waitMs ?? 60_000, 60_000), 24 * 3_600_000));
+      return { kind: 'limited', message: `${vendor.view.name} allows no more requests for now.`, waitMs };
     }
     let data: unknown;
     let readable = true;
@@ -413,7 +496,7 @@ export class Dashboards {
     if (!readable) return { kind: 'vendor-error', message: `${vendor.view.name} did not answer with JSON.` };
     const errors = vendor.description.errorsAt ? readPath(data, vendor.description.errorsAt) : undefined;
     if (Array.isArray(errors) ? errors.length : errors) return { kind: 'vendor-error', message: clean(`${vendor.view.name} could not answer the query. ${said ?? ''}`) };
-    return { data };
+    return { data, size: answer.text.length };
   }
 
   private waitFor(headers: VendorAnswer['headers']): number | undefined {
@@ -514,7 +597,7 @@ export class Dashboards {
     try { return await read(); } catch (error) { throw new DashboardError(whatIsWrong(error)); }
   }
   /** Also across programs: an agent's tools run beside the app and write the same files. */
-  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  oneAtATime<T>(work: () => Promise<T>): Promise<T> {
     const locked = async () => {
       const release = await acquireLock(path.join(this.home, 'write.lock'), { staleMs: 30_000, timeoutMs: 10_000, timeoutMessage: 'Your dashboard settings are being saved elsewhere. Try again.' });
       try { return await work(); } finally { await release(); }
@@ -528,12 +611,8 @@ export class Dashboards {
 /** What the person allows: this query, sent the way this description says. How it is drawn is not part of it. */
 const widgetDigest = (vendor: LoadedVendor | undefined, widget: Widget): string => sha256([vendor?.view.digest ?? null, widget.vendor, widget.query]);
 const allowedKey = (workspace: string, id: string): string => `${path.resolve(workspace)}\n${id}`;
-const agentsOf = (permissions: Permissions, workspace: string): string[] => permissions.agents[path.resolve(workspace)] ?? [];
-/** The permission for a widget's query. One that an agent's query got ends when the person stops the agents. */
-function standing(permissions: Permissions, workspace: string, id: string): Permissions['allowed'][string] | undefined {
-  const given = permissions.allowed[allowedKey(workspace, id)];
-  return given?.agent && !agentsOf(permissions, workspace).includes(given.connection) ? undefined : given;
-}
+/** Without the whole answer, which is only for working out a suggestion. */
+const shown = ({ data: _data, ...preview }: QueryPreview & { data?: unknown }): QueryPreview => preview;
 const problem = (kind: DashboardProblem, message: string): WidgetResult => ({ rows: null, at: null, problem: { kind, message } });
 
 /** The first message in an error answer, in the few places vendors put it. */

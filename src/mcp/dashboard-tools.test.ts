@@ -4,16 +4,19 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Boards } from '../core/dashboard/boards.js';
 import { Dashboards } from '../core/dashboard/index.js';
 import * as workspace from '../core/workspace/workspace.js';
 import { findTool, ROLE_TOOL_PERMISSIONS, type ToolContext } from './tools.js';
 
+// The tools keep one set of dashboards for each process, so every test here uses the same home.
+const home = path.join(os.tmpdir(), `cs-dash-tools-home-${process.pid}`);
 let root: string; let work: string; let server: http.Server; let origin: string;
 
 beforeEach(async () => {
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cs-dash-tools-')));
   work = path.join(root, 'work'); await fs.mkdir(work);
-  vi.stubEnv('CONTEXTSPACE_HOME', path.join(root, 'home'));
+  vi.stubEnv('CONTEXTSPACE_HOME', home);
   vi.spyOn(workspace, 'loadFeatureConfig').mockResolvedValue({ id: 'w' } as never);
   vi.spyOn(workspace, 'findWorkspaceRoot').mockResolvedValue(work);
   server = http.createServer((_request, response) => response.end(JSON.stringify({ days: [{ day: 'Mon', downloads: 4 }, { day: 'Tue', downloads: 9 }] })));
@@ -24,6 +27,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs();
   await new Promise((done) => server.close(done));
   await fs.rm(root, { recursive: true, force: true });
+  await fs.rm(home, { recursive: true, force: true });
 });
 
 async function call(name: string, args: Record<string, unknown>) {
@@ -65,4 +69,25 @@ it('changes nothing in an archived workspace, and read-only agents can read', as
     expect(ROLE_TOOL_PERMISSIONS[role]).toEqual(expect.arrayContaining(['dashboard_read', 'dashboard_query']));
     expect(ROLE_TOOL_PERMISSIONS[role]).not.toContain('dashboard_save_widget');
   }
+});
+
+it('sets up a dashboard of the whole app: asks for the source, confirms a suggested chart, and reads it back in one line', async () => {
+  const person = new Boards(new Dashboards());
+  const { id: dashboard } = await person.create('Shop');
+  expect((await call('dashboard_read', { dashboard: 'nothing' })).text).toContain('no dashboard');
+  expect((await call('dashboard_read', { dashboard })).body).toMatchObject({ dashboard: { name: 'Shop' }, next: expect.stringContaining('dashboard_ask_source') });
+  expect((await call('dashboard_ask_source', { dashboard, why: 'Downloads per day' })).text).toContain('either');
+  const asked = await call('dashboard_ask_source', { dashboard, why: 'Downloads per day', vendor: 'web-address' });
+  expect(asked.body.message).toContain('end your turn');
+
+  const [request] = (await person.view(dashboard)).requests;
+  const { connection } = await person.answerRequest(request!.id, { name: 'Site', origin, fields: {}, key: { from: 'none' }, allowPrivate: true, test: '/stats' }, true);
+  const { suggested } = (await call('dashboard_query', { dashboard, connection: connection!.id, query: '/stats' })).body;
+  expect(suggested).toEqual({ rows: 'days', columns: { day: 'day', downloads: 'downloads' }, draw: { kind: 'bars', label: 'day', value: 'downloads' } });
+  await call('dashboard_save_widget', { dashboard, connection: connection!.id, title: 'Downloads', about: 'Per day.', query: '/stats', ...suggested });
+  const read = (await call('dashboard_read', { dashboard })).body;
+  expect(read.widgets).toEqual([expect.objectContaining({ id: 'downloads', says: 'Tue is 69% of what is shown', rows: 2 })]);
+  expect(JSON.stringify(read.widgets)).not.toContain('Mon');
+  expect((await call('dashboard_read', { dashboard, widget: 'downloads' })).body.widgets[0].result.rows).toHaveLength(2);
+  expect((await call('dashboard_read', {})).body.widgets).toEqual([]);
 });

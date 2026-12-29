@@ -44,7 +44,13 @@ possible secret.
 When you let the agents in a workspace read with a dashboard connection, they can
 query that vendor without asking each time. They never get the key and can only
 read, but what they read goes to the AI company behind them. Switch it off under
-Insights, Data connections.
+Insights, Data connections. The dashboards of the whole app share one such switch
+for the agents of all workspaces, under Dashboards, Sources.
+
+While the app runs, it reads each allowed number on those dashboards once a day,
+also when no dashboard is open, and keeps that one number in
+`<brand-home>/dashboard/boards/`. To suggest sources it looks at file names in the
+main folder of your projects and at their Git addresses. That stays on this computer.
 
 For the CLI, capture a sanitized candidate, read the entire `content` in the JSON
 preview, and use its `digest` to confirm that exact captured report:

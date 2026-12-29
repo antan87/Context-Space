@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
-import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
+import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, PanelsTopLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, Tooltip, TooltipPopup, TooltipTrigger, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
 import { AllWork } from './AllWork.js';
@@ -338,6 +338,12 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         reveal(id);
         navigate(chatPath(id));
       }} />
+    <Tooltip>
+      <TooltipTrigger render={<Link to="/dashboards" aria-label="Dashboards" aria-current={pathname.startsWith('/dashboards') ? 'page' : undefined}
+        onClick={() => { setSheet(false); leaveForGlobalDestination(); }}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary max-sm:hidden"><PanelsTopLeft size={16} /></Link>} />
+      <TooltipPopup>Dashboards</TooltipPopup>
+    </Tooltip>
     <UsageMenu />
     <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
       onNavigate={global => {

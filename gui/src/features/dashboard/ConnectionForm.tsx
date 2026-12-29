@@ -12,11 +12,13 @@ interface Props {
   base: string;
   /** Agents in this workspace may already read with it. */
   shared: boolean;
+  /** Who may read with it when the switch is on. */
+  readers?: string;
   onBack: () => void;
   onConnected: (connection: Connection, path?: string) => void;
 }
 
-export function ConnectionForm({ vendor, existing, base, shared, onBack, onConnected }: Props) {
+export function ConnectionForm({ vendor, existing, base, shared, readers = 'Agents in this workspace', onBack, onConnected }: Props) {
   const { addresses, signIn } = vendor;
   const [origin, setOrigin] = useState(existing?.origin ?? addresses[0]?.origin ?? '');
   const [mode, setMode] = useState(
@@ -183,7 +185,7 @@ export function ConnectionForm({ vendor, existing, base, shared, onBack, onConne
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" name="agents" defaultChecked={existing ? shared : true} />
             <span>
-              Agents in this workspace may read with it
+              {readers} may read with it
               <span className="block text-xs text-muted-foreground">
                 They can build charts and answer questions without asking you each time. They never see the key and cannot change
                 anything at {vendor.name}. What they read goes to the AI company behind them.

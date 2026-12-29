@@ -51,6 +51,15 @@
     }
   },
   "errorsAt": "errors",
+  "foundBy": {
+    "files": [
+      "newrelic.js",
+      "newrelic.cjs",
+      "newrelic.ini",
+      "newrelic.yml",
+      "newrelic.config"
+    ]
+  },
   "test": "SELECT count(*) FROM Transaction SINCE 5 minutes ago",
   "starters": [
     {

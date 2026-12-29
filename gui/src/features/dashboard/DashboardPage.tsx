@@ -448,7 +448,7 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
           >
             {DASHBOARD_RANGES.map((hours) => (
               <option value={hours} key={hours}>
-                {hours === 168 ? 'Last 7 days' : 'Last ' + hours + ' hours'}
+                {hours > 24 ? 'Last ' + hours / 24 + ' days' : 'Last ' + hours + ' hours'}
               </option>
             ))}
           </select>

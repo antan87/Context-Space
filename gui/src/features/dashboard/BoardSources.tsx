@@ -1,0 +1,96 @@
+import { useState } from 'react';
+import { CodeXml, Pencil, Plus, Unplug } from 'lucide-react';
+import type { BoardView, Connection, Vendor, WidgetStarter } from '../../../../src/shared/dashboard.js';
+import { Button, IconButton, Sheet, SheetPopup, SheetTitle, Switch } from '../../design/index.js';
+import { boardApi, boardPath } from './boardData.js';
+import { ConnectionForm } from './ConnectionForm.js';
+import { QuickConnect } from './QuickConnect.js';
+
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  board: BoardView | undefined;
+  vendors: Vendor[];
+  connections: Connection[];
+  /** Something was saved. */
+  onChanged: () => Promise<unknown>;
+  /** Gives the dashboard to work on, and makes one when there is none yet. */
+  needBoard: () => Promise<string>;
+  onAdd: (connection: Connection, starter: WidgetStarter) => void;
+  onWrite: (vendor: Vendor, connection: Connection) => void;
+}
+
+/** Where the data comes from: connect once, use on every dashboard. */
+export function BoardSources({ open, onOpenChange, board, vendors, connections, onChanged, needBoard, onAdd, onWrite }: Props) {
+  const [form, setForm] = useState<{ vendor: Vendor; existing?: Connection } | null>(null);
+  const [error, setError] = useState('');
+  const agents = board?.agents ?? [];
+  const run = async (action: () => Promise<unknown>) => {
+    setError('');
+    try { await action(); await onChanged(); } catch (failure) { setError((failure as Error).message); }
+  };
+  const done = () => { setForm(null); void onChanged(); };
+  return (
+    <Sheet open={open} onOpenChange={(next) => { if (!next) setForm(null); onOpenChange(next); }}>
+      <SheetPopup side="right" className="w-[min(440px,100vw)] max-w-none">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+          <div className={form ? 'sr-only' : 'pr-8'}>
+            <SheetTitle className="text-base">Sources</SheetTitle>
+            <p className="text-xs text-muted-foreground">Connect once, use on every dashboard. Agents of all workspaces can read a source that is switched on.</p>
+          </div>
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          {form?.existing && board ? (
+            <ConnectionForm vendor={form.vendor} existing={form.existing} base={boardPath(board.id)} shared={agents.includes(form.existing.id)} readers="Agents" onBack={() => setForm(null)} onConnected={done} />
+          ) : form ? (
+            <QuickConnect
+              vendor={form.vendor} title={'Connect ' + form.vendor.name} forAgents={false} connect={(input) => boardApi.connect(input)} onCancel={() => setForm(null)}
+              onConnected={(connection, may) => void run(async () => { if (may) await boardApi.agents(await needBoard(), connection.id, true); setForm(null); })}
+            />
+          ) : vendors.map((vendor) => {
+            const mine = connections.filter((connection) => connection.vendor === vendor.id);
+            return (
+              <section key={vendor.id} aria-label={vendor.name} className="border-t pt-3">
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-[13px] font-medium">{vendor.name}</h3>
+                    {!mine.length && <p className="text-xs text-muted-foreground">{vendor.description}</p>}
+                  </div>
+                  <IconButton label={(mine.length ? 'Connect another ' : 'Connect ') + vendor.name} icon={<Plus />} onClick={() => setForm({ vendor })} />
+                </div>
+                {mine.map((connection) => (
+                  <div key={connection.id} className="mt-2 rounded-md border">
+                    <div className="flex items-center gap-1 px-3 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[13px]" title={connection.origin}>{connection.name}</span>
+                      <IconButton label={'Edit ' + connection.name} icon={<Pencil />} onClick={() => setForm({ vendor, existing: connection })} />
+                      <IconButton label={'Disconnect ' + connection.name} icon={<Unplug />} onClick={() => {
+                        if (window.confirm(`Disconnect ${connection.name} for all dashboards and workspaces? Widgets stay, but stop reading.`)) void run(() => boardApi.disconnect(connection.id));
+                      }} />
+                    </div>
+                    {connection.outdated ? (
+                      <p className="border-t px-3 py-2 text-xs text-warning-foreground">This source changed. Edit it to connect again.</p>
+                    ) : (
+                      <>
+                        {vendor.agentsMayRead && (
+                          <label className="flex items-center gap-2 border-t px-3 py-2 text-xs">
+                            <span className="flex-1">Agents may read it</span>
+                            <Switch checked={agents.includes(connection.id)} aria-label={'Agents may read ' + connection.name} onCheckedChange={(on) => void run(async () => boardApi.agents(await needBoard(), connection.id, on))} />
+                          </label>
+                        )}
+                        <div className="flex flex-wrap gap-1 border-t p-1.5">
+                          {vendor.starters.map((starter) => (
+                            <Button key={starter.id} size="sm" variant="ghost" title={starter.description} onClick={() => onAdd(connection, starter)}><Plus /> {starter.title}</Button>
+                          ))}
+                          <Button size="sm" variant="ghost" onClick={() => onWrite(vendor, connection)}><CodeXml /> Write your own</Button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </section>
+            );
+          })}
+        </div>
+      </SheetPopup>
+    </Sheet>
+  );
+}

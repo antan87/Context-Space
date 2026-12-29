@@ -6,12 +6,11 @@ import { drawWithCode } from './drawWithCode.js';
 const COLORS = { text: '--foreground', muted: '--muted-foreground', accent: '--primary', line: '--border', good: '--success', bad: '--destructive' } as const;
 
 /** A widget that its own code draws. */
-export function CodeChart({ code, rows, title, compact }: { code: string; rows: WidgetRow[]; title: string; compact?: boolean }) {
+export function CodeChart({ code, rows, title, compact, height = compact ? 160 : 260 }: { code: string; rows: WidgetRow[]; title: string; compact?: boolean; height?: number }) {
   const theme = JSON.stringify(useTheme());
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [drawn, setDrawn] = useState<{ svg?: string; error?: string }>({});
-  const height = compact ? 160 : 260;
   useEffect(() => {
     // In steps, so that dragging the edge of the panel does not draw it again for every pixel.
     const observer = new ResizeObserver(([entry]) => setWidth(Math.max(200, Math.round(entry.contentRect.width / 40) * 40)));

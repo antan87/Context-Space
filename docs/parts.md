@@ -47,7 +47,7 @@ something from a later part, move the piece you need to an earlier one, or let t
 | `sessions` | Earlier AI sessions on this computer |
 | `app` | The installed app: updates, the desktop app, the tools it puts in a workspace, and its measurements |
 | `health` | `ctxspace doctor`, the problem report, the list of what is stored where, and backups |
-| `dashboard` | Connections to vendors, a workspace's widgets, and running their queries. Vendors are files in `resources/vendors` |
+| `dashboard` | Connections to vendors, the widgets of a workspace and of the app's own dashboards, and running their queries. Vendors are files in `resources/vendors` |
 | `forges` | Azure DevOps |
 | `ports` `adapters` `plugins` | Where files are kept, and plugins that change that |
 

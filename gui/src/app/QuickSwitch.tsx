@@ -124,6 +124,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
       title: 'Session history', detail: 'Browse transcripts, usage and CLI resume', route: workspaceMenuPath(workspaceId, 'sessions'),
     }] : []),
     ...exactFirst(targets, query),
+    { title: 'Dashboards', detail: 'Numbers from your own sources', route: '/dashboards' },
     { title: 'Projects', detail: 'Manage repositories', route: '/projects' },
     { title: 'Workrooms', detail: 'Collaborate with your team', route: '/workrooms' },
     { title: 'Skills & agents', detail: 'Assistant instructions', route: '/skills' },

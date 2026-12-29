@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chartValues } from './widget.js';
-import { compileFormula, fieldExpression } from './formula.js';
+import { compileFormula, fieldExpression } from '../../../../src/shared/dashboard-formula.js';
 
 describe('widget expressions', () => {
   it('evaluates a formula across different rows, respecting precedence and grouping', () => {

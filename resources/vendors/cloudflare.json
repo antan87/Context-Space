@@ -44,6 +44,13 @@
     }
   },
   "errorsAt": "errors",
+  "foundBy": {
+    "files": [
+      "wrangler.toml",
+      "wrangler.json",
+      "wrangler.jsonc"
+    ]
+  },
   "test": "query Workers($accountTag: string!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 1, filter: {datetime_geq: $since, datetime_leq: $until}) { sum { requests errors subrequests } dimensions { scriptName } } } } }",
   "starters": [
     {

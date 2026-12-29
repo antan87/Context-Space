@@ -320,4 +320,29 @@ describe('dashboard HTTP routes', () => {
     expect((await put({ connection: 'gone', on: true })).status).toBe(404);
     expect((await put({ connection: connection!.id })).status).toBe(400);
   });
+
+  it('serves the dashboards of the whole app with the same widget routes', async () => {
+    const ask = async (method: string, url: string, body?: unknown) => {
+      const response = await app.request(url, { method, headers: jsonHeaders(), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: response.status, body: await response.json() as any };
+    };
+    const { vendor: _vendor, ...starter } = sampleWidget;
+    await dashboards.saveVendor({ ...sampleVendor, starters: [{ ...starter, id: 'count', description: 'One' }] });
+    const { connection } = await dashboards.saveConnection({ vendor: sampleVendor.id, name: 'Mine', origin: 'https://metrics.example.test', fields: { project: 'p' }, key: { from: 'saved', value: 'secret-key' } });
+    expect(await ask('POST', '/api/dashboards', { name: ' ' })).toMatchObject({ status: 400 });
+    const made = await ask('POST', '/api/dashboards', { name: 'My shop' });
+    expect(made).toMatchObject({ status: 201, body: { id: 'my-shop' } });
+    const base = '/api/dashboards/my-shop';
+    expect(await ask('POST', `${base}/starters`, { connection: connection!.id })).toMatchObject({ status: 201, body: { widgets: [{ id: 'request-count' }] } });
+    expect(await ask('PUT', base, { name: 'Shop', layout: [{ widget: 'request-count', size: 'L' }] })).toMatchObject({ body: { name: 'Shop', layout: [{ size: 'L' }] } });
+    expect((await ask('PUT', base, { layout: [{ widget: 'x', size: 'XL' }] })).status).toBe(400);
+    expect((await ask('GET', `${base}/widgets/request-count/data?range=672`)).body.rows).toHaveLength(2);
+    expect((await ask('PUT', `${base}/agents`, { connection: connection!.id, on: true })).body).toMatchObject({ name: 'Shop', agents: [connection!.id] });
+    expect((await ask('GET', '/api/dashboards/found')).body).toEqual({ found: [] });
+    expect((await ask('POST', '/api/dashboards/requests/r-none', { agentsMayRead: true, connection: { name: 'a', origin: 'https://a.test', fields: {} } })).status).toBe(404);
+    expect((await ask('GET', '/api/dashboards')).body.boards).toEqual([{ id: 'my-shop', name: 'Shop' }]);
+    expect((await ask('DELETE', base)).body).toEqual({ deleted: true });
+    expect((await ask('GET', base)).status).toBe(404);
+    expect((await ask('GET', '/api/dashboards/..%2F..')).status).toBe(404);
+  });
 });
