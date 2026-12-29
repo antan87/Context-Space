@@ -85,12 +85,17 @@ export async function listWorkspaceFiles(root: string) {
  * and opens no file. It differs when a listed file is added, removed or changed. `scope` may be passed to spare the
  * manifest read.
  */
-export async function workspaceFilesSignature(root: string, scope?: Pick<Awaited<ReturnType<typeof workspaceFileScope>>, 'excluded'>): Promise<string> {
+export async function workspaceFilesSignature(
+  root: string,
+  scope?: Pick<Awaited<ReturnType<typeof workspaceFileScope>>, 'excluded'>,
+  onDir?: (dir: string) => void,
+): Promise<string> {
   const { excluded } = scope ?? await workspaceFileScope(root);
   const hash = createHash('sha1');
   let entries = 0;
   async function scan(dir: string, prefix: string, depth: number): Promise<void> {
     if (excluded(dir)) return;
+    onDir?.(dir);
     let children;
     try { children = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
     children.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

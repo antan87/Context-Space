@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 
 import { loadConfig } from '../core/workspace/config.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { PRIMARY_LOGS_DIR, LEGACY_LOGS_DIR } from '../utils/constants.js';
 import {
   detectAllServices,
@@ -87,6 +88,7 @@ export function registerServiceRoutes(app: Hono): void {
         return c.json({ error: 'No declared services. Add a Procfile.dev with one `name: command` line per process, or start a guessed service on its own.' }, 409);
       }
       const results = await startServices(declared, workspacePath, logDir);
+      serverEventBus.emitAppEventCoalesced('services', id, 100);
       return c.json({ success: results.every((result) => result.status === 'running'), results });
     } catch (error) {
       return errorResponse(c, error);
@@ -101,6 +103,7 @@ export function registerServiceRoutes(app: Hono): void {
       const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
 
       await stopServices(workspacePath);
+      serverEventBus.emitAppEventCoalesced('services', id, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -120,6 +123,7 @@ export function registerServiceRoutes(app: Hono): void {
 
       if (action === 'stop') {
         const stopped = await stopService(workspacePath, serviceName);
+        serverEventBus.emitAppEventCoalesced('services', id, 100);
         return c.json({ success: true, stopped });
       }
 
@@ -131,6 +135,7 @@ export function registerServiceRoutes(app: Hono): void {
       const result = action === 'restart'
         ? await restartService(service, workspacePath, logDir)
         : await startService(service, workspacePath, logDir);
+      serverEventBus.emitAppEventCoalesced('services', id, 100);
       return c.json({ success: result.status === 'running', service: result, reason: result.reason });
     } catch (error) {
       return errorResponse(c, error);
@@ -244,15 +249,20 @@ export function registerServiceRoutes(app: Hono): void {
       const detection = tools.find((t) => t.id === body.id);
       if (!detection) {
         // A recorded tool that is no longer detected can still be stopped.
-        if (action === 'stop' && await stopRecordedOrchestrator(body.id, workspacePath)) return c.json({ success: true });
+        if (action === 'stop' && await stopRecordedOrchestrator(body.id, workspacePath)) {
+          serverEventBus.emitAppEventCoalesced('services', id, 100);
+          return c.json({ success: true });
+        }
         return c.json({ error: `Unknown orchestration tool "${body.id}" in this workspace.` }, 404);
       }
 
       if (action === 'start') {
         const running = await startOrchestrator(detection, workspacePath, logDir);
+        serverEventBus.emitAppEventCoalesced('services', id, 100);
         return c.json({ success: true, orchestrator: running });
       }
       await stopOrchestrator(detection, workspacePath);
+      serverEventBus.emitAppEventCoalesced('services', id, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);

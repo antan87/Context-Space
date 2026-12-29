@@ -23,6 +23,7 @@ import { suggestWorkflow } from '../utils/workflow-advisor.js';
 import type { Conversations } from '../agent/conversations.js';
 import type { CliWork } from '../terminal/cli-work.js';
 import { assertWithin, errorResponse, resolveWorkspacePath } from './request.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 
 /** Mounted behind the server's guards. */
 export function registerWorkspaceRoutes(app: Hono, conversations: Conversations, cliTimes: readonly CliWork[] = []): void {
@@ -46,6 +47,7 @@ export function registerWorkspaceRoutes(app: Hono, conversations: Conversations,
           createdAt: feature?.createdAt,
         };
       });
+      serverEventBus.emitAppEvent('workspaces', id);
       return c.json({ success: true, deletedWorkspace });
     } catch (error) {
       return errorResponse(c, error);
@@ -74,6 +76,7 @@ export function registerWorkspaceRoutes(app: Hono, conversations: Conversations,
       const report = body.dryRun === true ? await run() : await conversations.whileClosingWorkspace(cwd, run);
       if (!report.dryRun && !report.alreadyArchived && !report.ready) return c.json({ ...report, error: report.blockers.join(' ') }, 409);
       if (report.errors.length > 0) return c.json({ ...report, error: report.errors.join(' ') }, 500);
+      if (!report.dryRun) serverEventBus.emitAppEvent('workspaces', id);
       return c.json(report);
     } catch (error) {
       return errorResponse(c, error);
@@ -87,7 +90,9 @@ export function registerWorkspaceRoutes(app: Hono, conversations: Conversations,
       const config = await loadConfig();
       const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
       if (!(await loadFeatureConfig(workspacePath))) return c.json({ error: `Workspace "${id}" not found.` }, 404);
-      return c.json(await unarchiveWorkspace(workspacePath));
+      const restored = await unarchiveWorkspace(workspacePath);
+      serverEventBus.emitAppEvent('workspaces', id);
+      return c.json(restored);
     } catch (error) {
       return errorResponse(c, error);
     }

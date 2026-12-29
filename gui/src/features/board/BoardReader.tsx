@@ -1,4 +1,4 @@
-import { type LineRange, type LineNote } from './lineNotes.js';
+import { lineNotesRefetchInterval, type LineRange, type LineNote } from './lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +26,7 @@ import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { safeCopyToClipboard, copyPictureToClipboard } from '../../lib/clipboard.js';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { cn } from '../../lib/utils.js';
 import type { DiffViewMode } from '../changes/types.js';
 import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
@@ -188,11 +189,12 @@ export function BoardReader({
   });
   const data = preview.data ?? null;
   const queryClient = useQueryClient();
+  const busConnected = useEventBusConnected();
   const lineNotes = useQuery({
     queryKey: ['line-notes', workspaceId],
     queryFn: () => apiFetch<{ notes: LineNote[] }>(`/api/workspace/${encodeURIComponent(workspaceId)}/line-notes`),
     enabled: active && !isHtml && !isVideo && !isKnowledge,
-    refetchInterval: active ? 5000 : false,
+    refetchInterval: lineNotesRefetchInterval(active && !isHtml && !isVideo && !isKnowledge, busConnected),
   });
   const notes = preview.isError ? [] : lineNotes.data?.notes?.filter(n => n.path === path && (n.repo ?? '') === (repo?.name ?? '')) ?? [];
   const askLines = useCallback((range: LineRange) => {

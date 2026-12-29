@@ -8,6 +8,7 @@ import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 import { loadConfig } from '../core/workspace/config.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { resolveWorkspaceChatLedger, readWorkspaceChatMessages } from '../utils/constants.js';
 import { latestInputRequest, type InputRequest } from '../core/questions/attention.js';
 import { type WorkroomSnapshotV1 } from '../workrooms/contracts.js';
@@ -137,6 +138,7 @@ export function registerStreamRoutes(app: Hono): void {
       };
 
       await fs.appendFile(chatFile, JSON.stringify(entry) + '\n', 'utf-8');
+      serverEventBus.notifyWorkspace(workspacePath, 'screen', id);
 
       return c.json({ success: true, entry });
     } catch (error) {

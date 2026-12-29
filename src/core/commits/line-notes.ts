@@ -9,6 +9,7 @@ import { assertNoLinkedPathComponents, atomicWriteFile } from '../../utils/fs-sa
 import { assertWorkspaceActive } from '../workspace/archive-guard.js';
 import { ensureContextSpaceGitignoreEntries } from '../workspace/contextspace-gitignore.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
+import { serverEventBus } from '../app/event-bus.js';
 
 export const LINE_NOTES_CAP = 500;
 const relative = z.string().min(1).max(4096).refine(p => !p.startsWith('/') && !p.includes('\\') && !p.split('/').some(v => v === '..' || v === '.') && !/[\x00-\x1f]/.test(p));
@@ -53,6 +54,7 @@ async function change<T>(root: string, apply: (notes: LineNote[]) => T): Promise
     // Existing workspaces predate this store: keep local notes (including recovery copies) ignored there too.
     await ensureContextSpaceGitignoreEntries(root, ['line-notes.json*']);
     await atomicWriteFile(file, JSON.stringify({ version: 1, notes }) + '\n', () => assertNoLinkedPathComponents(root, file), { renameOnly: true });
+    serverEventBus.notifyWorkspace(root, 'line-notes');
     return result;
   } finally { await release(); }
 }

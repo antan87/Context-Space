@@ -7,6 +7,7 @@ import { StartArtifactsNotice } from './features/workspace-launch/StartArtifacts
 import { ToastStack } from './app/ToastStack.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { useAppConfig } from './app/useAppConfig.js';
+import { useAppEventBus } from './lib/api/useAppEventBus.js';
 import { useAppUpdate } from './app/useAppUpdate.js';
 import { useDropArchivedTabs } from './app/useDropArchivedTabs.js';
 import { useReviewExit } from './app/useReviewExit.js';
@@ -19,11 +20,11 @@ import { BRAND_NAME, GITHUB_RELEASE_URL } from './brand.js';
 import { Spinner } from './design/index.js';
 import { ChatAttentionCards } from './features/chat/ChatAttentionCards.js';
 import { ChatDock } from './features/chat/ChatDock.js';
+import { LoadFailed } from './components/LoadFailed.js';
 import { ChatHome } from './features/chat/ChatHome.js';
 import { parseWorkspacePath } from './features/chat/chatRoute.js';
 import { floatingChatStore } from './features/chat/floatingChatStore.js';
 import { workspaceTitle } from './features/overview/workspaceTitle.js';
-import { SetupPage } from './features/setup/SetupPage.js';
 import { HOME_LABEL } from './features/workspace-shell/destinations.js';
 import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlaces.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
@@ -51,6 +52,11 @@ const SettingsPage = page(() => import('./pages/SettingsPage.js').then((m) => m.
 const SkillsPage = page(() => import('./pages/SkillsPage.js').then((m) => m.SkillsPage));
 const AgentsPage = page(() => import('./pages/AgentsPage.js').then((m) => m.AgentsPage));
 const WorkroomsPage = page(() => import('./pages/WorkroomsPage.js').then((m) => m.WorkroomsPage));
+const UsagePage = page(() => import('./pages/UsagePage.js').then((m) => m.UsagePage));
+// Seen once, on a new computer. It takes the whole window, outside the pages' Suspense.
+const SetupPage = loadWhenShown(() => import('./features/setup/SetupPage.js').then((m) => m.SetupPage), {
+  loading: pageSpinner, failed: <div className="mx-auto max-w-sm py-20"><LoadFailed /></div>,
+});
 const StartWorkPage = page(() => import('./pages/StartWorkPage.js').then((m) => m.StartWorkPage));
 // The design page: every piece and card in each state. Hidden: nothing links to it.
 const DesignPage = page(() => import('./pages/DesignPage.js').then((m) => m.DesignPage));
@@ -73,16 +79,18 @@ function AppInner() {
   const update = useAppUpdate(showToast);
   const settings = useAppConfig({ onLoaded: () => void update.refresh(), onSaved: () => void refresh() });
   const { config, configExists, configLoading } = settings;
+  const appReady = Boolean(config) && configExists && !configLoading;
+  useAppEventBus(appReady);
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);
 
   const {
     workspaces, activeWorkspaces, workspacesLoading, workspaceStatuses, checkedWorkspaceCount, statusesComplete, statusesError, retryStatuses, refresh,
-  } = useWorkspaceList({ ready: Boolean(config) && configExists && !configLoading, statusShown: onStatusRoute });
+  } = useWorkspaceList({ ready: appReady, statusShown: onStatusRoute });
   const { customTitles } = useWorktreeNavigationState();
   const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
   const title = namedWorkspace
     ? `${workspaceTitle(namedWorkspace, customTitles[namedWorkspace.branchName]?.title)} · ${BRAND_NAME}`
-    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname.startsWith('/dashboards') ? `Dashboards · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
+    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname.startsWith('/dashboards') ? `Dashboards · ${BRAND_NAME}` : location.pathname === '/usage' ? `AI accounts & usage · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspaces);
@@ -261,6 +269,7 @@ function AppInner() {
             <Route path="/agents" element={agentsPage} />
             <Route path="/workrooms" element={workroomsPage} />
             <Route path="/settings" element={settingsPage} />
+            <Route path="/usage" element={<UsagePage />} />
             <Route path="/design" element={<DesignPage />} />
             <Route path="/workflows" element={strategiesPage} />
             <Route path="/strategies" element={strategiesPage} />

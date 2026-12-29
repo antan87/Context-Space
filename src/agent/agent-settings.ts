@@ -189,13 +189,14 @@ export class AgentSettings {
     const isSameSession = () => this.chat.isOpen(cwd, room)
       && participant.adapter === adapter
       && participant.sessionGeneration === changeGeneration;
+    const change = participant.settingChange = Symbol('setting change');
     participant.status = 'changing-model';
     this.chat.changed(cwd, room);
     try {
       await adapter.setConfigOption(participant.modelConfigId, value);
       if (!isSameSession()) return;
       participant.failedModelChanges.clear();
-      if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
+      if (participant.settingChange === change && participant.pendingModel) this.applyPendingConfig(participant);
       if (participant.model?.current === value) {
         this.rememberChoice(participant.agent, { model: value, effort: participant.effort?.current });
       }
@@ -219,11 +220,14 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
+      if (participant.settingChange === change) participant.settingChange = undefined;
       if (isSameSession()) {
         delete participant.pendingModel;
         if (participant.status === 'changing-model') participant.status = 'ready';
         this.chat.trySave(cwd, room);
         this.chat.changed(cwd, room);
+        // Chosen while the agent was in a turn of its own that ended before this change did.
+        this.takeNextMode(cwd, room, participant);
         this.chat.goOn(cwd, room);
       }
     }
@@ -241,12 +245,13 @@ export class AgentSettings {
     const isSameSession = () => this.chat.isOpen(cwd, room)
       && participant.adapter === adapter
       && participant.sessionGeneration === changeGeneration;
+    const change = participant.settingChange = Symbol('setting change');
     participant.status = 'changing-model';
     this.chat.changed(cwd, room);
     try {
       await adapter.setConfigOption(participant.effortConfigId, value);
       if (!isSameSession()) return;
-      if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
+      if (participant.settingChange === change && participant.pendingModel) this.applyPendingConfig(participant);
       if (participant.effort?.current === value) {
         this.rememberChoice(participant.agent, { model: participant.model?.current, effort: value });
       }
@@ -261,11 +266,14 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
+      if (participant.settingChange === change) participant.settingChange = undefined;
       if (isSameSession()) {
         delete participant.pendingModel;
         if (participant.status === 'changing-model') participant.status = 'ready';
         this.chat.trySave(cwd, room);
         this.chat.changed(cwd, room);
+        // Chosen while the agent was in a turn of its own that ended before this change did.
+        this.takeNextMode(cwd, room, participant);
         this.chat.goOn(cwd, room);
       }
     }
@@ -278,7 +286,8 @@ export class AgentSettings {
       if (!working.mode?.options.some((option) => option.value === value)) {
         throw new ConversationError('Choose a mode the agent offers.', 400);
       }
-      working.nextMode = value === working.mode.current ? undefined : value;
+      // While another mode is being set, the current one is a choice too: it is what the person wants afterwards.
+      working.nextMode = value === working.mode.current && !working.settingChange ? undefined : value;
       this.chat.trySave(cwd, room);
       this.chat.changed(cwd, room);
       return;
@@ -292,6 +301,7 @@ export class AgentSettings {
     const isSameSession = () => this.chat.isOpen(cwd, room)
       && participant.adapter === adapter
       && participant.sessionGeneration === changeGeneration;
+    const change = participant.settingChange = Symbol('setting change');
     participant.status = 'changing-model';
     this.chat.changed(cwd, room);
     try {
@@ -309,14 +319,17 @@ export class AgentSettings {
       }
       throw new ModelChangeError(text, { cause });
     } finally {
+      // What the agent said meanwhile about its model and effort holds, whatever became of the mode.
+      if (isSameSession() && participant.settingChange === change && participant.pendingModel) this.applyPendingConfig(participant);
+      if (participant.settingChange === change) participant.settingChange = undefined;
       if (isSameSession()) {
-        if (participant.status === 'changing-model') {
-          participant.status = 'ready';
-          // Only now: an agent that disconnected meanwhile gets the mode when it is back.
-          if (chosenEarlier) participant.nextMode = undefined;
-        }
+        delete participant.pendingModel;
+        // Only now: an agent that disconnected meanwhile gets the mode when it is back.
+        if (chosenEarlier && participant.canReceive && participant.nextMode === value) participant.nextMode = undefined;
+        if (participant.status === 'changing-model') participant.status = 'ready';
         this.chat.trySave(cwd, room);
         this.chat.changed(cwd, room);
+        this.takeNextMode(cwd, room, participant);
         this.chat.goOn(cwd, room);
       }
     }

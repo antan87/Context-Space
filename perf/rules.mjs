@@ -369,18 +369,26 @@ const RULES = {
     async run(ctx) {
       const page = await ctx.context.newPage();
       try {
+        await ctx.backend.counters(true);
         await openOverview(ctx, page);
         await openWorkspace(ctx, page, WS[0], 'chat');
         await sleep(2_000);
+        const onLoad = await ctx.backend.counters();
         await ctx.backend.counters(true);
-        await sleep(15_000); // one round of the menu's 10 s checks
+        await sleep(15_000); // idle window (SSE-driven when connected, or 10 s fallback poll)
         const c = await ctx.backend.counters();
-        const whole = Object.entries(c.requests)
-          .filter(([request]) => /\/conversation(\?|$)/.test(request) && !request.includes(`/${WS[0]}/`)).map(([request, r]) => `${request} ×${r.count}`);
-        const summaries = requestsMatching(c, /\/conversations\/summaries(\?|$)/);
+        const combined = new Map();
+        for (const source of [onLoad.requests, c.requests]) {
+          for (const [request, r] of Object.entries(source)) {
+            combined.set(request, (combined.get(request) ?? 0) + r.count);
+          }
+        }
+        const whole = [...combined.entries()]
+          .filter(([request]) => /\/conversation(\?|$)/.test(request) && !request.includes(`/${WS[0]}/`)).map(([request, count]) => `${request} ×${count}`);
+        const summaries = requestsMatching(onLoad, /\/conversations\/summaries(\?|$)/) + requestsMatching(c, /\/conversations\/summaries(\?|$)/);
         return {
           verdict: whole.length ? 'fail' : summaries ? 'pass' : 'inconclusive',
-          observed: { summaries, wholeChats: whole },
+          observed: { summaries, idleSummaries: requestsMatching(c, /\/conversations\/summaries(\?|$)/), wholeChats: whole },
         };
       } finally {
         await page.close();

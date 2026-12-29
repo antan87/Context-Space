@@ -9,7 +9,7 @@ import { hasNextInQueue, type ConversationFile, type ConversationLimits, type Ro
 import { CHAT_HARNESSES, reportsLimits } from './acp/catalogue.js';
 import {
   ConversationError, appendEntry, buildRoomSnapshot, clearLimitResume, finishEntries, isMultiAgentRoom,
-  normalizedTurnOrder, prunePendingHops, resolveSendTargets, spliceEntry,
+  normalizedTurnOrder, prunePendingHops, resolveSendTargets, spliceEntry, statusAfterTurn,
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession, SendMessageOptions } from './conversation-room.js';
 import type { ChatHost } from './chat-host.js';
@@ -350,7 +350,7 @@ export class ConversationTurns {
 
   /** The agent went on by itself, such as when a command it left running ended. It works like in any other turn. */
   startOwn(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
-    if (!participant.canReceive || participant.status !== 'ready' || !this.chat.isOpen(cwd, room)) return;
+    if (!participant.canReceive || (participant.status !== 'ready' && participant.status !== 'changing-model') || !this.chat.isOpen(cwd, room)) return;
     const turnId = randomUUID();
     participant.status = 'working';
     participant.turnId = turnId;
@@ -365,7 +365,7 @@ export class ConversationTurns {
     // One that is being stopped is finished there.
     if (participant.status !== 'working' || !this.chat.isOpen(cwd, room)) return;
     finishEntries(room, participant.id);
-    participant.status = 'ready';
+    participant.status = statusAfterTurn(participant);
     this.chat.trySave(cwd, room);
     this.chat.changed(cwd, room);
     this.parts.settings.takeNextMode(cwd, room, participant);

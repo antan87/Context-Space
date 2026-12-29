@@ -7,6 +7,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { recentRepositoryDocumentsKey } from '../documents/repositoryDocuments.js';
 import { isNoteConflict } from './noteConflict.js';
 import type { BoardFile, BoardLink, BoardNote, BoardPoint, WorkspaceFileEntry } from '../../../../src/shared/board.js';
@@ -186,6 +187,7 @@ export interface WorkspaceFilesListing {
  */
 export function useWorkspaceFiles(workspace: string | null, options: { active?: boolean } = {}) {
   const queryClient = useQueryClient();
+  const busConnected = useEventBusConnected();
   const active = Boolean(workspace) && (options.active ?? true);
 
   // TanStack Query v5 listens to visibilitychange only; also refetch when the browser window regains focus (e.g. from terminal/IDE).
@@ -215,7 +217,7 @@ export function useWorkspaceFiles(workspace: string | null, options: { active?: 
     staleTime: WORKSPACE_FILES_REFETCH_MS,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
-    refetchInterval: options.active ? WORKSPACE_FILES_REFETCH_MS : false,
+    refetchInterval: options.active && !busConnected ? WORKSPACE_FILES_REFETCH_MS : false,
   });
 }
 

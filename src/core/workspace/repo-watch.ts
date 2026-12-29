@@ -42,6 +42,8 @@ async function resolveGitDirs(repoPath: string): Promise<{ gitDir: string; commo
 export interface CommitWatcher {
   /** One string for all the repositories: it differs when a commit landed or a branch moved in any of them. */
   signature(repoPaths: readonly string[]): Promise<string>;
+  /** Directories whose changes can alter the commit signature, for OS-native `fs.watch`. */
+  watchedDirs(repoPaths: readonly string[]): string[];
 }
 
 export function createCommitWatcher(): CommitWatcher {
@@ -81,6 +83,19 @@ export function createCommitWatcher(): CommitWatcher {
       const unique = [...new Set(repoPaths)];
       for (const gone of [...known.keys()]) if (!unique.includes(gone)) known.delete(gone);
       return (await Promise.all(unique.map(one))).join('|');
+    },
+    watchedDirs(repoPaths) {
+      const dirs = new Set<string>();
+      for (const repoPath of repoPaths) {
+        const repo = known.get(repoPath);
+        if (!repo) continue;
+        dirs.add(repo.gitDir);
+        dirs.add(path.join(repo.gitDir, 'logs'));
+        dirs.add(repo.commonDir);
+        dirs.add(path.join(repo.commonDir, 'refs', 'heads'));
+        if (repo.refFile) dirs.add(path.dirname(repo.refFile));
+      }
+      return [...dirs];
     },
   };
 }

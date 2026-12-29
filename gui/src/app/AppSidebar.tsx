@@ -344,7 +344,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary max-sm:hidden"><PanelsTopLeft size={16} /></Link>} />
       <TooltipPopup>Dashboards</TooltipPopup>
     </Tooltip>
-    <UsageMenu />
+    <UsageMenu onNavigate={() => { setSheet(false); leaveForGlobalDestination(); }} />
     <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
       onNavigate={global => {
         setSheet(false);

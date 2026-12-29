@@ -17,8 +17,9 @@ import { classifyConversationCommands } from './conversation-commands.js';
 import { formatAuthorLabel, stripContextSpaceEnvelopes } from './conversation-room-relay.js';
 import { isLeftRunning, joinFiles } from './conversation-types.js';
 import type {
-  ConversationEntry, ConversationFile, ConversationLimits, ConversationMcpProblem, ConversationModel,
-  ConversationPermission, ConversationQuestion, ConversationSignIn, RoomEntryMeta,
+  ConversationActivity, ConversationEntry, ConversationFile, ConversationLimits, ConversationMcpProblem, ConversationModel,
+  ConversationPermission, ConversationQuestion, ConversationSignIn,
+  ConversationSubagentTraceEntry, RoomEntryMeta, StepOutput,
 } from './conversation-types.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 import {
@@ -26,6 +27,7 @@ import {
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
 import { stepTimes } from './step-clock.js';
+import { testCommand, testCounts, type TestTimes } from './test-runs.js';
 import { TRY_AGAIN_MS } from './usage-limits.js';
 
 const TELL_OUTPUT_EVERY_MS = 500;
@@ -47,6 +49,9 @@ export interface AgentInRoom {
   save: () => void;
   /** Keeps what a step wrote. */
   writeOutput: (entryId: string, text: string, replaces: boolean) => void;
+  /** What a step wrote so far, as text to read. */
+  readOutput: (entryId: string) => StepOutput | null;
+  testTimes: TestTimes;
   /** The agent named its models and efforts. */
   learnedConfig: () => void;
 }
@@ -55,16 +60,53 @@ function filesOf(entry: ConversationEntry | undefined): ConversationFile[] | und
   return entry?.kind === 'activity' ? entry.files : undefined;
 }
 
-function outputOf(entry: ConversationEntry | undefined): { output?: number } {
+function outputOf(entry: ConversationEntry | undefined): Pick<ConversationActivity, 'output'> {
   return entry?.kind === 'activity' && entry.output ? { output: entry.output } : {};
 }
 
+/** Says of a command that runs tests how long they took before, and once it is over how they came out. Output can come after the end. */
+function noteTests({ cwd, readOutput, testTimes }: AgentInRoom, step: ConversationActivity, outputId: string): void {
+  // A step can turn out to be another command than it seemed at first.
+  delete step.tests;
+  delete step.lastSeconds;
+  const command = step.tool === 'execute' ? testCommand(step.title) : undefined;
+  if (!command || step.status === 'stopped') return;
+  if (step.status === 'pending' || step.status === 'in_progress') {
+    const last = testTimes.last(cwd, command);
+    if (last) step.lastSeconds = last;
+    return;
+  }
+  const output = step.output ? readOutput(outputId) : null;
+  // The part of a long output that is no longer kept can have had failures in it.
+  const tests = output && !output.cut ? testCounts(output.text) : undefined;
+  if (tests) step.tests = tests;
+  // One that broke before any test ran says nothing about how long they take.
+  if (step.startedAt === undefined || step.endedAt === undefined || (step.status === 'failed' && !tests)) return;
+  const seconds = Math.round((step.endedAt - step.startedAt) / 1000);
+  if (seconds > 0) testTimes.took(cwd, command, seconds, step.endedAt);
+}
+
+/** The same for the steps of a helper, which come anew with everything it does: only what changed is looked at again. */
+function noteHelperTests(agent: AgentInRoom, trace: ConversationSubagentTraceEntry[], before: ConversationSubagentTraceEntry[] = []): void {
+  const known = new Map(before.flatMap((step) => step.kind === 'activity' ? [[step.outputId, step] as const] : []));
+  for (const step of trace) {
+    if (step.kind !== 'activity') continue;
+    const same = known.get(step.outputId);
+    if (same?.title === step.title && same.status === step.status && same.output === step.output) {
+      if (same.tests) step.tests = same.tests;
+      if (same.lastSeconds) step.lastSeconds = same.lastSeconds;
+    } else noteTests(agent, step, step.outputId);
+  }
+}
+
 /** Keeps what a step wrote, and marks the step as having more to read. False when the chat has no such step. */
-function takeOutput({ room, writeOutput }: AgentInRoom, entryId: string | undefined, { text, replaces }: AcpStepOutput): boolean {
+function takeOutput(agent: AgentInRoom, entryId: string | undefined, { text, replaces }: AcpStepOutput): boolean {
+  const { room, writeOutput } = agent;
   const entry = entryId ? room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)] : undefined;
   if (entry?.kind !== 'activity') return false;
   writeOutput(entryId!, text, replaces);
   entry.output = (entry.output ?? 0) + 1;
+  if (entry.status === 'completed' || entry.status === 'failed') noteTests(agent, entry, entryId!);
   return true;
 }
 
@@ -256,10 +298,12 @@ function listenForState(agent: AgentInRoom): void {
     const model = optionChoices(config);
     const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
     const effort = effortConfig?.type === 'select' ? optionChoices(effortConfig) : null;
-    if (participant.status === 'changing-model' && lateModelValue === undefined) {
+    if (participant.settingChange && lateModelValue === undefined) {
       participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
       return;
     }
+    // This report is newer than one that still waits for a change to finish.
+    delete participant.pendingModel;
     participant.modelConfigId = config.id;
     participant.effortConfigId = effortConfig?.id;
     participant.model = model;
@@ -380,7 +424,7 @@ function listenForReplies(agent: AgentInRoom): void {
       : -1;
     const before = room.entries[existingIndex];
     const files = joinFiles(filesOf(before), saved);
-    const entry: ConversationEntry = {
+    const entry: ConversationActivity = {
       kind: 'activity', id, title, status, paths, tool: kind,
       ...(description ? { description } : {}),
       ...stepTimes(before?.kind === 'activity' ? before : undefined, status),
@@ -405,6 +449,7 @@ function listenForReplies(agent: AgentInRoom): void {
       activities.set(id, meta.entryId);
       steps.set(id, meta.entryId);
     }
+    noteTests(agent, entry, activities.get(id)!);
     if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) noteChangedFiles(cwd, room, participant, paths);
     changed();
   });
@@ -430,6 +475,7 @@ function listenForReplies(agent: AgentInRoom): void {
     if (!participant.canReceive || !entry || !isLeftRunning(entry)) return;
     entry.status = status;
     entry.endedAt = Date.now();
+    noteTests(agent, entry, entryId!);
     agent.save();
     changed();
   });
@@ -438,17 +484,19 @@ function listenForReplies(agent: AgentInRoom): void {
     const existing = participant.subagents.get(update.sessionId);
     const anchorEntryIndex = existing?.anchorEntryIndex ?? Math.max(0, room.entries.length - 1);
     const { replayed: _replayed, ...fields } = update;
+    const trace = fields.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry });
+    if (output) agent.writeOutput(output.id, output.text, output.replaces);
+    noteHelperTests(agent, trace, existing?.trace);
     participant.subagents.set(update.sessionId, {
       ...fields,
       participantId: participant.id,
       participantLabel: participant.alias,
       participantHarness: participant.agent,
       anchorEntryIndex,
-      trace: fields.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
+      trace,
     });
-    if (!output) return changed();
-    agent.writeOutput(output.id, output.text, output.replaces);
-    tellSoon();
+    if (output) tellSoon();
+    else changed();
   });
   adapter.on('subagent_removed', (sessionId: string) => {
     if (!participant.canReceive) return;
@@ -474,7 +522,7 @@ function listenForHistory(agent: AgentInRoom): void {
         ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
         : -1;
       const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-      const nextEntry: ConversationEntry = {
+      const nextEntry: ConversationActivity = {
         kind: 'activity', id, title, status, paths, tool: kind,
         ...(description ? { description } : {}),
         ...outputOf(room.entries[existingIndex]),
@@ -495,6 +543,7 @@ function listenForHistory(agent: AgentInRoom): void {
         );
         replayed.set(id, meta.entryId);
       }
+      noteTests(agent, nextEntry, replayed.get(id)!);
     } else {
       const text = 'text' in entry ? entry.text : '';
       const pictures = 'picture' in entry ? savePictures(agent, [entry.picture]) : [];

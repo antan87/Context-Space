@@ -8,6 +8,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import * as os from 'node:os';
 
 import { loadConfig } from '../core/workspace/config.js';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { WORKROOM_BOOTSTRAP_HEADERS, WORKROOM_BOOTSTRAP_COOKIES } from '../utils/constants.js';
 import { documentNameSchema, workflowStepProgressSchema, workflowStepSchema } from '../workrooms/contracts.js';
 import { listWorkroomNetworkInterfaces } from '../workrooms/host.js';
@@ -138,6 +139,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       if (!workroomManager.hasActiveRoom()) return c.json({ error: 'No active Workroom can be reconnected.' }, 409);
       const token = await workroomManager.reclaimHostHumanSession(String(body.password ?? ''));
       establishWorkroomHumanSession(c, token);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -150,6 +152,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       if (body.confirm !== true) return c.json({ error: 'Confirm leaving this locked guest connection.' }, 400);
       await workroomManager.abandonLockedGuest();
       clearWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -196,6 +199,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         return c.json({ error: 'Confirm the exact quarantined Workroom ID before discarding it.' }, 400);
       }
       await workroomManager.discardQuarantined(roomId);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -207,6 +211,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       const body = await c.req.json<Record<string, unknown>>();
       const status = await workroomManager.resumeHost(c.req.param('roomId'), String(body.password ?? ''));
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status });
     } catch (error) {
       return errorResponse(c, error);
@@ -256,6 +261,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         hostDisplayName: String(body.hostDisplayName ?? '').trim() || os.userInfo().username || 'Host',
       });
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status }, 201);
     } catch (error) {
       return errorResponse(c, error);
@@ -267,6 +273,7 @@ export function registerWorkroomRoutes(app: Hono): void {
       const authority = workroomManager.assertHumanSession(getWorkroomHumanSessionToken(c));
       await workroomManager.stopOrLeave(authority);
       clearWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ success: true });
     } catch (error) {
       return errorResponse(c, error);
@@ -298,6 +305,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         localWorkspaceId,
       );
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status }, 202);
     } catch (error) {
       return errorResponse(c, error);
@@ -340,7 +348,9 @@ export function registerWorkroomRoutes(app: Hono): void {
       const config = await loadConfig();
       const workspacePath = await resolveExactWorkspaceById(config.workspacesDir, workspaceId);
       if (!workspacePath) return c.json({ error: 'Select a local workspace before publishing a handoff.' }, 404);
-      return c.json({ document: await workroomManager.publishHandoff(workspacePath) });
+      const document = await workroomManager.publishHandoff(workspacePath);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
+      return c.json({ document });
     } catch (error) {
       return errorResponse(c, error);
     }
@@ -506,6 +516,7 @@ export function registerWorkroomRoutes(app: Hono): void {
         hostDisplayName: String(body.hostDisplayName ?? '').trim() || os.userInfo().username || 'Host',
       });
       establishWorkroomHumanSession(c);
+      serverEventBus.emitAppEventCoalesced('workrooms', undefined, 100);
       return c.json({ status }, 201);
     } catch (error) {
       return errorResponse(c, error);

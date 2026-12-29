@@ -1,10 +1,11 @@
 import type { ConversationLimitWindow, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import { hasReset, limitAttention } from '../../../../src/agent/usage-limits.js';
+import { hasReset } from '../../../../src/agent/usage-limits.js';
 import { AlwaysContinue, LimitBackup } from './LimitResume.js';
 import { agoText } from '../plan/whatsNew.js';
 import {
   formatIn,
   formatReset,
+  limitsWithoutWindows,
   usageAccounts,
   usageHeadline,
   windowTone,
@@ -60,15 +61,11 @@ export function LimitRow({ window, now, resetNote = 'New numbers come with the n
 function AccountUsage({ account, now }: { account: UsageAccount; now: number }) {
   const { name, reported, limits } = account;
   if (!limits?.windows.length) {
-    const attention = limitAttention(limits, now);
     return (
       <p className="text-xs text-muted-foreground">
-        {attention?.reached ? `${name} reached its usage limit.${attention.resetsAt === null ? ' It did not say when it resets.' : ` It resets ${formatReset(attention.resetsAt, now)}.`}`
-          : attention ? `${name} is close to its usage limit.${attention.resetsAt === null ? '' : ` It resets ${formatReset(attention.resetsAt, now)}.`}`
-            : limits && limits.status !== 'ok' ? `${name}'s usage limit has reset. New numbers come with the next reply.`
-              : limits ? `${name} has no usage limits to show for this account.`
-              : reported ? `${name} has not reported its usage yet. It comes with a reply.`
-                : `${name} doesn't report its usage limits.`}
+        {limits ? limitsWithoutWindows(name, limits, now, 'New numbers come with the next reply.')
+          : reported ? `${name} has not reported its usage yet. It comes with a reply.`
+            : `${name} doesn't report its usage limits.`}
       </p>
     );
   }

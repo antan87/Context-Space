@@ -4,6 +4,7 @@
  */
 import type { Context, Handler, Hono } from 'hono';
 import { z } from 'zod';
+import { serverEventBus } from '../core/app/event-bus.js';
 import { runTestsNow, testTurnHolder, waitingTestRuns } from '../core/workspace/test-turn.js';
 import { errorResponse } from './request.js';
 
@@ -26,6 +27,8 @@ export function registerTestTurnRoutes(app: Hono, resolveWorkspace: (id: string)
   app.post('/api/workspace/:id/test-turn/:run/run-now', handle(async (root, c) => {
     const run = z.uuid().safeParse(c.req.param('run'));
     if (!run.success) return c.json({ error: 'Unknown test run.' }, 400);
-    return c.json({ requested: await runTestsNow(root, run.data) });
+    const requested = await runTestsNow(root, run.data);
+    serverEventBus.notifyWorkspace(root, 'test-turn', c.req.param('id'));
+    return c.json({ requested });
   }));
 }

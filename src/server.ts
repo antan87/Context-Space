@@ -20,6 +20,7 @@ import { loadConfig, getConfigDir } from './core/workspace/config.js';
 import { takeBackGoalReached } from './core/questions/goal-reached.js';
 import { workspaceNeeds } from './core/questions/needs-you.js';
 import { drainDbWrites } from './core/database/workspace-db-write.js';
+import { serverEventBus } from './core/app/event-bus.js';
 import { dataRoutes } from './diagnostics/routes.js';
 import { CliWork } from './terminal/cli-work.js';
 import { registerTerminalRoutes, terminalManager } from './terminal/routes.js';
@@ -39,6 +40,7 @@ import { scanForRepos } from './core/workspace/scanner.js';
 import { registerDashboardRoutes } from './http/dashboard-routes.js';
 import { registerDeliveryRoutes } from './http/delivery-routes.js';
 import { registerDomainPackRoutes } from './http/domain-pack-routes.js';
+import { registerEventRoutes } from './http/event-routes.js';
 import { registerGoToFileRoutes } from './http/go-to-file-routes.js';
 import { registerGuards } from './http/guards.js';
 import { registerIncomingRoutes } from './http/incoming-routes.js';
@@ -63,6 +65,8 @@ import { registerServiceRoutes } from './http/service-routes.js';
 import { registerSessionRoutes } from './http/session-routes.js';
 import { registerStreamRoutes } from './http/stream-routes.js';
 import { registerUpdateRoutes } from './http/update-routes.js';
+import { TokenUsageReader } from './core/sessions/token-usage.js';
+import { readGlobalSkills } from './core/skills/global-skills.js';
 import { registerUsageRoutes } from './http/usage-routes.js';
 import { registerViewRoutes } from './http/view-routes.js';
 import { registerWorkGuidanceRoutes } from './http/work-guidance-routes.js';
@@ -158,9 +162,10 @@ registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
 registerUsageRoutes(app, new AccountUsageReader({
   cwd: () => path.join(getConfigDir(), 'usage'),
   chatReports: () => conversations.reportedLimits(),
-}));
+}), { tokens: new TokenUsageReader(), skills: () => readGlobalSkills() });
 registerLifecycleRoutes(app);
 registerScreenRoutes(app);
+registerEventRoutes(app);
 registerStreamRoutes(app);
 registerDeliveryRoutes(app);
 registerSessionRoutes(app);
@@ -221,6 +226,7 @@ export function startServer(
     }) as http.Server;
 
     const stopSessions = () => {
+      serverEventBus.dispose();
       terminalManager.dispose();
       void Promise.allSettled([conversations.dispose(), drainDbWrites()]).then(() => process.exit(0));
     };
@@ -233,6 +239,7 @@ export function startServer(
     });
 
     server.on('close', () => {
+      serverEventBus.dispose();
       terminalManager.dispose();
       void conversations.dispose();
       void workroomManager.stopOrLeave().catch((error) => {

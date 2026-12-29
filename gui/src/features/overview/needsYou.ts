@@ -143,6 +143,8 @@ export function useNeedsYou(ids: readonly string[], { enabled = true }: { enable
       return { workspaces };
     },
     enabled: enabled && ids.length > 0,
+    // Keep a 30 s safety poll so off-screen CLI/MCP decisions and goal-reached writes
+    // are still noticed while EventBus pushes instant updates for in-process/watched changes.
     refetchInterval: 30_000,
     // No grace period: a key that comes back (a question asked, then answered) holds an older answer, so it is read again.
     staleTime: 0,

@@ -243,6 +243,12 @@ export function joinFiles(first: readonly ConversationFile[] = [], second: reado
   return [...first, ...second].filter(({ id }) => !seen.has(id) && seen.add(id));
 }
 
+/** How the tests a command ran came out. */
+export interface TestCounts {
+  passed: number;
+  failed: number;
+}
+
 /** One tool call. `tool` is the ACP tool kind (read, edit, search, execute, fetch, think, …) when the agent sent one. */
 export interface ConversationActivity {
   kind: 'activity';
@@ -260,6 +266,10 @@ export interface ConversationActivity {
   background?: true;
   /** Counts what the step wrote, so it changes when there is more to read. Absent without output; the text is asked for by itself. */
   output?: number;
+  /** How its tests came out, when it ran some and said so. */
+  tests?: TestCounts;
+  /** While tests run: how many seconds the same ones took the last time. */
+  lastSeconds?: number;
   /** Pictures the tool made, such as a screenshot or a generated image. */
   files?: ConversationFile[];
 }
@@ -616,6 +626,10 @@ export interface AccountUsage {
   /** Whether this kind of agent reports its limits at all. */
   reported: boolean;
   limits: ConversationLimits | null;
+  /** The plan as the tool names it ("Claude Pro"). Absent when it did not say. Never an email or an organisation. */
+  plan?: string;
+  /** When the tool itself was last asked. Absent when only chats have reported. */
+  checkedAt?: number;
   /** Why the last check could not read them, in words for the person. */
   problem?: string;
 }

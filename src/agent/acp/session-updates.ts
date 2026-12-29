@@ -117,7 +117,8 @@ export class SessionUpdates {
     turn.timer.unref();
   }
 
-  private closeOwnTurn(): boolean {
+  /** Ends it without a word: the session is over, or the connection to the agent is. */
+  closeOwnTurn(): boolean {
     const turn = this.ownTurn;
     if (!turn) return false;
     this.ownTurn = null;

@@ -16,7 +16,7 @@ import { isConversationAgent, type ConversationAgent } from './acp/catalogue.js'
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import {
   ConversationError, appendEntry, applyInitialConfig, clearLimitResume, createParticipant, dropLimitResume,
-  finishEntries, finishSubagents, focusedParticipant, isAnswering, isRoomBusy, resumedMode, seedDeliveredIds, stopPermissions,
+  finishEntries, finishSubagents, focusedParticipant, isAnswering, isRoomBusy, resumedMode, seedDeliveredIds, statusAfterTurn, stopPermissions,
   syncSnapshot,
 } from './conversation-room.js';
 import type {
@@ -24,6 +24,7 @@ import type {
 } from './conversation-room.js';
 import { ConversationRecords } from './conversation-record.js';
 import { StepOutputs } from './step-output.js';
+import { TestTimes } from './test-runs.js';
 import type { StepOutput } from './conversation-types.js';
 import { OpenRooms } from './open-rooms.js';
 import { ConversationTurns } from './conversation-turns.js';
@@ -39,6 +40,7 @@ import { LimitResumes } from './conversation-limits.js';
 import { LimitHandovers } from './conversation-handover.js';
 import { AgentSettings } from './agent-settings.js';
 import { RoomTokens } from './room-tokens.js';
+import { resolveWorkspaceId, serverEventBus } from '../core/app/event-bus.js';
 
 export { ConversationError } from './conversation-room.js';
 export { withoutNotes } from './agent-events.js';
@@ -88,6 +90,7 @@ export class Conversations {
   private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
   private readonly outputs: StepOutputs;
+  private readonly testTimes: TestTimes;
   private readonly tokens: RoomTokens;
   private readonly queue: ConversationQueue;
   private readonly agentTalk: AgentMessages;
@@ -100,6 +103,8 @@ export class Conversations {
   private readonly activityListeners = new Set<() => void>();
   /** Actionable prompts per workspace and live room, updated incrementally in publish(). */
   private readonly waitingByWorkspace = new Map<string, Map<string, ReturnType<typeof waitingPrompts>>>();
+  /** Compact per-room summary fingerprint so streaming text chunks do not emit EventBus frames. */
+  private readonly roomEventFingerprints = new Map<string, string>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries: SavedParts<ConversationSummary> = new Map();
   /** The same for what the agents of a saved chat told each other. */
@@ -180,6 +185,7 @@ export class Conversations {
       this.publish(cwd, room);
     });
     this.outputs = new StepOutputs((cwd) => this.records.outputDir(cwd));
+    this.testTimes = new TestTimes((cwd) => this.records.outputDir(cwd));
     this.tokens = new RoomTokens((cwd, id) => this.ending.has(cwd) ? undefined : this.rooms.find(cwd, id), recordsDir);
     const chat: ChatHost = {
       isOpen: (cwd, room) => this.rooms.has(cwd, room),
@@ -306,6 +312,25 @@ export class Conversations {
     } else {
       this.clearWaitingRoom(cwd, room.id);
     }
+    this.emitRoomChangeIfSummaryShifted(cwd, room, prompts);
+  }
+
+  private emitRoomChangeIfSummaryShifted(cwd: string, room: ConversationRoom, prompts: ReturnType<typeof waitingPrompts>): void {
+    const key = `${cwd}\0${room.id}`;
+    const shown = this.rooms.shownId(cwd) === room.id ? '1' : '0';
+    const participants = [...room.participants.values()].map((p) => `${p.id}:${p.status}`).join(',');
+    const waiting = prompts.map((p) => `${p.requestId}:${p.kind}`).join(',');
+    const summary = summarizeConversation(room.snapshot);
+    const agentFeed = agentMessagesOf(room.snapshot);
+    const pendingHops = agentFeed.items
+      .filter((item) => item.kind === 'waiting')
+      .map((item) => `${item.id}:${item.status}`)
+      .join(',');
+    const agentMsgTag = `${agentFeed.items.length}:${agentFeed.items.at(-1)?.id ?? ''}:${agentFeed.exchange ? '1' : '0'}:${pendingHops}`;
+    const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${waiting}|${participants}|${agentMsgTag}`;
+    if (this.roomEventFingerprints.get(key) === fingerprint) return;
+    this.roomEventFingerprints.set(key, fingerprint);
+    serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
   }
 
   private clearWaitingRoom(cwd: string, roomId: string): void {
@@ -420,6 +445,7 @@ export class Conversations {
     this.rooms.show(cwd, id);
     this.closeIdle(cwd);
     this.notify(cwd);
+    serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
   }
 
   private primarySession(room: ConversationRoom): string | undefined {
@@ -909,12 +935,16 @@ export class Conversations {
         if (activeSeqId) this.turns.finishStep(cwd, room, activeSeqId, participant.id, disconnectedTurnId);
         this.queue.advance(cwd, room);
       });
+      // Nothing else may happen in this chat by then, and it is the wait's end that makes the agent idle.
+      adapter.on('background_ended', () => { setTimeout(() => this.closeIdleSoon(cwd), FOLLOW_UP_WAIT_MS).unref(); });
       adapter.on('own_turn_started', () => this.turns.startOwn(cwd, room, participant));
       adapter.on('own_turn_ended', () => this.turns.endOwn(cwd, room, participant));
       listenToAgent({
         cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
         save: () => this.tryWriteRoomRecord(cwd, room),
         writeOutput: (entryId, text, replaces) => this.outputs.write(cwd, entryId, text, replaces),
+        readOutput: (entryId) => this.outputs.read(cwd, entryId),
+        testTimes: this.testTimes,
         learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });
       adapter.on('session', (sessionId: string) => {
@@ -1238,7 +1268,7 @@ export class Conversations {
         }),
       ]);
       if (this.rooms.has(cwd, room) && isSameSession() && participant.status === 'stopping') {
-        participant.status = 'ready';
+        participant.status = statusAfterTurn(participant);
       }
     } catch {
       if (this.rooms.has(cwd, room) && isSameSession()) {
@@ -1278,6 +1308,9 @@ export class Conversations {
     participant.canReceive = false;
     participant.inFlightTurn = undefined;
     participant.turnId = undefined;
+    // It belongs to the session that is over: the next one must not wait for it.
+    participant.settingChange = undefined;
+    delete participant.pendingModel;
     participant.status = 'ended';
     finishSubagents(participant);
     this.tokens.revoke(participant);
@@ -1312,12 +1345,17 @@ export class Conversations {
     await Promise.all([...this.closing].filter(([, closing]) => closing.cwd === cwd).map(([close]) => close));
     if (forget) {
       this.outputs.forget(cwd);
+      this.testTimes.forget(cwd);
       this.records.cancelPending(cwd);
       await Promise.allSettled([this.records.flush(cwd), this.outputs.flush(cwd)]);
       this.records.forget(cwd);
       this.rooms.forget(cwd);
       this.waitingByWorkspace.delete(cwd);
+      for (const key of [...this.roomEventFingerprints.keys()]) {
+        if (key.startsWith(`${cwd}\0`)) this.roomEventFingerprints.delete(key);
+      }
       this.notify(cwd);
+      serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
     }
     this.notifyActivity();
   }

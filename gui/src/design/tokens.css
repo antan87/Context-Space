@@ -51,6 +51,18 @@
   --agent-claude-mark: #ffffff;
   --agent-codex: #1f2328;
   --agent-codex-mark: #ffffff;
+  /* The AI tools in a chart, by their place in HARNESS_IDS. Neighbours stay apart for colour-blind readers, so keep the order. */
+  --series-1: #f47230;
+  --series-2: #257de0;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #6a4ce2;
+  /* The kinds of tokens inside one tool. Checked for colour-blind readers in this order. */
+  --kind-cached: #0966d3;
+  --kind-written: #00897b;
+  --kind-fresh: #5a9cf5;
+  --kind-output: #187733;
   --divider: color-mix(in srgb, var(--border) 60%, transparent);
   /* Type scale: size / weight / line height. */
   --type-area-title-size: 18px;  --type-area-title-weight: 600;  --type-area-title-leading: 24px;
@@ -104,6 +116,16 @@
     --agent-claude: #cf6236;
     --agent-codex: #f0f6fc;
     --agent-codex-mark: #090d13;
+    --series-1: #e76624;
+    --series-2: #338ced;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #9887ef;
+    --kind-cached: #3f8ff0;
+    --kind-written: #0fae9c;
+    --kind-fresh: #2b67b0;
+    --kind-output: #3fb950;
   }
 }
 
@@ -154,6 +176,16 @@
   --color-agent-claude-mark: var(--agent-claude-mark);
   --color-agent-codex: var(--agent-codex);
   --color-agent-codex-mark: var(--agent-codex-mark);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-series-6: var(--series-6);
+  --color-kind-cached: var(--kind-cached);
+  --color-kind-written: var(--kind-written);
+  --color-kind-fresh: var(--kind-fresh);
+  --color-kind-output: var(--kind-output);
 
   --radius-sm: 0.25rem;
   --radius-md: 0.3125rem;
