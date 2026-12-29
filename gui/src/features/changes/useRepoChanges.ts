@@ -4,7 +4,7 @@ import { apiFetch } from '../../lib/api/client.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
 import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
 import type { RepoChangeListing } from '../../types.js';
-import { summarizeChanges } from './changeSummary.js';
+import { summarizeChanges } from '../../lib/content/changeSummary.js';
 
 const POLL_MS = 10_000;
 

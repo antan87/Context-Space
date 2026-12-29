@@ -5,7 +5,7 @@ import { ChatPullRequestCard } from '../../pulls/ChatPullRequestCard.js';
 import { matchWorkspacePullRequestLink, type WorkspacePullRequestLink } from '../../pulls/pullRequestLinks.js';
 import { usePullRequests } from '../../pulls/pullRequests.js';
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../../workspace-shell/openRequests.js';
-import { browserPath, goToWorkspace, parseWorkspacePath } from '../chatRoute.js';
+import { browserPath, goToWorkspace, parseWorkspacePath } from '../../../lib/places/chatRoute.js';
 
 /** The workspace's pull requests in its chat: a card under a message that names one, and the way to the PR view. */
 export function useChatPullRequests(workspaceId: string, active: boolean, archived: boolean) {

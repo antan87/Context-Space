@@ -1,4 +1,4 @@
-import { BRAND_NAME, CLI_NAME } from '../brand.js';
+import { BRAND_NAME, CLI_NAME } from '../lib/brand.js';
 import { Button, StartupAura } from '../design/index.js';
 
 export function StartupScreen({ onRetry }: { onRetry?: () => void }) {

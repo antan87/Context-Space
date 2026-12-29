@@ -20,7 +20,7 @@ import 'monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution';
 import 'monaco-editor/esm/vs/basic-languages/shell/shell.contribution';
 import 'monaco-editor/esm/vs/basic-languages/csharp/csharp.contribution';
 import type { DiffAdapterRenderProps } from '../types.js';
-import { getLanguageFromPath } from '../utils/languageDetector.js';
+import { getLanguageFromPath } from '../../../lib/content/languageDetector.js';
 import { ensureMonacoWorkerEnvironment } from '../utils/monacoWorkerSetup.js';
 import { editorThemeName, watchEditorTheme } from '../../../lib/editorTheme.js';
 import { ensureMonacoNavigation } from '../utils/monacoNavigationSetup.js';

@@ -31,7 +31,7 @@ import {
 
 /**
  * What the trusted page's frame sends the app when Escape is pressed in it.
- * Must match the message in gui/src/features/work-guidance/previewPolicy.ts.
+ * Must match the message in gui/src/lib/content/previewPolicy.ts.
  */
 export const ESCAPE_MESSAGE = WIREFRAME_ESCAPE_MESSAGE;
 

@@ -11,7 +11,7 @@ import { useWorkspaceServices } from '../services/serviceRequests.js';
 import {
   extractServiceUrls,
   type RecentBrowserUrl,
-} from './browserUrl.js';
+} from '../../lib/places/browserUrl.js';
 
 const QUICK_PORTS = [5173, 3000, 4173, 8080] as const;
 

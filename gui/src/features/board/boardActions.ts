@@ -1,9 +1,9 @@
 import { createContext } from 'react';
-import type { AskLine } from './askText.js';
+import type { AskLine } from '../../lib/content/askText.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
-import { KNOWLEDGE_FILE } from '../../brand.js';
+import { KNOWLEDGE_FILE } from '../../lib/brand.js';
 import { agoText } from '../plan/whatsNew.js';
 import { fileTitle } from './boardDock.js';
 import { authorName } from './boardLayout.js';

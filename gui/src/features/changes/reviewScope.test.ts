@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceRepository } from '../../types.js';
 import { withTab, buildRepoScope, branchText, isUnchangedFile, plainBranch, repoCountText, repoDescription, repoLineParts, repoLineText, tabLabels } from './reviewScope.js';
-import { summarizeChanges } from './changeSummary.js';
+import { summarizeChanges } from '../../lib/content/changeSummary.js';
 
 const live = (patch: Partial<WorkspaceRepository> & { name: string }): WorkspaceRepository => ({
   access: 'isolated', editable: true, path: `/w/${patch.name}`, sourcePath: `/p/${patch.name}`, branch: 'keep-draft', expectedBranch: 'keep-draft',

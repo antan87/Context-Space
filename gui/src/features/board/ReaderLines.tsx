@@ -5,7 +5,7 @@ import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
 import { readerOwnsKey, readerCopyText, renderedFragmentText } from './readerInteractions.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { placeLineNote, selectionLines, type LineNote, type LineRange } from './lineNotes.js';
+import { placeLineNote, selectionLines, type LineNote, type LineRange } from '../../lib/content/lineNotes.js';
 
 export interface ReaderLineTools {
   notes: LineNote[]; openNoteId?: string; request: number; active: boolean;

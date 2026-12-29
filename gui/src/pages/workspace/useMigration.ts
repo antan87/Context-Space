@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { BRAND_NAME } from '../../brand.js';
+import { BRAND_NAME } from '../../lib/brand.js';
 import { legacyWorkspaceKey, useIsLegacyWorkspace } from '../../lib/api/workspaces.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { toErrorMessage } from '../../lib/errors.js';

@@ -1,4 +1,4 @@
-import { getLanguageFromPath } from '../changes/utils/languageDetector.js';
+import { getLanguageFromPath } from '../../lib/content/languageDetector.js';
 import type { DiffFile } from './pullRequests.js';
 
 export const MAX_COLOURED_LINES = 3000;

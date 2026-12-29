@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, ApiError } from '../../lib/api/client.js';
 import { repoChangesKey } from '../changes/useRepoChanges.js';
-import { savedSessionsKey } from '../sessions/savedSessionsKey.js';
+import { savedSessionsKey } from '../../lib/requests/savedSessionsKey.js';
 
 type ShowToast = (message: string, type?: 'success' | 'error' | 'info') => void;
 

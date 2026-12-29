@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 
 const fetched = vi.hoisted(() => vi.fn());
-vi.mock('../terminal/client.js', () => ({ dashboardSessionFetch: fetched }));
+vi.mock('../../lib/requests/terminals.js', () => ({ dashboardSessionFetch: fetched }));
 
 const chat = { id: 'room', status: 'working', entries: [{ kind: 'user', text: 'Hello' }, { kind: 'agent', text: 'Hi' }] };
 /** Answers with a stream that ends after these messages, cut in places where a real one can be cut. */

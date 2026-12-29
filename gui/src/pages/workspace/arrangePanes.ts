@@ -1,4 +1,4 @@
-import { reviewChatPlacement, type ReviewChatPlacement } from '../../features/chat/chatLayout.js';
+import { reviewChatPlacement, type ReviewChatPlacement } from '../../lib/places/chatLayout.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';
 
 /** What of the workspace is on screen: the chat, the open part, or both side by side. */

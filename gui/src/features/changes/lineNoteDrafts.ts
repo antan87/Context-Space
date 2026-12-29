@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { createDraftStore, isDraftRecovery, withoutDraft } from '../../lib/draftStorage.js';
-import type { LineRange } from '../board/lineNotes.js';
+import type { LineRange } from '../../lib/content/lineNotes.js';
 import type { DiffHunkAction } from './types.js';
 import { hunkLineKind } from './utils/diffParser.js';
 

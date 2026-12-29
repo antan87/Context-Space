@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
-import { chatDockSlot } from './dockPlacement.js';
-import { dockLandingAction, goToWorkspace, judgeDockLanding, type DockLanding } from './chatRoute.js';
+import { chatDockSlot } from '../../lib/places/dockPlacement.js';
+import { dockLandingAction, goToWorkspace, judgeDockLanding, type DockLanding } from '../../lib/places/chatRoute.js';
 import { floatingChatStore } from './floatingChatStore.js';
 
 /**

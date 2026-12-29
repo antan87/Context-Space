@@ -10,7 +10,7 @@ import {
   safeAssetUrl,
   sanitizeOptions,
   type HeadAssets,
-} from './previewPolicy.js';
+} from '../../lib/content/previewPolicy.js';
 
 export type DocumentKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'video' | 'download';
 export interface DocumentPreviewData {

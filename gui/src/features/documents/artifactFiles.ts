@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { KNOWLEDGE_FILE } from '../../brand.js';
+import { KNOWLEDGE_FILE } from '../../lib/brand.js';
 
 const assistantTitles = new Map([
   ['agents.md', 'AI instructions'],

@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { sourceLineRange } from '../features/board/lineNotes.js';
+import { sourceLineRange } from '../lib/content/lineNotes.js';
 import { SourceLinesContext } from './sourceLinesContext.js';
 const SourceDepth = createContext(0);
 export function SourceBlock({ node, children }: { node?: { position?: { start: { line: number }; end: { line: number } } }; children: ReactNode }) {

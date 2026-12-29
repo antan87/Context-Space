@@ -1,6 +1,6 @@
 import type { ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { applyChanges, CHAT_CHANGES, type Change } from '../../../../src/agent/conversation-changes.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 /** Off once a change did not fit: from then on this page asks for the whole chat every time, which always works. */
 let changesFit = true;

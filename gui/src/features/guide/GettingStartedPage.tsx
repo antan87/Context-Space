@@ -1,6 +1,6 @@
 import { PlusCircle, Settings as SettingsIcon } from 'lucide-react';
 import { Button } from '../../components/ui/button.js';
-import { BRAND_NAME } from '../../brand.js';
+import { BRAND_NAME } from '../../lib/brand.js';
 import type { ContextSpaceConfig } from '../../types.js';
 
 interface GettingStartedPageProps {

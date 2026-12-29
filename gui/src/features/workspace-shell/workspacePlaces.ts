@@ -1,4 +1,4 @@
-import { parseWorkspacePath, pathForSwitchingTo, workspacePath } from '../chat/chatRoute.js';
+import { parseWorkspacePath, pathForSwitchingTo, workspacePath } from '../../lib/places/chatRoute.js';
 import { ARCHIVED_RECORD_LABEL, ARCHIVED_SECTIONS, oldAddressToday, parseSection, SECTION_LABELS, type WorkspaceSection } from './destinations.js';
 
 export const WORKSPACE_PLACES_KEY = 'ctxspace_workspace_places_v1';

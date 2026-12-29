@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { conversationSummaryQuery } from '../../app/useConversationMenuState.js';
 import { workSummariesRefetchInterval } from '../../app/useWorkSummaries.js';
-import { lineNotesRefetchInterval } from '../../features/board/lineNotes.js';
+import { lineNotesRefetchInterval } from '../content/lineNotes.js';
 import { conversationListQuery } from '../../features/chat/conversationList.js';
 import { runningTerminalsRefetchInterval } from '../../features/chat/useRunningTerminals.js';
 import { planFileEnabled } from '../../features/plan/planFile.js';

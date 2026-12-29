@@ -1,4 +1,4 @@
-import { parseWorkspacePath } from '../chat/chatRoute.js';
+import { parseWorkspacePath } from '../../lib/places/chatRoute.js';
 
 /**
  * The keys that move between open workspace sessions, decided in one place so the window and the terminal agree.

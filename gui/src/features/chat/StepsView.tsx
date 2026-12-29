@@ -8,8 +8,8 @@ import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { RunningRing } from '../../components/icons/RunningRing.js';
 import { IconButton } from '../../design/index.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
-import { goToSteps, stepsReturnSection, stepsReturnToReview } from './chatRoute.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
+import { goToSteps, stepsReturnSection, stepsReturnToReview } from '../../lib/places/chatRoute.js';
 import {
   fileName, formatElapsed, helperName, helperNow, helperSeconds, helperWork, isAtWork, rowLabel, stepFailed, stepRows, stepSeconds, turnWork,
   workCount, type StepRow,

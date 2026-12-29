@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AccountUsage } from '../../../../src/agent/conversation-types.js';
 import { useClockTick } from '../../lib/useClockTick.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 const usageKey = ['account-usage'];
 const checkedKey = ['account-usage-checked'];

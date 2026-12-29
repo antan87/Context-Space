@@ -1,4 +1,4 @@
-import { lineNotesRefetchInterval, type LineRange, type LineNote } from './lineNotes.js';
+import { lineNotesRefetchInterval, type LineRange, type LineNote } from '../../lib/content/lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -32,9 +32,9 @@ import type { DiffViewMode } from '../changes/types.js';
 import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
 import { DocumentViewer } from '../work-guidance/DocumentViewer.js';
 import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from '../documents/artifactAuthor.js';
-import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
+import { ESCAPE_MESSAGE } from '../../lib/content/previewPolicy.js';
 import { DiagramFixContext, DiagramFullScreenContext } from '../../components/diagramFixContext.js';
-import { askCard, fileAskCard, type AskLine } from './askText.js';
+import { askCard, fileAskCard, type AskLine } from '../../lib/content/askText.js';
 import { diagramFixRequest, isQuestionFile } from './questionsArea.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { isKnowledgeFile } from '../knowledge/knowledgeIndex.js';
@@ -49,7 +49,7 @@ import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { workspaceMenuPath } from '../workspace-shell/destinations.js';
 import { findOpenerTarget, openInAppBrowser, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
 import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
-import { useDockRect } from '../chat/dockPlacement.js';
+import { useDockRect } from '../../lib/places/dockPlacement.js';
 
 /** How many frames the reader keeps trying to take the keyboard: something that is closing (a dialog) may hold it back for a moment. */
 const FOCUS_FRAMES = 30;

@@ -4,7 +4,7 @@ import { AtSign, ChevronDown, FileCode, FileText, Film, Globe, Pin, Plus, X } fr
 import { Button, IconButton, Input, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
-import { extractServiceUrls, normalizeAddressInput } from '../browser/browserUrl.js';
+import { extractServiceUrls, normalizeAddressInput } from '../../lib/places/browserUrl.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { useWorkspaceServices } from '../services/serviceRequests.js';
 import type { WorkspaceSection } from './destinations.js';

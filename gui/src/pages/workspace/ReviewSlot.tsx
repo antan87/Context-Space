@@ -1,6 +1,6 @@
 import { useCallback, type ComponentProps } from 'react';
 import { CodeWindowSlot } from '../../features/changes/CodeWindowSlot.js';
-import { chatLayout } from '../../features/chat/chatLayout.js';
+import { chatLayout } from '../../lib/places/chatLayout.js';
 import { useFloatingChat } from '../../features/chat/floatingChatStore.js';
 import { focusWorkspaceChat } from '../../features/chat/focusChat.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';

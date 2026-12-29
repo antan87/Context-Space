@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button.js';
 import { AgentSign } from './AgentSign.js';
 import { attentionStore } from './chatAttention.js';
 import { useFloatingChat } from './floatingChatStore.js';
-import { useChatVisible } from './dockPlacement.js';
+import { useChatVisible } from '../../lib/places/dockPlacement.js';
 import { useChatAttention } from './useChatAttention.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
 import { workspaceTitle } from '../overview/workspaceTitle.js';

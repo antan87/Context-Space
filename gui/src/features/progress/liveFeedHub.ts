@@ -19,7 +19,7 @@ import { boardKey, workspaceFilesKey, type BoardView } from '../board/boardData.
 import { boardHistoryKey, type BoardHistory } from '../board/boardHistory.js';
 import { planDraftsKey } from '../plan/planDrafts.js';
 import { planFileKey, type PlanFileView } from '../plan/planFile.js';
-import { roadsKey } from '../board/roads/roadsKey.js';
+import { roadsKey } from '../../lib/requests/roadsKey.js';
 import { newsKey, recentCommitsKey, type RecentCommits } from '../plan/whatsNew.js';
 import { addScreenEvent, connectScreenFeed, type ScreenFeedOptions } from './screenFeed.js';
 

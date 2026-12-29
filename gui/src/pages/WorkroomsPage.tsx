@@ -44,7 +44,7 @@ import {
   WORKROOM_ROOM_EXTENSION,
   WORKROOM_LEGACY_ROOM_EXTENSION,
   WORKROOM_INVITE_PROTOCOL,
-} from '../brand.js';
+} from '../lib/brand.js';
 import type {
   Feature,
   WorkflowStepProgress,

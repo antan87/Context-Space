@@ -2,7 +2,7 @@ import { useRef, useEffect, type ComponentProps } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { History } from 'lucide-react';
 import { IconButton } from '../../components/ui/icon-button.js';
-import { browserPath, goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
+import { browserPath, goToWorkspace, parseWorkspacePath } from '../../lib/places/chatRoute.js';
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { SessionDeck } from './SessionDeck.js';
