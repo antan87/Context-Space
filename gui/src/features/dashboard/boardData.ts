@@ -2,7 +2,7 @@
 import { createContext } from 'react';
 import { chartValues, finding, pastOf, sayNumber } from '../../../../src/shared/dashboard-reading.js';
 import type {
-  Board, BoardItem, BoardView, Connection, ConnectionInput, DashboardRange, DayReading, FoundSource, QueryPreview, Vendor, Widget, WidgetContent, WidgetDrawing,
+  Board, BoardExample, BoardExport, BoardFilePreview, BoardItem, BoardView, Connection, ConnectionInput, DashboardRange, DayReading, FoundSource, QueryPreview, Vendor, Widget, WidgetContent, WidgetDrawing,
   WidgetResult, WidgetRow, WidgetSize, WidgetView,
 } from '../../../../src/shared/dashboard.js';
 import { apiFetch } from '../../lib/api/client.js';
@@ -14,6 +14,11 @@ const widgetPath = (board: string, id: string) => boardPath(board) + '/widgets/'
 export type Connected = { connection: Connection | null; test: QueryPreview };
 
 export const boardApi = {
+  examples: () => apiFetch<{ examples: BoardExample[] }>('/api/dashboards/examples'),
+  startExample: (id: string, connections: string[]) => send<Board>('/api/dashboards/examples/' + encodeURIComponent(id) + '/start', { connections }),
+  readFile: (file: unknown) => send<BoardFilePreview>('/api/dashboards/import/preview', file),
+  import: (file: unknown) => send<Board>('/api/dashboards/import', file),
+  export: (id: string) => apiFetch<BoardExport>(boardPath(id) + '/export'),
   list: () => apiFetch<{ boards: Board[]; broken: { file: string; message: string }[] }>('/api/dashboards'),
   view: (id: string) => apiFetch<BoardView>(boardPath(id)),
   found: () => apiFetch<{ found: FoundSource[] }>('/api/dashboards/found'),

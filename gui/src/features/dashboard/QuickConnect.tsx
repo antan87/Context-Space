@@ -11,6 +11,8 @@ interface Props {
   fields?: Record<string, string>;
   /** An agent wrote this source's description, so the person must check the address. */
   proposed?: boolean;
+  fromFile?: boolean;
+  hideAgentSwitch?: boolean;
   /** Why it did not work without asking. */
   problem?: string;
   /** Whether the switch for agents starts on. */
@@ -21,7 +23,7 @@ interface Props {
 }
 
 /** One small card with everything that only a person may give: the address, the key, and whether agents may read. */
-export function QuickConnect({ vendor, title, fields = {}, proposed, problem, forAgents, connect, onConnected, onCancel }: Props) {
+export function QuickConnect({ vendor, title, fields = {}, proposed, fromFile, hideAgentSwitch, problem, forAgents, connect, onConnected, onCancel }: Props) {
   const { addresses, signIn } = vendor;
   const heading = useId(), agentsLabel = useId();
   const [origin, setOrigin] = useState(addresses[0]?.origin ?? '');
@@ -61,7 +63,7 @@ export function QuickConnect({ vendor, title, fields = {}, proposed, problem, fo
         <h2 id={heading} className="text-sm font-semibold text-balance">{title}</h2>
         {!typed && (
           <p className="break-all text-xs text-muted-foreground">
-            {proposed ? 'An agent suggested this address. Check that it is right, because your key goes there: ' : 'Reads from '}
+            {fromFile ? 'The file suggested this address. Check it before sending a key to ' : proposed ? 'An agent suggested this address. Check that it is right, because your key goes there: ' : 'Reads from '}
             <span className={proposed ? 'font-medium text-foreground' : undefined}>{origin.replace(/^https:\/\//, '')}</span>
             {proposed ? '' : '. It cannot change anything there.'}
           </p>
@@ -113,7 +115,7 @@ export function QuickConnect({ vendor, title, fields = {}, proposed, problem, fo
           </div>
         )}
         {typed && <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="private" /> It is on my own computer or network</label>}
-        {vendor.agentsMayRead && (
+        {!fromFile && !hideAgentSwitch && vendor.agentsMayRead && (
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
               <span id={agentsLabel} className="text-[13px] font-medium">Agents may read it</span>

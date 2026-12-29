@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { flushSync } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowUp, Check, ChevronDown, Database, GripVertical, PanelsTopLeft, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Database, Download, FileUp, GripVertical, LayoutTemplate, PanelsTopLeft, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type { BoardItem, BoardView, Connection, DashboardRange, FoundSource, Vendor, WidgetContent, WidgetResult, WidgetStarter, WidgetView } from '../../../../src/shared/dashboard.js';
 import { Button, Dialog, DialogPopup, DialogTitle, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
@@ -12,6 +12,7 @@ import { floatingChatStore } from '../chat/floatingChatStore.js';
 import { workspaceTitle } from '../overview/workspaceTitle.js';
 import { boardApi, contentOf, createPointer, inPeriod, inWords, nextSize, PointerContext, withPast } from './boardData.js';
 import { BoardSources } from './BoardSources.js';
+import { BoardFiles, type FileAction } from './BoardFiles.js';
 import { BoardWidget, type WidgetAction } from './BoardWidget.js';
 import { QuickConnect } from './QuickConnect.js';
 import { followsRange, starterContent } from './widget.js';
@@ -60,6 +61,7 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   const [picked, setPicked] = useState<string[]>([]);
   const [moving, setMoving] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const [files, setFiles] = useState<FileAction | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<Connecting | null>(null);
@@ -235,6 +237,10 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
                 {all.map((entry) => <MenuItem key={entry.id} onClick={() => navigate('/dashboards/' + entry.id)}><PanelsTopLeft /> <span className="truncate">{entry.name}</span> {entry.id === current && <Check aria-label="Open now" className="ml-auto" />}</MenuItem>)}
                 {all.length > 0 && <MenuSeparator />}
                 <MenuItem onClick={() => void run(async () => { navigate('/dashboards/' + (await boardApi.create(all.length ? `My dashboard ${all.length + 1}` : 'My dashboard')).id); })}><Plus /> New dashboard</MenuItem>
+                {!empty && <MenuItem onClick={() => setFiles({ kind: 'examples' })}><LayoutTemplate /> Start from an example</MenuItem>}
+                {!empty && <MenuItem onClick={() => setFiles({ kind: 'import' })}><FileUp /> Import from file</MenuItem>}
+                {board && <MenuSeparator />}
+                {board && board.widgets.length > 0 && <MenuItem onClick={() => setFiles({ kind: 'export', id: board.id })}><Download /> Export dashboard</MenuItem>}
                 {board && <MenuItem onClick={() => setRenaming(true)}><Pencil /> Rename</MenuItem>}
                 {board && <MenuItem onClick={() => {
                   if (!window.confirm(`Delete the dashboard “${board.name}”, its ${board.widgets.length} widgets and their saved numbers? This cannot be undone. Your sources stay connected.`)) return;
@@ -261,13 +267,13 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
         {[...(boards.data?.broken ?? []), ...(board?.broken ?? [])].map((file) => <p key={file.file} role="alert" className="mb-3 break-all text-xs text-destructive">{file.file}: {file.message}</p>)}
 
         {empty ? (
-          <Start found={found.data?.found ?? []} {...{ connections, vendorOf, startWith }} onConnected={connected} onOther={() => setSheet(true)} />
+          <Start found={found.data?.found ?? []} {...{ connections, vendorOf, startWith }} onConnected={connected} onOther={() => setSheet(true)} onFile={setFiles} />
         ) : board ? (
           <div className="grid auto-rows-[88px] grid-flow-dense grid-cols-2 gap-px @3xl:grid-cols-4">
             {board.layout.map((item) => {
               const entry = board.widgets.find(({ widget }) => widget.id === item.widget);
               return entry && (
-                <BoardWidget key={item.widget} board={board.id} view={entry} size={item.size} range={range} readings={board.readings[item.widget]} vendor={vendorOf(entry.widget.vendor)}
+                <BoardWidget key={board.id + '/' + item.widget} board={board.id} view={entry} size={item.size} range={range} readings={board.readings[item.widget]} vendor={vendorOf(entry.widget.vendor)}
                   picked={picked.includes(item.widget)} moving={moving} onAction={(action) => act(entry, item, action)} onData={onData} onDropped={(from) => shift(from, board.layout.indexOf(item))} />
               );
             })}
@@ -281,10 +287,13 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
                 connect={(input) => boardApi.connect(input)} onCancel={() => setConnecting(null)}
                 onConnected={(connection, may) => void (async () => { if (may) await boardApi.agents(await needBoard(), connection.id, true); connected(connection); })().catch((failure: Error) => setError(failure.message))} /></div>
             ) : request ? (
-              <div className="p-4"><QuickConnect key={request.id} vendor={request.vendor} title={`To show “${request.why}”, an agent needs ${request.vendor.name}`} proposed={request.proposed} forAgents
+              <div className="max-h-[65dvh] overflow-y-auto p-4"><QuickConnect key={request.id} vendor={request.vendor}
+                title={request.from === 'file' ? `Connect ${request.vendor.name} for “${request.why}”` : `To show “${request.why}”, an agent needs ${request.vendor.name}`}
+                proposed={request.proposed} fromFile={request.from === 'file'} forAgents={request.from !== 'file'}
                 connect={({ name, origin, fields, key, test, allowPrivate }, may) => boardApi.answer(request.id, { name, origin, fields, key, test, allowPrivate }, may)}
                 onCancel={() => void run(async () => { await boardApi.decline(request.id); })}
                 onConnected={(_connection, may) => void run(async () => {
+                  if (request.from === 'file') return { text: `${request.vendor.name} is connected. Review each widget to allow its query.` };
                   const from = workspaces.find((workspace) => workspace.branchName === request.workspace) ?? target;
                   return { text: `${request.vendor.name} is connected.`, tell: may && from ? () => openInChat(from, `${request.vendor.name} is connected now, and you may read it. Go on with “${request.why}” on dashboard "${request.board}".`) : undefined };
                 })} /></div>
@@ -327,10 +336,12 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
         </div>
       </div>
 
+      {files && <BoardFiles action={files} vendors={vendors} connections={connections} onClose={() => setFiles(null)}
+        onCreated={({ id }) => { setFiles(null); navigate('/dashboards/' + id); void reload(); }} />}
       <BoardSources open={sheet} onOpenChange={setSheet} board={board} vendors={vendors} connections={connections} onChanged={reload} needBoard={needBoard}
         onAdd={(connection, starter) => { setSheet(false); add(connection, starter); }} onWrite={(vendor, connection) => { setSheet(false); setEditing({ vendor, connection, content: starterContent(vendor) }); }} />
       <Dialog open={reviewed !== undefined} onOpenChange={(open) => { if (!open) setReviewing(null); }}>
-        <DialogPopup className="gap-3 p-5">
+        <DialogPopup className="gap-3 overflow-y-auto p-5">
           {reviewed && board && <Review key={reviewed.digest} view={reviewed} vendor={vendorOf(reviewed.widget.vendor)} connections={connections.filter((connection) => connection.vendor === reviewed.widget.vendor && !connection.outdated)}
             onAllow={(connection) => { setReviewing(null); void run(async () => { await boardApi.allow(board.id, reviewed, connection); }); }} onSources={() => { setReviewing(null); setSheet(true); }} />}
         </DialogPopup>
@@ -343,7 +354,8 @@ function Chip({ label, onClick, children }: { label: string; onClick: () => void
   return <button type="button" aria-label={label} onClick={onClick} className="flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-xs hover:border-primary focus-visible:outline-2 focus-visible:outline-ring [&_svg]:size-3 [&_svg]:text-muted-foreground">{children}</button>;
 }
 
-function Start({ found, connections, vendorOf, startWith, onConnected, onOther }: {
+function Start({ found, connections, vendorOf, startWith, onConnected, onOther, onFile }: {
+  onFile: (action: FileAction) => void;
   found: FoundSource[]; connections: Connection[]; vendorOf: (id: string) => Vendor | undefined; startWith: (source: FoundSource) => void; onConnected: (connection: Connection) => void; onOther: () => void;
 }) {
   const known = connections.filter((connection) => !connection.outdated);
@@ -371,6 +383,10 @@ function Start({ found, connections, vendorOf, startWith, onConnected, onOther }
           <span className="flex-1">{rows.length ? 'Another source' : 'Connect a source'}</span><Database aria-hidden="true" className="size-4 text-muted-foreground" />
         </button>
       </div>
+      <div className="-ml-2 mt-2 flex flex-wrap gap-1">
+        <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'examples' })}><LayoutTemplate /> Start from an example</Button>
+        <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'import' })}><FileUp /> Import from file</Button>
+      </div>
     </section>
   );
 }
@@ -379,11 +395,25 @@ function Review({ view, vendor, connections, onAllow, onSources }: { view: Widge
   const { widget, allowed } = view;
   const [chosen, setChosen] = useState(view.connection ?? connections[0]?.id);
   const connection = connections.find((entry) => entry.id === chosen);
+  const interval = widget.everyMinutes % 60 === 0
+    ? widget.everyMinutes === 60 ? 'hour' : (widget.everyMinutes / 60) + ' hours'
+    : widget.everyMinutes === 1 ? 'minute' : widget.everyMinutes + ' minutes';
   return (
     <>
-      <DialogTitle className="text-base">{widget.title}</DialogTitle>
-      <p className="text-[13px] text-muted-foreground">Reads this from {vendor?.name ?? widget.vendor} every {widget.everyMinutes} minutes while the dashboard is open, and once a day otherwise if it shows a number.</p>
+      <DialogTitle className="pr-7 text-base break-words">{widget.title}</DialogTitle>
+      {!allowed && <p className="text-[13px] font-medium">
+        Query paused. {connection ? 'Only this widget will run if you allow it.' : 'Connecting a source leaves this query paused. Return to Review to allow it.'}
+      </p>}
+      {widget.about && <p className="text-[13px] break-words">{widget.about}</p>}
+      <p className="text-[13px] break-words text-muted-foreground">
+        {allowed ? 'Reads' : 'If allowed, reads'} from {vendor?.name ?? widget.vendor} every {interval} while this dashboard is open.
+        {widget.draw.kind === 'number' && ' The app can also save one reading a day while the dashboard is closed.'}
+      </p>
       <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">{widget.query}</pre>
+      {widget.draw.kind === 'code' && <details>
+        <summary className="cursor-pointer text-xs text-primary">View drawing code</summary>
+        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">{widget.draw.code}</pre>
+      </details>}
       {connections.length > 1 && (
         <label className="grid gap-1 text-[13px] font-medium">Connection
           <select className="rounded-md border bg-card p-2 font-normal" value={chosen} onChange={(event) => setChosen(event.target.value)}>{connections.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
