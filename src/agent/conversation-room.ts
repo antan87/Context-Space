@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { askingModeId, editingModeId, parseMentionTargets } from './conversation-room-relay.js';
-import { accessRank } from './conversation-types.js';
+import { accessRank, isLeftRunning } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationEntry, ConversationFile, ConversationLimitResume, ConversationLimits,
   ConversationMcpProblem, ConversationModel, ConversationQueued, ConversationRoomSnapshot, ConversationSnapshot,
@@ -102,7 +102,8 @@ export interface ParticipantSession {
   /** The prompt entry ID and own entries currently in flight for rollback on failure/cancel. */
   inFlightTurn?: {
     turnId: string;
-    userEntryId: string;
+    /** Absent when the agent began the turn by itself. */
+    userEntryId?: string;
     batchEntryIds: string[];
     rosterDigest: string | null;
     replyStart: number;
@@ -257,6 +258,10 @@ export function appendEntry(
     ...(meta.exchangeId ? { exchangeId: meta.exchangeId } : {}),
     ...(meta.handover ? { handover: meta.handover } : {}),
   };
+  const turn = meta.participantId ? room.participants.get(meta.participantId)?.inFlightTurn : undefined;
+  if (turn && !turn.userEntryId && !room.entryMeta.slice(turn.replyStart).some((other) => other.ownTurn && other.participantId === meta.participantId)) {
+    fullMeta.ownTurn = true;
+  }
   room.entries.push(entry);
   room.entryMeta.push(fullMeta);
   return fullMeta;
@@ -687,11 +692,12 @@ export function finishSubagents(participant: ParticipantSession): void {
   }
 }
 
-export function finishEntries(room: ConversationRoom, participantId?: string, includeChildSessions = false): void {
-  stopPermissions(room, participantId, includeChildSessions);
+/** A turn is over, or with `gone` the agent itself, and with it its helpers and the commands it left running. */
+export function finishEntries(room: ConversationRoom, participantId?: string, gone = false): void {
+  stopPermissions(room, participantId, gone);
   for (let i = 0; i < room.entries.length; i += 1) {
     if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
     const entry = room.entries[i]!;
-    if (entry.kind === 'activity') stopStep(entry);
+    if (entry.kind === 'activity' && (gone || !isLeftRunning(entry))) stopStep(entry);
   }
 }

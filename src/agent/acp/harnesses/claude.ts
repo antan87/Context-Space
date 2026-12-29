@@ -17,6 +17,7 @@ export const claude: ChatHarness = {
   editMode: { from: 'default', to: 'acceptEdits' },
   skillPrefix: '/',
   subagentsReported: true,
+  startsOwnTurns: true,
   find: (ctx, checkSignIn) => findBridged('claude', 'CLAUDE_CODE_EXECUTABLE', bridgeEntry, ctx,
     checkSignIn ? async (launch, probe) => detectClaudeCliStatus({
       hasBinary: true,

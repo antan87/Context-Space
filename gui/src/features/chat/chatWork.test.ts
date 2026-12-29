@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta } from '../../../../src/agent/conversation-types.js';
-import { currentStep, formatElapsed, groupWork, helperNow, helperSeconds, helpersStillAtWork, helperWork, stepLabel, stepRows, stepSeconds, summarizeWork, turnWork, workCount, type TurnWork } from './chatWork.js';
+import { currentStep, formatElapsed, groupWork, helperNow, helperSeconds, stillAtWork, helperWork, stepLabel, stepRows, stepSeconds, summarizeWork, turnWork, workCount, type TurnWork } from './chatWork.js';
 
 const step = (id: string, tool: string | undefined, paths: string[] = [], status: ConversationActivity['status'] = 'completed'): ConversationActivity =>
   ({ kind: 'activity', id, title: id, status, paths, ...(tool ? { tool } : {}) });
@@ -115,6 +115,15 @@ describe('turnWork', () => {
     expect(turns.map((turn) => [turn.participantId, turn.steps.length, turn.latest])).toEqual([['claude', 2, true], ['codex', 1, false], ['codex', 1, true]]);
   });
 
+  it('starts a new turn where the agent went on by itself, and does not count the wait before it', () => {
+    const timed = (id: string, startedAt: number) => ({ ...step(id, 'execute'), startedAt, endedAt: startedAt + 1_000 });
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Go' }, timed('a', 2_000), { kind: 'agent', text: 'Started.' }, { kind: 'agent', text: 'It ended.' }, timed('b', 9_001_000)],
+      [by(undefined, 1_000), by('claude', 2_000), by('claude', 4_000), { ...by('claude', 9_000_000), ownTurn: true }, by('claude', 9_001_000)],
+    );
+    expect(turns.map(({ steps, lastIndex, latest, seconds }) => [steps[0]!.id, lastIndex, latest, seconds])).toEqual([['a', 2, false, 3], ['b', 4, true, 2]]);
+  });
+
   it('tells two turns apart whose first steps have the same id', () => {
     const turns = turnWork(
       [{ kind: 'user', text: 'Go' }, step('a', 'read'), { kind: 'user', text: 'Again' }, step('a', 'read')],
@@ -202,7 +211,7 @@ describe('helpers in a turn', () => {
   });
 
   it('says which helpers go on when the agent itself is done', () => {
-    const still = (...statuses: ConversationSubagent['status'][]) => helpersStillAtWork({ helpers: statuses.map((status, index) => helper(`${index}`, 0, { status })) });
+    const still = (...statuses: ConversationSubagent['status'][]) => stillAtWork({ steps: [], helpers: statuses.map((status, index) => helper(`${index}`, 0, { status })) });
     expect(still('running', 'done')).toBe('1 helper is still working');
     expect(still('running', 'running')).toBe('2 helpers are still working');
     expect(still('running', 'needs-input')).toBe('A helper is waiting for your answer');
@@ -212,6 +221,29 @@ describe('helpers in a turn', () => {
   it('keeps reads before and after a helper apart', () => {
     const read = (id: string) => step(id, 'read', [`${id}.ts`]);
     expect(stepRows([read('a'), read('b'), helper('first', 0), read('c')]).map(({ key }) => key)).toEqual(['a', 'first', 'c']);
+  });
+});
+
+describe('a command left running', () => {
+  const left = (fields: Partial<ConversationActivity> = {}): ConversationActivity => ({ ...step('dev', 'execute', [], 'in_progress'), background: true, startedAt: 1_000, ...fields });
+
+  it('is said when the agent is done, beside its helpers', () => {
+    const helpers = [helper('a', 0, { status: 'running' })];
+    expect(stillAtWork({ helpers: [], steps: [left()] })).toBe('1 command is still running');
+    expect(stillAtWork({ helpers: [], steps: [left(), left()] })).toBe('2 commands are still running');
+    expect(stillAtWork({ helpers, steps: [left()] })).toBe('1 helper and 1 command still running');
+    expect(stillAtWork({ helpers: [], steps: [left({ status: 'completed' })] })).toBeUndefined();
+  });
+
+  it('is not what the agent is doing now', () => {
+    expect(currentStep([step('a', 'read', [], 'in_progress'), left()])?.step.id).toBe('a');
+    expect(currentStep([left()])).toBeUndefined();
+  });
+
+  it('does not make its turn longer when it ends later, or untimed when it was cut off', () => {
+    const seconds = (fields: Partial<ConversationActivity>) => turnWork([{ ...step('a', 'read'), startedAt: 0, endedAt: 5_000 }, left(fields)])[0]!.seconds;
+    expect(seconds({ status: 'completed', endedAt: 3_600_000 })).toBe(5);
+    expect(seconds({ status: 'stopped' })).toBe(5);
   });
 });
 

@@ -76,5 +76,10 @@ export interface ChatHarness {
   subagentsReported?: boolean;
   /** MCP servers a message's `_meta` reports as not working (Claude: `claudeCode.kind = "mcpServerStatus"`). */
   readMcpStatus?(meta: Record<string, unknown>): { servers: string[]; status: string } | undefined;
+  /**
+   * The agent also works without a message, such as when a command it left running ends (Claude). It then says that it is
+   * done with a usage update that has a cost.
+   */
+  startsOwnTurns?: boolean;
   quotaReply?(completeReply: string): string | undefined;
 }
