@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
 import type { ConversationActivity, ConversationEntry, RoomEntryMeta } from './conversation-types.js';
 import { Conversations } from './conversations.js';
+import { MAX_STEP_OUTPUT } from './step-output.js';
 import type { ConversationPermission } from './conversation-types.js';
 
 const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
@@ -239,6 +240,90 @@ describe('commands an agent leaves running', () => {
     // Of the three in the background, two stay open.
     await vi.waitFor(() => expect(ended()).toBe(1), { timeout: 10_000 });
   }, 30_000);
+
+  it('say how their tests came out and how long the same ones took before, also when the output comes last', async () => {
+    const room = conversations.start(cwd, 'claude', null);
+    await ready();
+    const adapter = adapters[0]!;
+    const now = vi.spyOn(Date, 'now');
+    const at = (seconds: number) => now.mockReturnValue(1_800_000_000_000 + seconds * 1000);
+    const run = { title: 'npx vitest run a 2>&1 | tail -5', paths: [], kind: 'execute' as const };
+    const results = 'Tests  1 failed | 11 passed (12)';
+    at(0);
+    adapter.emit('own_turn_started');
+    adapter.emit('activity', { ...run, id: 'first', status: 'in_progress' });
+    expect(command('first').lastSeconds).toBeUndefined();
+    at(75);
+    // Handed on to another program, a failed run ends well.
+    adapter.emit('activity', { ...run, id: 'first', status: 'completed' });
+    adapter.emit('step_output', { id: 'first', text: results, replaces: true });
+    expect(command('first')).toMatchObject({ status: 'completed', tests: { passed: 11, failed: 1 } });
+
+    adapter.emit('activity', { ...run, id: 'second', title: 'npx vitest run a', status: 'in_progress', background: true });
+    expect(command('second').lastSeconds).toBe(75);
+    at(85);
+    adapter.emit('own_turn_ended');
+    adapter.emit('step_output', { id: 'second', text: 'Tests  12 passed (12)', replaces: true });
+    expect(command('second').tests).toBeUndefined();
+    adapter.emit('background_ended', { id: 'second', status: 'completed' });
+    expect(command('second')).toMatchObject({ tests: { passed: 12, failed: 0 } });
+    expect(command('second').lastSeconds).toBeUndefined();
+
+    adapter.emit('own_turn_started');
+    // One that broke before any test ran is not how long they take.
+    adapter.emit('activity', { ...run, id: 'broken', status: 'in_progress' });
+    at(87);
+    adapter.emit('activity', { ...run, id: 'broken', status: 'failed' });
+    adapter.emit('activity', { ...run, id: 'third', status: 'in_progress' });
+    expect(command('third').lastSeconds).toBe(10);
+    adapter.emit('activity', { ...run, id: 'other', title: 'npm run build', status: 'in_progress' });
+    expect(command('other').lastSeconds).toBeUndefined();
+    // What it seemed to be at first is not what it is.
+    adapter.emit('activity', { ...run, id: 'other', title: 'npx vitest run a', status: 'in_progress' });
+    expect(command('other').lastSeconds).toBe(10);
+    adapter.emit('activity', { ...run, id: 'other', title: 'npm run build', status: 'in_progress' });
+    expect(command('other').lastSeconds).toBeUndefined();
+    // Only the end of a long output is kept, so failures before it would go untold.
+    adapter.emit('activity', { ...run, id: 'long', title: 'npm test', status: 'in_progress' });
+    adapter.emit('activity', { ...run, id: 'long', title: 'npm test', status: 'completed' });
+    adapter.emit('step_output', { id: 'long', text: results, replaces: true });
+    expect(command('long').tests).toEqual({ passed: 11, failed: 1 });
+    adapter.emit('step_output', { id: 'long', text: `\n${'line\n'.repeat(MAX_STEP_OUTPUT / 5)}Tests  3 passed (3)\n`, replaces: false });
+    expect(command('long').output).toBe(2);
+    expect(command('long').tests).toBeUndefined();
+    adapter.emit('own_turn_ended');
+    now.mockRestore();
+    expect(command('third')).toMatchObject({ status: 'stopped' });
+    expect(command('third').lastSeconds).toBeUndefined();
+    await conversations.dispose();
+    conversations = open();
+    expect(command('first', room).tests).toEqual({ passed: 11, failed: 1 });
+  });
+
+  it('say the same of the tests a helper runs', async () => {
+    conversations.start(cwd, 'claude', null);
+    await ready();
+    const adapter = adapters[0]!;
+    const step = { kind: 'activity', id: 'run', title: 'npx vitest run a | tail -5', paths: [], tool: 'execute', createdAt: 1, startedAt: 1_000 };
+    const report = (steps: object[], output?: object) => adapter.emit('subagent_update', {
+      sessionId: 'helper', parentSessionId: 'root', title: 'Helper', status: 'running', updatedAt: 1, replayed: false, trace: steps,
+    }, output);
+    const shown = () => conversations.get(cwd)!.subagents![0]!.trace as ConversationActivity[];
+    const first = { ...step, outputId: 'out-1', status: 'completed', endedAt: 61_000, output: 1 };
+    report([{ ...step, outputId: 'out-1', status: 'in_progress' }]);
+    report([first], { id: 'out-1', text: 'Tests  1 failed | 4 passed (5)', replaces: true });
+    // Output is told a little later, as it can come many times a second.
+    await vi.waitFor(() => expect(shown()[0]!.tests).toEqual({ passed: 4, failed: 1 }));
+    const second = { ...step, outputId: 'out-2', status: 'in_progress', startedAt: 70_000 };
+    report([first, second]);
+    // The helper says something in between, and what is known of its steps stays.
+    report([first, second, { kind: 'agent', text: 'Looking.', createdAt: 2 }]);
+    expect(shown()[0]!.tests).toEqual({ passed: 4, failed: 1 });
+    expect(shown()[1]!.lastSeconds).toBe(60);
+    report([first, { ...second, status: 'completed', endedAt: 75_000, output: 1 }], { id: 'out-2', text: 'Tests  5 passed (5)', replaces: true });
+    await vi.waitFor(() => expect(shown()[1]).toMatchObject({ tests: { passed: 5, failed: 0 } }));
+    expect(shown()[1]!.lastSeconds).toBeUndefined();
+  });
 
   it('are stopped with their agent', async () => {
     await startAndLeave();

@@ -1697,6 +1697,41 @@ test('a turn is one quiet line, and its steps, with the failed one and its comma
   await expect(messageFor(page)).toHaveValue('Half a thought');
 });
 
+test('a test run shows how it came out, and while it runs how long the same one took before', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
+  const goOn = () => conversation.getByRole('button', { name: 'Allow once' }).click();
+  await send(page, 'Run the slow tests');
+  await conversation.getByRole('button', { name: '1 step', exact: true }).click();
+  const row = steps.getByRole('button', { name: /Run the slow tests/ });
+  // Under a second is no time worth keeping. An earlier chat of this workspace can have run them too.
+  await expect(row).toHaveText(/(?:tests|· )(?:[2-9]s|[1-5]\ds|\d+m \d\ds)$/);
+  for (let i = 0; i < 3; i += 1) await goOn();
+  await expect(row).toHaveText(/80 passed · (?:\d+m )?\d+s$/);
+  await expect(conversation.getByText('80 passed')).toHaveCount(0);
+
+  await send(page, 'Run the slow tests');
+  await expect(conversation.getByRole('button', { name: 'Allow once' })).toBeVisible();
+  await conversation.getByRole('button', { name: '1 step', exact: true }).last().click();
+  await expect(row).toHaveText(/last time (?:\d+m )?\d+s · (?:\d+m )?\d+s$/);
+  if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'tests-running.png'), animations: 'disabled' });
+  // With little room the time that counts stays.
+  await page.setViewportSize({ width: 420, height: 800 });
+  await expect(row.getByText(/last time/)).toBeHidden();
+  await expect(row.getByText(/^(?:\d+m )?\d+s$/)).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (let i = 0; i < 3; i += 1) await goOn();
+  await expect(row).toHaveText(/80 passed · (?:\d+m )?\d+s$/);
+
+  await send(page, 'Look around');
+  await expect(conversation.getByText('The draft is saved in the store. One test fails.')).toBeVisible();
+  await conversation.getByRole('button', { name: '5 steps', exact: true }).click();
+  await expect(steps.getByRole('button', { name: /Run the tests/ })).toHaveText('Run the tests1 failed · 11 passed');
+  if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'tests-failed.png'), animations: 'disabled' });
+});
+
 test('a command the agent leaves running is said in the chat and shown as running, until it ends with its own result', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await startConversation(page);

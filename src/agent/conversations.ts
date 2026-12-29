@@ -24,6 +24,7 @@ import type {
 } from './conversation-room.js';
 import { ConversationRecords } from './conversation-record.js';
 import { StepOutputs } from './step-output.js';
+import { TestTimes } from './test-runs.js';
 import type { StepOutput } from './conversation-types.js';
 import { OpenRooms } from './open-rooms.js';
 import { ConversationTurns } from './conversation-turns.js';
@@ -89,6 +90,7 @@ export class Conversations {
   private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
   private readonly outputs: StepOutputs;
+  private readonly testTimes: TestTimes;
   private readonly tokens: RoomTokens;
   private readonly queue: ConversationQueue;
   private readonly agentTalk: AgentMessages;
@@ -183,6 +185,7 @@ export class Conversations {
       this.publish(cwd, room);
     });
     this.outputs = new StepOutputs((cwd) => this.records.outputDir(cwd));
+    this.testTimes = new TestTimes((cwd) => this.records.outputDir(cwd));
     this.tokens = new RoomTokens((cwd, id) => this.ending.has(cwd) ? undefined : this.rooms.find(cwd, id), recordsDir);
     const chat: ChatHost = {
       isOpen: (cwd, room) => this.rooms.has(cwd, room),
@@ -940,6 +943,8 @@ export class Conversations {
         cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
         save: () => this.tryWriteRoomRecord(cwd, room),
         writeOutput: (entryId, text, replaces) => this.outputs.write(cwd, entryId, text, replaces),
+        readOutput: (entryId) => this.outputs.read(cwd, entryId),
+        testTimes: this.testTimes,
         learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });
       adapter.on('session', (sessionId: string) => {
@@ -1340,6 +1345,7 @@ export class Conversations {
     await Promise.all([...this.closing].filter(([, closing]) => closing.cwd === cwd).map(([close]) => close));
     if (forget) {
       this.outputs.forget(cwd);
+      this.testTimes.forget(cwd);
       this.records.cancelPending(cwd);
       await Promise.allSettled([this.records.flush(cwd), this.outputs.flush(cwd)]);
       this.records.forget(cwd);

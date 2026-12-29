@@ -232,6 +232,9 @@ export function stepLabel(step: ConversationActivity): string {
 
 export const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
+/** The step went wrong, or its tests did: a command that hands their output on can end well all the same. */
+export const stepFailed = ({ status, tests }: ConversationActivity) => status === 'failed' || Boolean(tests?.failed);
+
 /** How long a step ran, or has run so far. Nothing for a step that was not timed, or was stopped at an unknown time. */
 export function stepSeconds(step: ConversationActivity, now: number): number | undefined {
   if (step.startedAt === undefined) return undefined;
