@@ -14,7 +14,7 @@ import {
 } from '../../shared/dashboard.js';
 import { atomicWriteJson } from '../../utils/fs-safety.js';
 import { DashboardError, type Dashboards } from './index.js';
-import { boardNameSchema as nameSchema, loadExamples, plainDescription, readBoardFile } from './share.js';
+import { boardNameSchema as nameSchema, loadExamples, MAX_BOARD_FILE, plainDescription, readBoardFile } from './share.js';
 import { idSchema, readJsonFile, readVendor, sha256, whatIsWrong, type LoadedVendor } from './vendors.js';
 
 /** About three years. */
@@ -135,6 +135,7 @@ export class Boards {
         return { size, ...content };
       }),
     };
+    if (Buffer.byteLength(JSON.stringify(file, null, 2)) > MAX_BOARD_FILE) throw new DashboardError('This dashboard is too large for one file, which can hold 1 MB. Split it, or shorten the code in its widgets.');
     const { key, filledIn } = await this.dashboards.privateIn(JSON.stringify(file));
     if (key) throw new DashboardError(`The key of “${key}” is written in one of the widgets, so this cannot be shared. Take it out of the query or the code.`);
     return { file, notes: [...notes, ...filledIn.map(({ connection, value }) => `It mentions “${value}” from your connection “${connection}”.`)] };

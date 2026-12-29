@@ -67,6 +67,12 @@ describe('a dashboard as a file', () => {
     await expect(mine.boards.export((await mine.boards.create('Empty')).id)).rejects.toThrow('nothing to share');
   });
 
+  it('is not made when it would be too large to open', async () => {
+    const { id, root, widget } = await shop();
+    for (let i = 0; i < 53; i += 1) await mine.dashboards.saveWidget(root, { ...widget, title: `Large ${i}`, draw: { kind: 'code', code: 'x'.repeat(20_000) } });
+    await expect(mine.boards.export(id)).rejects.toThrow('too large');
+  });
+
   it('opens on another computer without asking any vendor, and runs only what the person there allows', async () => {
     const { file } = await mine.boards.export((await shop()).id);
     expect(await theirs.boards.readFile(passed(file))).toMatchObject({ name: 'My shop', widgets: [{ title: 'Open orders', query: '/orders?of=$account' }, { kind: 'code' }], sources: [{ vendor: 'acme', name: 'Acme', state: 'new', origins: ['https://api.acme.test'] }] });

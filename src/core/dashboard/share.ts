@@ -13,6 +13,9 @@ import { listJson, readJsonFile, widgetSchema, type VendorDescription } from './
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
 export const boardNameSchema = z.string().trim().min(1, 'give it a name').max(80);
+/** What the import accepts, written the way a file is saved. A larger one could be made but not opened. */
+export const MAX_BOARD_FILE = 1024 * 1024;
+
 const fileSchema = z.strictObject({
   dashboard: z.literal(1),
   name: boardNameSchema,
