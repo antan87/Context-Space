@@ -50,6 +50,8 @@ declare module 'electron' {
   export interface WebContents extends NavigationHistory {
     navigationHistory?: NavigationHistory;
     getTitle(): string;
+    isLoading(): boolean;
+    setZoomFactor(factor: number): void;
     close(options?: { waitForBeforeUnload?: boolean }): void;
     stop(): void;
     isDevToolsOpened(): boolean;
@@ -93,9 +95,16 @@ declare module 'electron' {
     addWordToSpellCheckerDictionary?(word: string): boolean;
   }
 
+  export interface View {
+    addChildView(view: WebContentsView): void;
+    removeChildView(view: WebContentsView): void;
+  }
+
   export class BrowserWindow {
     static getAllWindows(): BrowserWindow[];
     webContents: WebContents;
+    contentView: View;
+    getContentSize(): [number, number];
     constructor(options?: Record<string, unknown>);
     loadURL(url: string): Promise<void>;
     loadFile(filePath: string): Promise<void>;

@@ -1,5 +1,5 @@
 import { stopOwnedUnixTree } from './lib/process-tree.js';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
 import { spawn, spawnSync } from 'child_process';
 import { existsSync, statSync, createWriteStream, readdirSync } from 'fs';
 import os from 'os';
@@ -49,6 +49,8 @@ let backendProcess;
 let assignedPort = 0;
 let readyTimer = null;
 const browserController = createBrowserViewController({
+  WebContentsView,
+  session,
   getMainWindow: () => mainWindow,
   getAssignedPort: () => assignedPort,
   diag,

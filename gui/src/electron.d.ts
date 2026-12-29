@@ -21,6 +21,7 @@ declare global {
     loading: boolean;
     devToolsOpen: boolean;
     error: string | null;
+    seq?: number;
   }
 
   interface ContextSpaceDesktopBrowserBounds {
@@ -28,6 +29,7 @@ declare global {
     y: number;
     width: number;
     height: number;
+    viewportWidth?: number | null;
   }
 
   interface ContextSpaceDesktopBridge {
@@ -47,7 +49,7 @@ declare global {
       onEvent: (listener: (state: ContextSpaceDesktopUpdateState) => void) => () => void;
     };
     browser?: {
-      navigate: (workspaceId: string, url: string) => Promise<{ ok: boolean; error?: string; state?: ContextSpaceDesktopBrowserState }>;
+      navigate: (workspaceId: string, url: string) => Promise<{ ok: boolean; aborted?: boolean; error?: string; state?: ContextSpaceDesktopBrowserState }>;
       setBounds: (workspaceId: string, bounds: ContextSpaceDesktopBrowserBounds, visible: boolean) => Promise<boolean>;
       back: (workspaceId: string) => Promise<boolean>;
       forward: (workspaceId: string) => Promise<boolean>;
