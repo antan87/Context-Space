@@ -39,8 +39,8 @@ export function BoardSources({ open, onOpenChange, board, vendors, connections, 
             <p className="text-xs text-muted-foreground">Connect once, use on every dashboard. Agents of all workspaces can read a source that is switched on.</p>
           </div>
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-          {form?.existing && board ? (
-            <ConnectionForm vendor={form.vendor} existing={form.existing} base={boardPath(board.id)} shared={agents.includes(form.existing.id)} readers="Agents" onBack={() => setForm(null)} onConnected={done} />
+          {form?.existing ? (
+            <ConnectionForm vendor={form.vendor} existing={form.existing} base={board ? boardPath(board.id) : async () => boardPath(await needBoard())} shared={agents.includes(form.existing.id)} readers="Agents" onBack={() => setForm(null)} onConnected={done} />
           ) : form ? (
             <QuickConnect
               vendor={form.vendor} title={'Connect ' + form.vendor.name} forAgents={false} connect={(input) => boardApi.connect(input)} onCancel={() => setForm(null)}

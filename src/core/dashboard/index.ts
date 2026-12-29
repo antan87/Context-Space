@@ -23,7 +23,7 @@ import { findSources } from './found.js';
 import { suggestShape } from './suggest.js';
 import { AddressBlockedError, sendRequest, type SendRequest, type VendorAnswer } from './request.js';
 import {
-  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, queryProblem, readJsonFile, sha256, whatIsWrong, widgetSchema, writeVendor,
+  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, queryProblem, readJsonFile, readVendor, sha256, whatIsWrong, widgetSchema, writeVendor,
   type LoadedVendor,
 } from './vendors.js';
 
@@ -156,11 +156,14 @@ export class Dashboards {
   }
 
   /** Tests, and saves only when the test went well. */
-  async saveConnection(input: unknown): Promise<{ connection: Connection | null; test: QueryPreview }> {
-    const { connection, vendor, test: query } = await this.readInput(input);
+  async saveConnection(input: unknown, candidateVendor?: unknown): Promise<{ connection: Connection | null; test: QueryPreview }> {
+    const { connection, vendor, test: query, saveVendor } = await this.readInput(input, candidateVendor);
     const test = shown(await this.once(vendor, connection, query, 3, { rows: '', columns: {} }));
     if (test.problem) return { connection: null, test };
     await this.oneAtATime(async () => {
+      if (saveVendor && !(await this.loadVendors()).vendors.has(vendor.view.id)) {
+        await this.asked(() => writeVendor(this.vendorFolder, saveVendor));
+      }
       const others = (await this.readConnections()).filter((c) => c.id !== connection.id);
       await this.writeConnections([...others, connection]);
     });
@@ -400,9 +403,12 @@ export class Dashboards {
     }
   }
 
+  private isBoard(root: string): boolean {
+    return path.dirname(path.resolve(root)) === path.resolve(this.home, 'boards');
+  }
   /** The app's own dashboards share one switch for each connection. A workspace has its own. */
   private agentsKey(root: string): string {
-    const at = path.resolve(root), boards = path.join(this.home, 'boards');
+    const at = path.resolve(root), boards = path.resolve(this.home, 'boards');
     return path.dirname(at) === boards ? boards : at;
   }
   private agentsOf(permissions: Permissions, root: string): string[] { return permissions.agents[this.agentsKey(root)] ?? []; }
@@ -429,7 +435,11 @@ export class Dashboards {
 
   private async agentConnection(workspace: string, id: string): Promise<{ vendor: LoadedVendor; connection: SavedConnection }> {
     if (!this.agentsOf(await this.readPermissions(), workspace).includes(id)) {
-      throw new DashboardError('The person has not let agents in this workspace read with that connection. Ask them to switch it on under Insights, Data connections.');
+      throw new DashboardError(
+        this.isBoard(workspace)
+          ? 'The person has not let agents read with that connection on Dashboards. Ask them to switch it on under Dashboards, Sources, or use dashboard_ask_source.'
+          : 'The person has not let agents in this workspace read with that connection. Ask them to switch it on under Insights, Data connections.',
+      );
     }
     const found = await this.usableConnection(id);
     this.mayWriteQueries(found);
@@ -507,10 +517,21 @@ export class Dashboards {
     return reset > 0 ? (reset > 1_000_000_000 ? reset * 1000 - this.now() : reset * 1000) : undefined;
   }
 
-  private async readInput(value: unknown): Promise<{ connection: SavedConnection; vendor: LoadedVendor; test: string }> {
+  private async readInput(value: unknown, candidateVendor?: unknown): Promise<{ connection: SavedConnection; vendor: LoadedVendor; test: string; saveVendor?: unknown }> {
     const input: ConnectionInput = await this.asked(() => inputSchema.parse(value));
-    const vendor = (await this.loadVendors()).vendors.get(input.vendor);
-    if (!vendor) throw new DashboardError('There is no such vendor.', 'missing');
+    const existing = (await this.loadVendors()).vendors.get(input.vendor);
+    let vendor: LoadedVendor;
+    let saveVendor: unknown;
+    if (existing) {
+      vendor = existing;
+    } else if (candidateVendor !== undefined) {
+      const candidate = await this.asked(() => readVendor(candidateVendor, false));
+      if (candidate.view.id !== input.vendor) throw new DashboardError('There is no such vendor.', 'missing');
+      vendor = candidate;
+      saveVendor = candidate.description;
+    } else {
+      throw new DashboardError('There is no such vendor.', 'missing');
+    }
     const { addresses, fields: wanted, signIn } = vendor.description;
     const origin = cleanOrigin(input.origin);
     if (!origin) throw new DashboardError('Write only the start of the address, such as https://api.example.com.');
@@ -533,6 +554,7 @@ export class Dashboards {
     const parsed = keySchema.parse(key);
     return {
       vendor,
+      saveVendor,
       test: input.test ?? vendor.description.test,
       connection: { id: input.id ?? `c-${randomUUID()}`, vendor: input.vendor, vendorDigest: vendor.view.digest, name: input.name, origin, fields, key: parsed, allowPrivate: input.allowPrivate ?? false, stamp: randomUUID() },
     };

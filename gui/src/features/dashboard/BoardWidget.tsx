@@ -47,6 +47,7 @@ export function BoardWidget({ board, view, size, range, readings, vendor, picked
   });
   const result = data.data, wrong = data.error?.message ?? result?.problem?.message;
   useEffect(() => onData(id, result), [id, result, onData]);
+  useEffect(() => () => onData(id, undefined), [id, onData]);
 
   const keys = (event: KeyboardEvent) => {
     if (!moving || event.target !== event.currentTarget) return;

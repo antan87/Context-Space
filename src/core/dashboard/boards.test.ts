@@ -84,11 +84,18 @@ describe('dashboards of the whole app', () => {
 
 describe('one number a day', () => {
   it('is saved also when no dashboard is open, once, and only for a widget with one number', async () => {
-    const { id } = await withWidgets();
+    const { id, root, connection } = await withWidgets();
+    const lineWidget = await dashboards.saveWidget(root, {
+      title: 'Orders trend', vendor: 'acme', query: '/daily', everyMinutes: 60,
+      shape: { rows: 'days', columns: { day: 'day', open: 'open' } },
+      draw: { kind: 'line', label: 'day', value: 'open' },
+    });
+    const lineView = (await dashboards.view(root)).widgets.find((entry) => entry.widget.id === lineWidget.id)!;
+    await dashboards.allow(root, lineWidget.id, lineView.digest, connection);
     sent = [];
     await boards.readToday();
     await boards.readToday();
-    expect(sent).toHaveLength(1);
+    expect(sent.map((request) => request.path)).toEqual(['/orders']);
     now += DAY; answer = says({ open: 9 });
     await boards.readToday();
     expect((await boards.view(id)).readings).toEqual({ 'open-orders': [{ day: '2026-12-01', value: 4 }, { day: '2026-12-02', value: 9 }] });
@@ -138,10 +145,22 @@ describe('an agent that needs a source', () => {
 
     answer = { status: 401, headers: {}, text: '{}' };
     expect((await boards.answerRequest(request!.id, input, true)).connection).toBeNull();
-    expect((await boards.view(id)).requests).toHaveLength(1);
+    expect((await dashboards.vendors()).vendors.some((vendor) => vendor.id === 'acme')).toBe(false);
+    expect((await boards.view(id)).requests).toMatchObject([{ id: request!.id, proposed: true }]);
     answer = says({ open: 1 });
     expect((await boards.answerRequest(request!.id, input, true)).connection).toBeTruthy();
+    expect((await dashboards.vendors()).vendors.some((vendor) => vendor.id === 'acme')).toBe(true);
     expect(await boards.view(id)).toMatchObject({ requests: [], agents: [expect.any(String)] });
+  });
+
+  it('leaves no proposed vendor file behind when declined after a failed test', async () => {
+    const { id } = await boards.create('Shop');
+    const asked = await boards.askForSource(id, 'alpha', { why: 'Refunds', description });
+    answer = { status: 401, headers: {}, text: '{}' };
+    expect((await boards.answerRequest(asked.id, input, true)).connection).toBeNull();
+    await boards.dropRequest(asked.id);
+    expect((await dashboards.vendors()).vendors.some((vendor) => vendor.id === 'acme')).toBe(false);
+    expect((await boards.view(id)).requests).toEqual([]);
   });
 
   it('cannot take a known name, hide the address, or bring a language nobody can check', async () => {
@@ -222,6 +241,11 @@ describe('what a widget says', () => {
     expect(say(jump)).toMatchObject({ unusual: true, bad: false, text: 'Unusual. Normally 100 to 101' });
     expect(say(jump, { good: 'low' }).bad).toBe(true);
     expect(say(jump, { good: 'high' }).bad).toBe(false);
+    expect(say([...Array(13).fill(0), 50], { good: 'low' })).toMatchObject({ unusual: true, bad: true, text: 'Unusual. Normally 0' });
+    expect(say(Array(14).fill(0)).unusual).toBeFalsy();
+    const drop = days([...Array(13).fill(100), 20]);
+    expect(finding(line, drop, until).unusual).toBeFalsy();
+    expect(finding(line, drop, until + DAY)).toMatchObject({ unusual: true, text: 'Unusual. Normally 100' });
   });
   it('does not call a day low that is not over yet', () => {
     const rows = days([...flat(100, 14), 5]);

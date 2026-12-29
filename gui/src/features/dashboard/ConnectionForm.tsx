@@ -9,7 +9,7 @@ interface Props {
   vendor: Vendor;
   existing?: Connection;
   /** The page to change who may read with it. */
-  base: string;
+  base: string | (() => Promise<string>);
   /** Agents in this workspace may already read with it. */
   shared: boolean;
   /** Who may read with it when the switch is on. */
@@ -61,8 +61,10 @@ export function ConnectionForm({ vendor, existing, base, shared, readers = 'Agen
       if (!result.connection) throw new Error(result.test.problem?.message ?? 'Could not test this connection.');
       savedId.current = result.connection.id;
       const agents = data.has('agents');
-      if (agents !== shared)
-        await apiFetch(base + '/agents', { method: 'PUT', body: JSON.stringify({ connection: result.connection.id, on: agents }) });
+      if (agents !== shared) {
+        const target = typeof base === 'function' ? await base() : base;
+        await apiFetch(target + '/agents', { method: 'PUT', body: JSON.stringify({ connection: result.connection.id, on: agents }) });
+      }
       onConnected(result.connection, input.test);
     } catch (e) {
       setError((e as Error).message);

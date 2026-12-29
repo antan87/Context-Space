@@ -19,7 +19,7 @@ const shop = {
 };
 
 // The built HTTP handlers and real files. Only the outside services are simulated.
-async function openDashboards(page: Page, info: TestInfo, seeded = false) {
+async function openDashboards(page: Page, info: TestInfo, seeded: boolean | 'source-only' = false) {
   const { Dashboards } = await import('../../dist/core/dashboard/index.js');
   const { Boards } = await import('../../dist/core/dashboard/boards.js');
   const { registerDashboardRoutes } = await import('../../dist/http/dashboard-routes.js');
@@ -40,9 +40,11 @@ async function openDashboards(page: Page, info: TestInfo, seeded = false) {
   let connection = '';
   if (seeded) {
     connection = (await dashboards.saveConnection({ vendor: 'shop', name: 'My shop', origin: 'https://shop.example.test', fields: {}, key: { from: 'saved', value: 'right' } })).connection!.id;
-    const { id } = await boards.create('Shop');
-    await dashboards.addStarters((await boards.root(id))!, connection);
-    await boards.change(id, { layout: [{ widget: 'orders', size: 'M' }, { widget: 'refunds', size: 'M' }, { widget: 'open-orders', size: 'S' }] });
+    if (seeded === true) {
+      const { id } = await boards.create('Shop');
+      await dashboards.addStarters((await boards.root(id))!, connection);
+      await boards.change(id, { layout: [{ widget: 'orders', size: 'M' }, { widget: 'refunds', size: 'M' }, { widget: 'open-orders', size: 'S' }] });
+    }
   }
   const app = new Hono();
   registerDashboardRoutes(app, async () => null, dashboards, { boards });
@@ -187,4 +189,16 @@ test('everything stays reachable on a narrow screen', async ({ page }, info) => 
   await page.getByRole('button', { name: 'More for Orders' }).click();
   await page.getByRole('menuitem', { name: 'Move later' }).click();
   await expect.poll(() => page.locator('[data-widget] h2').allTextContents()).toEqual(['Refunds', 'Orders', 'Open orders']);
+});
+
+test('editing an existing connection before any dashboard exists updates it in place', async ({ page }, info) => {
+  const { boards, dashboards } = await openDashboards(page, info, 'source-only');
+  await page.getByRole('button', { name: 'Sources' }).click();
+  const sources = page.getByRole('dialog', { name: 'Sources' });
+  await sources.getByRole('button', { name: 'Edit My shop' }).click();
+  await expect(sources.getByRole('heading', { name: 'Edit connection' })).toBeVisible();
+  await sources.getByLabel('Connection name').fill('Renamed shop');
+  await sources.getByRole('button', { name: 'Test and save' }).click();
+  await expect.poll(async () => (await dashboards.connections()).map((entry) => entry.name)).toEqual(['Renamed shop']);
+  expect((await boards.list()).boards).toEqual([]);
 });

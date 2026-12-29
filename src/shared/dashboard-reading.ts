@@ -95,8 +95,10 @@ export function finding(draw: WidgetDrawing, rows: WidgetRow[], now = Date.now()
     result.usual = [at(0.1), at(0.9)];
     const middle = average(before), spread = Math.sqrt(average(before.map((value) => (value - middle) ** 2)));
     const high = last > middle;
-    if (spread > 0 && Math.abs(last - middle) > 2.5 * spread && !(unfinished && !high)) {
-      return { ...result, unusual: true, bad: draw.good !== undefined && (draw.good === 'low') === high, text: `Unusual. Normally ${sayNumber(sorted[0]!)} to ${sayNumber(sorted.at(-1)!, unit)}` };
+    const extreme = spread > 0 ? Math.abs(last - middle) > 2.5 * spread : last !== middle;
+    if (extreme && !(unfinished && !high)) {
+      const normally = sorted[0] === sorted.at(-1) ? sayNumber(sorted[0]!, unit) : `${sayNumber(sorted[0]!)} to ${sayNumber(sorted.at(-1)!, unit)}`;
+      return { ...result, unusual: true, bad: draw.good !== undefined && (draw.good === 'low') === high, text: `Unusual. Normally ${normally}` };
     }
   }
   if (days && days.length >= 14) {

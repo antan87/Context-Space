@@ -134,7 +134,7 @@ export class Boards {
     const key = `${id}\n${widgetId}\n${this.today()}`;
     if (this.now() - (this.written.get(key) ?? -Infinity) < WRITE_EVERY_MS) return;
     const widget = (await this.dashboards.view(path.join(this.folder, id))).widgets.find((entry) => entry.widget.id === widgetId)?.widget;
-    if (!widget || !isCounted(widget) || (range !== DAILY_RANGE && followsRange(widget.query))) return;
+    if (!widget || !isCounted(widget) || result.rows!.length !== 1 || (range !== DAILY_RANGE && followsRange(widget.query))) return;
     const value = chartValues(widget.draw, result.rows!).values?.at(-1);
     if (typeof value !== 'number') return;
     await this.dashboards.oneAtATime(async () => {
@@ -172,7 +172,7 @@ export class Boards {
     } else {
       vendor = this.proposal(ask.description);
       if (known.has(vendor.id)) throw new DashboardError(`"${vendor.id}" is already known. Ask for it with "vendor".`);
-      saved = { board, workspace, why: ask.why, vendor: vendor.id, description: ask.description };
+      saved = { board, workspace, why: ask.why, vendor: vendor.id, description: withoutLinks(ask.description) };
     }
     const id = `r-${randomUUID()}`;
     await this.changeRequests((requests) => {
@@ -183,14 +183,12 @@ export class Boards {
     return { id, board, workspace, why: ask.why, vendor, proposed: !('vendor' in ask) };
   }
 
-  /** The person agrees: the vendor is saved when it is new, the connection is tried, and agents may read with it if they said so. */
+  /** The person agrees: the vendor is saved only after the connection works, and agents may read with it if they said so. */
   async answerRequest(id: string, input: Omit<ConnectionInput, 'id' | 'vendor'>, agentsMayRead: boolean): Promise<{ connection: Connection | null; test: QueryPreview }> {
     const request = (await this.readRequests()).find((entry) => entry.id === id);
     if (!request) throw new DashboardError('That question is gone.', 'missing');
-    if (request.description !== undefined && !(await this.dashboards.vendors()).vendors.some((vendor) => vendor.id === request.vendor)) {
-      await this.dashboards.saveVendor(withoutLinks(request.description));
-    }
-    const saved = await this.dashboards.saveConnection({ ...input, vendor: request.vendor });
+    const candidate = request.description !== undefined ? withoutLinks(request.description) : undefined;
+    const saved = await this.dashboards.saveConnection({ ...input, vendor: request.vendor }, candidate);
     if (!saved.connection) return saved;
     if (agentsMayRead) await this.dashboards.letAgentsRead(path.join(this.folder, request.board), saved.connection.id, true);
     await this.dropRequest(id);
@@ -247,8 +245,8 @@ export class Boards {
   }
 }
 
-/** Only a number that means the same thing every day is kept. A ranking has no single number. */
-const isCounted = (widget: Widget): boolean => widget.draw.kind === 'number' || widget.draw.kind === 'line';
+/** Only a single-number widget is saved once a day. Lines already bring their own history. */
+const isCounted = (widget: Widget): boolean => widget.draw.kind === 'number';
 
 function withoutLinks(description: unknown): unknown {
   const signIn = (description as { signIn?: Record<string, unknown> } | null)?.signIn;
