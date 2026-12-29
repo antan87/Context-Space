@@ -72,6 +72,12 @@ const send = async (page: Page, text: string) => {
   await messageFor(page).fill(text);
   await conversationFor(page).getByRole('button', { name: 'Send', exact: true }).click();
 };
+/** To an agent at its limit: a message waits for the reset, unless the person sends it anyway. */
+const sendAtLimit = async (page: Page, text: string) => {
+  await messageFor(page).fill(text);
+  await conversationFor(page).getByRole('button', { name: /^Send at / }).click();
+  await conversationFor(page).getByRole('region', { name: 'Queued messages' }).getByRole('button', { name: 'Send now' }).click();
+};
 const selectModel = async (page: Page, label: string) => {
   await modelFor(page).click();
   await page.getByRole('option', { name: label, exact: true }).click();
@@ -2323,6 +2329,35 @@ test('one-time handover shows access, explains a refusal and lets the person ret
   await expect(chat.locator('[data-limit-resume]')).toHaveCount(0);
 });
 
+test('a message to an agent at its limit waits for the reset, and holds up nobody else', async ({ page }) => {
+  await startConversation(page);
+  await addCodexForHandover(page, 'Can edit', 'Claude');
+  const conversation = conversationFor(page);
+  const queue = conversation.getByRole('region', { name: 'Queued messages' });
+  const yours = conversation.getByRole('article', { name: 'You' });
+  await send(page, 'Report limit reached');
+  await expect(iconFor(page, 'Claude').locator('[data-limit-notice="reached"]')).toBeVisible();
+
+  await messageFor(page).fill('Look at this later');
+  await conversation.getByRole('button', { name: /^Send at / }).click();
+  await expect(messageFor(page)).toHaveValue('');
+  await expect(queue.getByRole('status')).toHaveText('1 queued · Waits for a limit to reset');
+  await expect(queue.getByRole('listitem')).toHaveText(/^Look at this laterClaude at \S/);
+  await expect(yours).toHaveCount(1);
+
+  await chooseAgent(page, 'Codex');
+  await send(page, 'Where is the draft saved?');
+  await expect(yours).toHaveCount(2);
+  await expect(conversation.getByText('The draft stays with the conversation.', { exact: true })).toBeVisible();
+  await expect(queue.getByRole('listitem')).toHaveCount(1);
+  await page.reload();
+  await expect(queue.getByRole('listitem')).toHaveText(/^Look at this laterClaude at \S/);
+
+  await queue.getByRole('button', { name: 'Send now' }).click();
+  await expect(yours).toHaveCount(3);
+  await expect(queue).toHaveCount(0);
+});
+
 test('automatic handover is off by default, can be cleared, and only runs after opt-in', async ({ page }) => {
   await startConversation(page);
   const chat = conversationFor(page);
@@ -2397,7 +2432,7 @@ test('a reached limit offers to continue at the reset, or only to tell, and writ
   await line.getByRole('button', { name: 'Cancel' }).click();
   await line.getByRole('button', { name: 'Only tell me at the reset' }).click();
   await expect(line).toHaveText(/^Tells you at /);
-  await send(page, 'Report limit');
+  await sendAtLimit(page, 'Report limit');
   await expect(line).toHaveCount(0);
 });
 
@@ -2418,7 +2453,7 @@ test('Always continue is one setting in the usage popup, and plans the reset whe
     // Turned on while a limit is reached: it counts for this one too.
     await expect(line).toHaveAttribute('data-limit-resume', 'waiting');
     await page.keyboard.press('Escape');
-    await send(page, 'Report limit');
+    await sendAtLimit(page, 'Report limit');
     await expect(line).toHaveCount(0);
     await send(page, 'Stop at the limit');
     await expect(line).toHaveText(/^Continues at /);

@@ -5,12 +5,13 @@ import { AddAgentButton, type AddAgentProps } from '../AddAgent.js';
 import { AttachButton, AttachedFiles } from '../MessageFiles.js';
 import { AgentSettings } from './AgentSettings.js';
 import { nameList, type messageAvailability, type Recipients } from './messageTargets.js';
+import { formatReset } from '../chatLimits.js';
 import type { RoomView } from './roomView.js';
 import type { ConversationActions } from './useConversationActions.js';
 import type { MessageDraft } from './useMessageDraft.js';
 
 /** The message being written, with the settings of the agent it is for, and Send, Queue and Stop. */
-export function MessageBox({ workspaceId, room, recipients, draft, availability, connected, canAttach, actions, launcher, composer, describedBy, agents, tools }: {
+export function MessageBox({ workspaceId, room, recipients, draft, availability, connected, canAttach, actions, launcher, composer, describedBy, agents, tools, now }: {
   workspaceId: string;
   room: RoomView;
   recipients: Recipients;
@@ -26,11 +27,12 @@ export function MessageBox({ workspaceId, room, recipients, draft, availability,
   agents: ReactNode;
   /** What the agent in focus can use. */
   tools: ReactNode;
+  now: number;
 }) {
   const { pending, changingIds } = actions;
   const { targets, leftOut } = recipients;
   const isEveryone = targets.length > 1 && targets.length === room.live.length && !leftOut.length;
-  const { canSend, canQueue, waits } = availability;
+  const { canSend, canQueue, waits, afterReset, sendsAt } = availability;
   const { focused, stopTarget, empty } = room;
   const disabled = !connected || pending;
   const several = room.participants.length > 1;
@@ -64,12 +66,12 @@ export function MessageBox({ workspaceId, room, recipients, draft, availability,
             disabled={!connected || actions.stopPending || !stopTarget.canStop}
             onClick={() => void actions.stop(stopTarget.participant.id, stopTarget.turnId)} />
         )}
-        {!empty && !canSend && (canQueue || waits) ? (
-          <IconButton type="submit" size="sm" variant="outline" label="Queue" icon={<Clock className="size-3.5" aria-hidden="true" />}
+        {!empty && !canSend && (canQueue || waits) && (!afterReset || sendsAt !== null) ? (
+          <IconButton type="submit" size="sm" variant="outline" label={sendsAt === null ? 'Queue' : `Send at ${formatReset(sendsAt, now)}`} icon={<Clock className="size-3.5" aria-hidden="true" />}
             disabled={!canQueue || pending || !draft.hasMessage} />
         ) : (
           <IconButton type="submit" size="sm" variant="outline" label="Send" icon={<ArrowUp className="size-4" aria-hidden="true" />}
-            disabled={!canSend || pending || !draft.hasMessage || empty}
+            disabled={!(canSend || (afterReset && canQueue)) || pending || !draft.hasMessage || empty}
             className="border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground" />
         )}
       </div>

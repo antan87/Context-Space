@@ -994,15 +994,21 @@ test('an agent at its limit drops out while others can answer, and stays when it
   await expect(conversation.locator('[data-limit-notice]')).toHaveCount(0);
 });
 
-test('an agent at its limit gets the message when the person adds it anyway', async ({ page }) => {
-  await setupMultiAgentMock(page, 'light', (snapshot) => threeAgents(snapshot, true));
+test('an agent at its limit gets the message when the person adds it anyway, once the limit resets', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', (snapshot) => threeAgents(snapshot, true));
   await page.goto('/#/workspaces/multi/chat');
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   const box = conversation.getByRole('textbox', { name: 'Message', exact: true });
   await conversation.locator('[data-agent-pill="Codex"]').click({ modifiers: ['Control'] });
   await expect(box).toHaveAttribute('placeholder', 'Write to Claude and Codex');
+  // Claude gets it now and Codex later: the app sorts that out from one request.
+  await box.fill('Both of you');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => actions.find((a) => a.action === 'queue')).toMatchObject({ afterReset: true, targetParticipantIds: ['p-claude', 'p-codex'] });
   await conversation.locator('[data-agent-pill="Codex"]').click();
   await expect(box).toHaveAttribute('placeholder', 'Write to Codex');
+  await expect(conversation.getByRole('group', { name: 'Usage limit' })).toContainText(/^Codex hit its limit\. What you send waits until /);
+  await expect(conversation.getByRole('button', { name: /^Send at \S/ })).toBeVisible();
 });
 
 test('two agents stand side by side in the narrow panel', async ({ page }, testInfo) => {

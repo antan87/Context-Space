@@ -528,6 +528,13 @@ export interface ConversationQueued {
   files?: ConversationFile[];
   targetParticipantIds?: string[];
   turnMode?: RoomTurnMode;
+  /** It waits for the limit of the agent it is for, which resets then. The other messages go past it. */
+  waitsUntil?: number;
+}
+
+/** Whether anything waits for its turn. A message that waits for a limit to reset holds nothing up. */
+export function hasNextInQueue(queue: readonly ConversationQueued[]): boolean {
+  return queue.some(({ waitsUntil }) => waitsUntil === undefined);
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';

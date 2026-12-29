@@ -20,7 +20,7 @@ import { nameList } from './messageTargets.js';
 import { EarlierDrafts } from './OtherDrafts.js';
 import { TurnSequence } from './TurnSequence.js';
 
-type BoxProps = Omit<Parameters<typeof MessageBox>[0], 'agents' | 'tools'>;
+type BoxProps = Omit<Parameters<typeof MessageBox>[0], 'agents' | 'tools' | 'now'>;
 
 /** Everything below the messages: what waits for the person, the message box with the agents it goes to, and the queue. */
 export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, onTargets, onFocusAgent, onCommand, onCompact, onReconnect, onRemove, onHandedOver, ...box }: BoxProps & {
@@ -45,8 +45,11 @@ export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, 
   const { participants, focusedId } = room;
   const disabled = !connected || pending;
   const firstLive = room.live[0];
-  const queued = snapshot.queue?.length ?? 0;
   const plan = snapshot.limitResume;
+  // What waits for another agent's limit is not part of what goes next, or of what goes at this reset.
+  const queue = snapshot.queue ?? [];
+  const queued = queue.filter(({ waitsUntil, targetParticipantIds }) => waitsUntil === undefined
+    || (plan && targetParticipantIds?.includes(plan.participantId))).length;
   useResetNotification(plan, participants);
 
   const handover = handoverOptions(snapshot, focusedId, now);
@@ -85,7 +88,7 @@ export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, 
         <LimitNote about={note && `${plan ? `${plan.action}:${plan.state}:` : ''}${note.about}`} text={plan && !leftOut.length ? '' : note?.text ?? ''}>
           {limitActions}
         </LimitNote>
-        <MessageBox {...box}
+        <MessageBox {...box} now={now}
           agents={room.empty ? null : (
             <AgentRow room={room} targets={targets} leftOut={leftOut} limitedIds={limitedIds} now={now} changingIds={actions.changingIds} disabled={disabled}
               limitedId={limited?.id} limitActions={limitActions}
@@ -115,7 +118,7 @@ export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, 
               <CommandList commands={room.commands} />
             </div>
           )} />
-        <QueuedMessages queue={snapshot.queue ?? []} paused={snapshot.queuePaused ?? false} hold={snapshot.queueHold ?? null}
+        <QueuedMessages queue={queue} participants={participants} now={now} paused={snapshot.queuePaused ?? false} hold={snapshot.queueHold ?? null}
           working={room.running} workingNames={participants.length > 1 ? room.busy.map(({ alias }) => alias) : undefined}
           ended={room.empty} disabled={disabled} act={(body, after) => void act(body, after)} keep={draft.keepQueued} />
       </div>
@@ -140,5 +143,6 @@ function limitNote(
   if (leftOut.length) {
     return { about: `out:${event}`, text: `${agent.alias} hit its limit, so this goes to ${nameList(targets)}. It joins again ${at ? `at ${at}` : 'when its limit resets'}.` };
   }
-  return { about: `stop:${event}`, text: `${agent.alias} hit its limit.${at ? ` It resets at ${at}.` : ''}` };
+  const waits = at !== null && targets.length === 1 && targets[0] === agent;
+  return { about: `stop:${event}`, text: `${agent.alias} hit its limit.${!at ? '' : waits ? ` What you send waits until ${at}.` : ` It resets at ${at}.`}` };
 }

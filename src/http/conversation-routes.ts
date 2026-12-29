@@ -506,7 +506,7 @@ export function registerConversationRoutes(
           const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
             conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode || files.length)
             ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
-            : undefined);
+            : undefined, body.afterReset === true);
           return c.json({}, 202);
         }
         // A queued message with files may lose its words; the conversation refuses one left with neither.

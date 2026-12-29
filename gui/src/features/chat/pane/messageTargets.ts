@@ -1,6 +1,7 @@
 import { parseMentionTargets } from '../../../../../src/agent/conversation-mentions.js';
 import type { RoomParticipantSnapshot, RoomTurnMode } from '../../../../../src/agent/conversation-types.js';
 import type { ConversationViewState } from '../conversationViewState.js';
+import { answersAgainAt } from '../../../../../src/agent/usage-limits.js';
 import { isBusy, type RoomView } from './roomView.js';
 
 /** How many messages can wait for the agents. */
@@ -92,16 +93,23 @@ export function suggestionTargets(targets: readonly RoomParticipantSnapshot[], r
   return { targetParticipantIds: targets.map(({ id }) => id), ...(targets.length > 1 ? { turnMode: room.turnMode } : {}) };
 }
 
-/** Whether a message can go now, or can wait in the queue until the agents it is for are done. */
-export function messageAvailability({ room, targets, connection, changingIds, queued }: {
+/** Whether a message can go now, or can wait in the queue: until the agents it is for are done, or for their limit. */
+export function messageAvailability({ room, targets, connection, changingIds, queued, now }: {
   room: RoomView;
   targets: readonly RoomParticipantSnapshot[];
   connection: ConversationViewState['connection'];
   /** Agents whose model, effort or permission is being changed. */
   changingIds: ReadonlySet<string>;
   queued: number;
-}): { canSend: boolean; canQueue: boolean; waits: boolean } {
+  now: number;
+}): { canSend: boolean; canQueue: boolean; waits: boolean; afterReset: boolean; sendsAt: number | null } {
   const open = connection === 'open' && !room.ended;
+  const free = targets.filter((target) => target.status === 'ended' || answersAgainAt(room.participants, [target], now) === null);
+  if (free.length < targets.length) {
+    // The agents at a limit get it when that resets. The others get it as always, so only they decide what can be done.
+    const canQueue = open && queued < MAX_QUEUED && !free.some(({ status }) => status === 'ended');
+    return { canSend: false, canQueue, waits: true, afterReset: true, sendsAt: free.length ? null : answersAgainAt(room.participants, targets, now) };
+  }
   const taken = ({ id }: RoomParticipantSnapshot) => changingIds.has(id) || room.reservedIds.has(id);
   const waits = targets.some((target) => isBusy(target.status) || taken(target));
   const ready = targets.length > 0 && targets.every((target) => target.status === 'ready' && !taken(target));
@@ -111,5 +119,7 @@ export function messageAvailability({ room, targets, connection, changingIds, qu
     canQueue: open && queued < MAX_QUEUED
       && (room.shared ? !ready && !hasEnded && (waits || (targets.length > 1 && room.running)) : room.running),
     waits,
+    afterReset: false,
+    sendsAt: null,
   };
 }

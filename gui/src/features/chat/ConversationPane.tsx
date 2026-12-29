@@ -121,7 +121,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const now = usageNow(useClockTick(), room.participants);
   const limited = limitedIds(room.participants, now);
   const recipients = messageRecipients(draft.text, room, choice, limited);
-  const availability = messageAvailability({ room, targets: recipients.targets, connection, changingIds, queued: snapshot?.queue?.length ?? 0 });
+  const availability = messageAvailability({ room, targets: recipients.targets, connection, changingIds, queued: snapshot?.queue?.length ?? 0, now });
 
   // What the chat shows.
   const openFile = useOpenFileReference(id, workspace.workspacePath, workspace.repos);
@@ -370,7 +370,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               <OtherDrafts draft={draft} ended={room.ended} canUse={snapshot !== null && !room.ended} />
               {(!snapshot || room.ended) && <EarlierDrafts draft={draft} />}
               {snapshot && room.ended && (
-                <QueuedMessages queue={snapshot.queue ?? []} paused={false} hold={null} working={false} ended
+                <QueuedMessages queue={snapshot.queue ?? []} participants={room.participants} now={now} paused={false} hold={null} working={false} ended
                   disabled={disabled} act={(body, after) => void act(body, after)} keep={draft.keepQueued} />
               )}
               {connected && snapshot?.status === 'stopping' && <p role="status" className="text-xs text-muted-foreground">Stopping {room.name}…</p>}

@@ -1,4 +1,5 @@
 /** Messages the person wrote while an agent was still at work. They are sent one by one when it is free. */
+import { randomUUID } from 'node:crypto';
 import { ConversationFileError, resolveConversationFiles } from './conversation-files.js';
 import { parseMentionTargets } from './conversation-room-relay.js';
 import {
@@ -7,6 +8,9 @@ import {
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession, SendMessageOptions } from './conversation-room.js';
 import type { ChatHost } from './chat-host.js';
+import { hasNextInQueue, type ConversationQueued } from './conversation-types.js';
+import { RESUME_GRACE_MS, resumeStep } from './limit-resume.js';
+import { answersAgainAt } from './usage-limits.js';
 
 /** How many messages can wait at once. */
 export const MAX_QUEUED = 10;
@@ -15,9 +19,13 @@ export class ConversationQueue {
   constructor(private readonly chat: ChatHost) {}
 
   advance(cwd: string, room: ConversationRoom): void {
-    if (!this.chat.isOpen(cwd, room) || this.chat.isEnding(cwd) || room.queuePaused || room.queueHold || !room.queue.length) return;
+    if (!this.chat.isOpen(cwd, room)) return;
+    this.watchResets(cwd, room);
+    if (this.chat.isEnding(cwd) || room.queuePaused || room.queueHold) return;
     if (isRoomBusy(room)) return;
-    const next = room.queue[0]!;
+    const next = room.queue.find(({ waitsUntil }) => waitsUntil === undefined);
+    if (!next) return;
+    const takeOut = () => { room.queue.splice(room.queue.indexOf(next), 1); };
     const effectiveTargetIds = next.targetParticipantIds?.length
       ? next.targetParticipantIds
       : room.queueTargets.get(next.id);
@@ -40,7 +48,7 @@ export class ConversationQueue {
       }
       if (removed.length > 0) {
         if (removed.length === effectiveTargetIds.length) {
-          room.queue.shift();
+          takeOut();
           room.queueTargets.delete(next.id);
           room.settledQueueIds.add(next.id);
           appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
@@ -77,7 +85,7 @@ export class ConversationQueue {
     room.queueAfterStopTurnIds.clear();
     try {
       this.chat.send(cwd, room, next.text, dispatchOptions);
-      room.queue.shift();
+      takeOut();
       room.queueTargets.delete(next.id);
       room.settledQueueIds.add(next.id);
     } catch (error) {
@@ -133,6 +141,104 @@ export class ConversationQueue {
     this.advance(cwd, room);
   }
 
+  /**
+   * A message to agents of which some are at their limit: those get it when their limit resets, each account by itself,
+   * and the others get it now, or as soon as they are free.
+   */
+  addAfterReset(cwd: string, room: ConversationRoom, queuedId: string, text: string, options?: SendMessageOptions): void {
+    if (room.settledQueueIds.has(queuedId) || room.queue.some((entry) => entry.id === queuedId)) return;
+    const { targets } = resolveSendTargets(room, text, options?.targetParticipantIds);
+    const now = Date.now();
+    const everyone = [...room.participants.values()];
+    const waiting = new Map<string, { until: number; ids: string[] }>();
+    const free: ParticipantSession[] = [];
+    for (const target of targets) {
+      const until = answersAgainAt(everyone, [target], now);
+      if (until === null) free.push(target);
+      else waiting.set(target.agent, { until, ids: [...(waiting.get(target.agent)?.ids ?? []), target.id] });
+    }
+    // The limit has reset since the person saw it.
+    if (!waiting.size) return this.add(cwd, room, queuedId, text, options);
+    if (room.queue.length + waiting.size + (free.length ? 1 : 0) > MAX_QUEUED) {
+      throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
+    }
+    const files = options?.files?.length ? resolveConversationFiles(cwd, options.files) : undefined;
+    const part = (id: string, ids: string[]): ConversationQueued => ({
+      id, text, ...(files ? { files } : {}), targetParticipantIds: ids,
+      ...(options?.turnMode && ids.length > 1 ? { turnMode: options.turnMode } : {}),
+    });
+    const added = [...waiting.values()].map(({ until, ids }, index) => ({
+      ...part(index ? randomUUID() : queuedId, ids), waitsUntil: until,
+    }));
+    const goesNow = free.length > 0 && !room.pendingSequence && free.every(({ status, adapter, removing }) => status === 'ready' && adapter && !removing);
+    const forFree = free.length ? part(randomUUID(), free.map(({ id }) => id)) : undefined;
+    const queue = [...room.queue];
+    room.queue.push(...(forFree && !goesNow ? [forFree] : []), ...added);
+    try {
+      this.chat.save(cwd, room);
+      if (forFree && goesNow) {
+        const { id: _id, text: _text, ...sendOptions } = forFree;
+        this.chat.send(cwd, room, text, sendOptions);
+      }
+    } catch (error) {
+      room.queue.splice(0, room.queue.length, ...queue);
+      this.chat.trySave(cwd, room);
+      throw error;
+    }
+    this.chat.changed(cwd, room);
+    this.advance(cwd, room);
+  }
+
+  /** Lets go what waited for a limit that no longer keeps its agents from answering. Says whether anything changed. */
+  release(room: ConversationRoom): boolean {
+    let changed = false;
+    for (const item of room.queue) {
+      if (item.waitsUntil === undefined) continue;
+      const until = this.resetFor(room, item);
+      if (until === item.waitsUntil) continue;
+      if (until === null) delete item.waitsUntil;
+      else item.waitsUntil = until;
+      changed = true;
+    }
+    return changed;
+  }
+
+  private targetsOf(room: ConversationRoom, item: ConversationQueued): ParticipantSession[] {
+    return (item.targetParticipantIds ?? room.queueTargets.get(item.id) ?? []).flatMap((id) => room.participants.get(id) ?? []);
+  }
+
+  private resetFor(room: ConversationRoom, item: ConversationQueued): number | null {
+    return answersAgainAt([...room.participants.values()], this.targetsOf(room, item));
+  }
+
+  /** While something waits for a limit: looks again in short steps, because a long timer fires late after sleep. */
+  private watchResets(cwd: string, room: ConversationRoom): void {
+    const next = Math.min(...room.queue.flatMap(({ waitsUntil }) => waitsUntil ?? []));
+    if (room.queueResetTimer || !Number.isFinite(next)) return;
+    const step = resumeStep(next, Date.now());
+    room.queueResetTimer = setTimeout(() => {
+      void this.lookAtResets(cwd, room).finally(() => {
+        room.queueResetTimer = undefined;
+        if (!this.chat.isDisposed()) this.advance(cwd, room);
+      });
+    }, step.do === 'wait' ? step.ms : 0);
+    room.queueResetTimer.unref?.();
+  }
+
+  private async lookAtResets(cwd: string, room: ConversationRoom): Promise<void> {
+    if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room)) return;
+    const now = Date.now();
+    const passed = room.queue.filter(({ waitsUntil }) => waitsUntil !== undefined && waitsUntil <= now);
+    // Just after the reset the agent may still refuse: its clock and the account's are not exactly the same.
+    if (passed.some(({ waitsUntil }) => now < waitsUntil! + RESUME_GRACE_MS)) return;
+    // An agent that can be asked says whether the limit is really free; for the others the reset time has to do.
+    const asked = new Map(passed.flatMap((item) => this.targetsOf(room, item)).map((target) => [target.agent, target]));
+    await Promise.all([...asked.values()].map((target) => target.adapter?.refreshQuota?.()?.catch(() => undefined)));
+    if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room) || !this.release(room)) return;
+    this.chat.trySave(cwd, room);
+    this.chat.changed(cwd, room);
+  }
+
   edit(cwd: string, room: ConversationRoom, queuedId: string, text: string): void {
     const item = queuedItem(room, queuedId);
     if (!text.trim() && !item.files) throw new ConversationError('Write a message first.', 400);
@@ -159,10 +265,17 @@ export class ConversationQueue {
       else room.queueTargets.delete(queuedId);
     }
     if (room.queueHold === queuedId) room.queueHold = null;
+    // Another agent may be named now, one that can answer.
+    const prevWaits = item.waitsUntil;
+    if (prevWaits !== undefined) {
+      item.targetParticipantIds ??= room.queueTargets.get(queuedId);
+      item.waitsUntil = this.resetFor(room, item) ?? undefined;
+    }
     try {
       this.chat.save(cwd, room);
     } catch (error) {
       item.text = prevText;
+      item.waitsUntil = prevWaits;
       room.queueHold = prevHold;
       if (prevItemTargets !== undefined) item.targetParticipantIds = prevItemTargets;
       else delete item.targetParticipantIds;
@@ -179,7 +292,7 @@ export class ConversationQueue {
     room.queueTargets.delete(queuedId);
     room.settledQueueIds.add(queuedId);
     if (room.queueHold === queuedId) room.queueHold = null;
-    if (!room.queue.length) room.queuePaused = false;
+    if (!hasNextInQueue(room.queue)) room.queuePaused = false;
     this.chat.save(cwd, room);
     this.chat.changed(cwd, room);
     this.advance(cwd, room);
@@ -210,6 +323,9 @@ export class ConversationQueue {
     const prevPaused = room.queuePaused;
     const prevHold = room.queueHold;
     const prevPendingSequence = room.pendingSequence;
+    const prevWaits = item.waitsUntil;
+    // The person knows better than the last report, for example after buying more usage.
+    delete item.waitsUntil;
     room.queue.splice(room.queue.indexOf(item), 1);
     room.queue.unshift(item);
     room.queuePaused = false;
@@ -223,6 +339,7 @@ export class ConversationQueue {
       room.queuePaused = prevPaused;
       room.queueHold = prevHold;
       room.pendingSequence = prevPendingSequence;
+      item.waitsUntil = prevWaits;
       throw error;
     }
     this.chat.changed(cwd, room);

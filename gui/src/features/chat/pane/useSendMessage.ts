@@ -10,6 +10,7 @@ interface QueuedRequest extends MessageTargets {
   text: string;
   files: ConversationFile[];
   id: string;
+  afterReset: boolean;
 }
 
 const sameFiles = (a: readonly ConversationFile[], b: readonly ConversationFile[]) =>
@@ -28,7 +29,7 @@ export function useSendMessage({ conversationId, room, recipients, availability,
   onSent: { leaves: () => void; arrived: () => void };
 }) {
   const { act, pending } = actions;
-  const { canSend, canQueue } = availability;
+  const { canSend, canQueue, afterReset } = availability;
   const queued = useRef<QueuedRequest | null>(null);
   useEffect(() => {
     if (queued.current && queued.current.conversationId !== conversationId) queued.current = null;
@@ -44,12 +45,13 @@ export function useSendMessage({ conversationId, room, recipients, availability,
     const again = last !== null && last.conversationId === conversationId && last.text === text && sameFiles(last.files, files);
     if (!pending && draft.hasMessage && ((!canSend && canQueue) || (again && connected && !room.ended))) {
       // A retry of the same words in the same room keeps its ID and targets, so the queue never duplicates or drops routing.
-      const request = again ? last : { conversationId, text, files, id: crypto.randomUUID(), ...goesTo };
+      const request = again ? last : { conversationId, text, files, id: crypto.randomUUID(), afterReset, ...goesTo };
       queued.current = request;
       void act({
         action: 'queue',
         queuedId: request.id,
         text,
+        ...(request.afterReset ? { afterReset: true } : {}),
         ...(files.length ? { files } : {}),
         ...(request.targetParticipantIds ? { targetParticipantIds: request.targetParticipantIds } : {}),
         ...(request.turnMode ? { turnMode: request.turnMode } : {}),
@@ -72,7 +74,7 @@ export function useSendMessage({ conversationId, room, recipients, availability,
     if (pending || !conversationId || room.ended || room.empty) return;
     const goesTo = suggestionTargets(recipients.targets, room);
     if (!canSend && canQueue) {
-      void act({ action: 'queue', queuedId: crypto.randomUUID(), text, ...goesTo }, onAsked);
+      void act({ action: 'queue', queuedId: crypto.randomUUID(), text, ...(afterReset ? { afterReset } : {}), ...goesTo }, onAsked);
       return;
     }
     if (!canSend) return;

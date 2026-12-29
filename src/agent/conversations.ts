@@ -7,7 +7,7 @@ import type { ConversationListItem, ConversationSummary, WorkSummary } from './c
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
-import { accessRank, agentAccess, isUnusedConversation, waitingPrompts } from './conversation-types.js';
+import { accessRank, agentAccess, hasNextInQueue, isUnusedConversation, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationLimits, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
   RoomAgentsListing, RoomTurnMode,
@@ -227,11 +227,12 @@ export class Conversations {
     for (const [cwd, room] of this.rooms.all()) {
       const sequenceIds = new Set(room.pendingSequence?.remainingParticipantIds ?? []);
       const a2aTargetIds = new Set(room.pendingA2aQueue.map((item) => item.toParticipantId));
-      const queueActive = room.queue.length > 0 && !room.queuePaused && !room.queueHold;
+      const queueActive = hasNextInQueue(room.queue) && !room.queuePaused && !room.queueHold;
       const queuedTargets = new Set<string>();
       let hasUntargetedQueue = false;
       if (queueActive) {
         for (const item of room.queue) {
+          if (item.waitsUntil !== undefined) continue;
           const targets = item.targetParticipantIds ?? room.queueTargets.get(item.id);
           if (targets?.length) {
             for (const id of targets) queuedTargets.add(id);
@@ -1082,8 +1083,10 @@ export class Conversations {
     return room;
   }
 
-  enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions): void {
-    this.queue.add(cwd, this.queueOf(cwd, id), queuedId, text, options);
+  enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions, afterReset = false): void {
+    const room = this.queueOf(cwd, id);
+    if (afterReset) this.queue.addAfterReset(cwd, room, queuedId, text, options);
+    else this.queue.add(cwd, room, queuedId, text, options);
   }
 
   editQueued(cwd: string, id: string, queuedId: string, text: string): void {
@@ -1193,7 +1196,7 @@ export class Conversations {
     );
     if (!preserveSequence && sequenceMatchesStop) {
       room.pendingSequence = null;
-      if (!room.queueAfterStopTurnIds.has(turnId) && room.queue.length) room.queuePaused = true;
+      if (!room.queueAfterStopTurnIds.has(turnId) && hasNextInQueue(room.queue)) room.queuePaused = true;
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd, room);
     }
@@ -1207,7 +1210,7 @@ export class Conversations {
       ? room.pendingSequence.sequenceId
       : undefined;
     participant.status = 'stopping';
-    const pauseBeforeCancel = !preserveSequence && !room.queueAfterStopTurnIds.has(turnId) && room.queue.length > 0 && !room.queuePaused;
+    const pauseBeforeCancel = !preserveSequence && !room.queueAfterStopTurnIds.has(turnId) && hasNextInQueue(room.queue) && !room.queuePaused;
     if (pauseBeforeCancel) room.queuePaused = true;
     room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) => delivery.toParticipantId !== participant.id);
     stopPermissions(room, participant.id);

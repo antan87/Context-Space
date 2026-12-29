@@ -102,16 +102,18 @@ describe('choosing agents', () => {
 });
 
 describe('whether a message can go', () => {
-  const check = (view: ReturnType<typeof room>, { text = 'Hello', connection = 'open' as const, changing = [] as string[], queued = 0 } = {}) =>
-    messageAvailability({ room: view, targets: recipients(text, view).targets, connection, changingIds: new Set(changing), queued });
+  const now = Date.UTC(2026, 11, 21, 12);
+  const free = { afterReset: false, sendsAt: null };
+  const check = (view: ReturnType<typeof room>, { text = 'Hello', connection = 'open' as const, changing = [] as string[], queued = 0, choice = FOCUS_ONLY } = {}) =>
+    messageAvailability({ room: view, targets: recipients(text, view, choice).targets, connection, changingIds: new Set(changing), queued, now });
 
   it('sends to an agent that is ready, also while another one works', () => {
-    expect(check(room({ claude: 'ready', codex: 'working' }))).toEqual({ canSend: true, canQueue: false, waits: false });
+    expect(check(room({ claude: 'ready', codex: 'working' }))).toEqual({ canSend: true, canQueue: false, waits: false, ...free });
   });
 
   it('queues for an agent that works, or whose settings are being changed', () => {
-    expect(check(room({ claude: 'working' }))).toEqual({ canSend: false, canQueue: true, waits: true });
-    expect(check(room({ claude: 'ready' }), { changing: ['claude'] })).toEqual({ canSend: false, canQueue: true, waits: true });
+    expect(check(room({ claude: 'working' }))).toEqual({ canSend: false, canQueue: true, waits: true, ...free });
+    expect(check(room({ claude: 'ready' }), { changing: ['claude'] })).toEqual({ canSend: false, canQueue: true, waits: true, ...free });
   });
 
   it('queues for an agent that still has to answer in the round that is going on', () => {
@@ -125,6 +127,23 @@ describe('whether a message can go', () => {
   });
 
   it('does nothing in a chat that has ended', () => {
-    expect(check(room({ claude: 'ended' }))).toEqual({ canSend: false, canQueue: false, waits: false });
+    expect(check(room({ claude: 'ended' }))).toEqual({ canSend: false, canQueue: false, waits: false, ...free });
+  });
+
+  it('waits for the reset when nobody it is for can answer before, and sends the others their part now', () => {
+    const resetsAt = now + 3_600_000;
+    const limited = (resets: number | null, statuses: Record<string, Status> = { claude: 'ready', codex: 'ready' }) => {
+      const view = room(statuses);
+      view.participants[0]!.limits = { status: 'reached', resetsAt: resets, windows: [] };
+      return view;
+    };
+    const waiting = { canSend: false, canQueue: true, waits: true, afterReset: true };
+    expect(check(limited(resetsAt))).toEqual({ ...waiting, sendsAt: resetsAt });
+    expect(check(limited(resetsAt), { choice: { ids: ['claude', 'codex'], kept: ['claude'] } })).toEqual({ ...waiting, sendsAt: null });
+    expect(check(limited(resetsAt), { text: '@codex hello' })).toMatchObject({ canSend: true, afterReset: false });
+    expect(check(limited(resetsAt), { queued: 10 })).toMatchObject({ canQueue: false });
+    // Not known when it resets, or it has: sent as always.
+    expect(check(limited(null))).toMatchObject({ canSend: true, afterReset: false });
+    expect(check(limited(now - 1))).toMatchObject({ canSend: true, afterReset: false });
   });
 });
