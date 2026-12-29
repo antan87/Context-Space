@@ -610,3 +610,71 @@ test('desktop browser clips native view bounds inside stage and ignores stale lo
   await page.evaluate(() => window.dispatchEvent(new Event('resize')));
   await checkBounds(1280);
 });
+
+test('desktop browser stays on the start page when it is chosen while a page is loading', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const listeners = new Set<(state: ContextSpaceDesktopBrowserState) => void>();
+    let current: ContextSpaceDesktopBrowserState = {
+      workspaceId: 'demo', url: '', title: '', canGoBack: false, canGoForward: false,
+      loading: false, devToolsOpen: false, error: null, seq: 0,
+    };
+    let finishLoad = () => {};
+    const emit = (next: Partial<ContextSpaceDesktopBrowserState>) => {
+      current = { ...current, ...next, seq: (current.seq ?? 0) + 1 };
+      for (const listener of listeners) listener({ ...current });
+    };
+    Object.assign(window, {
+      __emitBrowserState: emit,
+      contextspaceBridge: {
+        getServerPort: async () => 43123,
+        browser: {
+          navigate: async (_workspaceId: string, url: string) => {
+            emit({ url, title: 'Slow page', loading: true });
+            await new Promise<void>((resolve) => { finishLoad = resolve; });
+            return { ok: true, aborted: true, state: { ...current } };
+          },
+          // Electron reports the page's own URL again when a load is stopped.
+          stop: async () => { emit({ loading: false }); finishLoad(); return true; },
+          setBounds: async () => true,
+          back: async () => true,
+          forward: async () => true,
+          reload: async () => true,
+          toggleDevTools: async () => true,
+          getState: async () => ({ ...current }),
+          destroy: async () => true,
+          onState: (listener: (state: ContextSpaceDesktopBrowserState) => void) => {
+            listeners.add(listener);
+            return () => { listeners.delete(listener); };
+          },
+        },
+      },
+    });
+  });
+
+  await setupWorkspaceRoutes(page);
+  await page.goto('/#/workspaces/demo/browser');
+  const toolbar = page.getByRole('toolbar', { name: 'Browser controls' });
+  const address = toolbar.getByLabel('Address');
+  const stage = page.locator('[data-browser-stage]');
+
+  await address.fill('5173');
+  await toolbar.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect(toolbar.getByRole('button', { name: 'Stop loading', exact: true })).toBeVisible();
+  await expect(stage).toBeVisible();
+
+  await toolbar.getByRole('button', { name: 'Start page', exact: true }).click();
+  // A page left in the background can still change its title.
+  await page.evaluate(() => {
+    (window as unknown as { __emitBrowserState: (next: { title: string }) => void }).__emitBrowserState({ title: 'Late title' });
+  });
+  await page.waitForTimeout(100);
+  await expect(stage).toHaveCount(0);
+  await expect(address).toHaveValue('');
+
+  // The start page must not block the next page from opening.
+  await address.fill('5174');
+  await toolbar.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect(stage).toBeVisible();
+  await expect(address).toHaveValue(/5174/);
+});
