@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../../lib/api/client.js';
+import { cleanDocumentCatalog, documentCatalogKey } from '../../features/documents/documentsCatalog.js';
 import { GoToFileDialog } from '../../features/go-to-file/index.js';
 import { workspaceTitle } from '../../lib/content/workspaceTitle.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';
@@ -8,6 +10,7 @@ import { useAddRepo } from '../../features/workspace-shell/useAddRepo.js';
 import type { RememberBoardPlace } from '../../features/workspace-shell/useWorkspacePlaces.js';
 import { PageLookingIcon } from '../../app/OnlyLooking.js';
 import { WorkspaceHeader } from '../../features/workspace-shell/WorkspaceHeader.js';
+import { branchDrifts, switchBackCommand } from '../../features/worktrees/branchDrift.js';
 import type { WorktreeTitleOverride } from '../../features/worktrees/worktreeStore.js';
 import { perfMark } from '../../lib/perfMarks.js';
 import type { Feature, WorkspaceStatus } from '../../types.js';
@@ -82,6 +85,21 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
 
   const titleOf = (one: Feature) => workspaceTitle(one, customTitles[one.branchName]?.title);
   const title = titleOf(workspace);
+  const headerBranchDrifts = useMemo(
+    () => archived ? [] : branchDrifts(checks.repositories.data).map((drift) => ({
+      repoName: drift.repoName,
+      expected: drift.expected,
+      actual: drift.actual,
+      switchBackCommand: switchBackCommand(drift),
+    })),
+    [archived, checks.repositories.data],
+  );
+  const headerArtifactCatalog = useMemo(() => ({
+    queryKey: documentCatalogKey(id),
+    fetch: async (signal?: AbortSignal) => cleanDocumentCatalog(
+      await apiFetch<unknown>(`/api/workspace/${encodeURIComponent(id)}/documents/catalog`, { signal }),
+    ).items,
+  }), [id]);
   return (
     <div className="flex-1 min-h-0 min-w-0 h-full overflow-hidden flex flex-col">
       <WorkspaceHeader
@@ -96,6 +114,7 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
         repoCount={workspace.repos.length}
         changedFiles={status ? status.changedFiles ?? 0 : null}
         warns={!archived}
+        branchDrifts={headerBranchDrifts}
         verification={checks.header}
         showProgressInCompact={section === 'overview'}
         showVerificationLabel={section === 'overview'}
@@ -103,6 +122,7 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
           <HeaderPins
             workspaceId={id}
             activeSection={section}
+            artifactCatalog={headerArtifactCatalog}
             onOpenSession={(url, label) => {
               openInAppBrowser(id, { url, title: label });
               onSection('browser');

@@ -10,7 +10,7 @@ import { workspacePlanProgress } from '../plan/planLabels.js';
 import { focusOf, focusWord } from '../plan/focus.js';
 import { usePlanFile } from '../plan/planFile.js';
 import { verificationTitle, verificationText, type HeaderVerification } from './workspaceStatus.js';
-import { WarningDialog, useWorkspaceWarnings, type WorkspaceWarning } from './WorkspaceMarks.js';
+import { WarningDialog, useWorkspaceWarnings, type BranchDriftNotice, type WorkspaceWarning } from './WorkspaceMarks.js';
 
 interface WorkspaceHeaderProps {
   workspaceId: string;
@@ -28,6 +28,8 @@ interface WorkspaceHeaderProps {
   showVerificationLabel?: boolean;
   /** Whether this workspace can warn (an archived one cannot). */
   warns?: boolean;
+  /** Repositories whose checkout drifted off the workspace branch, shown as a header warning. */
+  branchDrifts?: readonly BranchDriftNotice[];
   /** Optional middle slot (used by Option 1 pinned items) inside the existing 44 px header row. */
   middle?: ReactNode;
   /** The icons that matter most, such as opening in an editor. */
@@ -46,7 +48,7 @@ interface WorkspaceHeaderProps {
  * workspace lives, the next checkpoint, the changes, warnings that need action) is one press away in the menu, so the
  * board and the other panes start high. A warning puts a dot on the menu and a line in it.
  */
-export function WorkspaceHeader({ workspaceId, className, title, titleMark, branchName, mode, repoCount, changedFiles, verification, warns = true, middle, actions, menuItems, compact = false, nowLine = false, showProgressInCompact = false, showVerificationLabel = false }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ workspaceId, className, title, titleMark, branchName, mode, repoCount, changedFiles, verification, warns = true, branchDrifts, middle, actions, menuItems, compact = false, nowLine = false, showProgressInCompact = false, showVerificationLabel = false }: WorkspaceHeaderProps) {
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<WorkspaceWarning | null>(null);
   const navigate = useNavigate();
@@ -80,7 +82,7 @@ export function WorkspaceHeader({ workspaceId, className, title, titleMark, bran
     observer.observe(slot);
     return () => observer.disconnect();
   }, [hasNow, done, compact, nowLine, showProgressInCompact]);
-  const { warnings, dismiss } = useWorkspaceWarnings(workspaceId, warns);
+  const { warnings, dismiss } = useWorkspaceWarnings(workspaceId, warns, branchDrifts);
   const place = `${mode === 'in-place' ? 'In place' : 'Worktree'} · ${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}`;
   const changes = changedFiles === null ? 'Unknown' : changedFiles === 0 ? 'None' : `${changedFiles} ${changedFiles === 1 ? 'file' : 'files'}`;
   const status = verification.overallStatus;

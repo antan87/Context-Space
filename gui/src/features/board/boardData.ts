@@ -8,10 +8,13 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
+import { workspaceFilesKey } from '../../lib/requests/workspaceFilesKey.js';
 import { recentRepositoryDocumentsKey } from '../documents/repositoryDocuments.js';
+import { registerLiveFeedReaction } from '../progress/liveFeedHub.js';
 import { isNoteConflict } from './noteConflict.js';
 import type { BoardFile, BoardLink, BoardNote, BoardPoint, WorkspaceFileEntry } from '../../../../src/shared/board.js';
 export type { BoardLink, BoardPoint, WorkspaceFileEntry } from '../../../../src/shared/board.js';
+export { workspaceFilesKey } from '../../lib/requests/workspaceFilesKey.js';
 
 /** The same limits as the backend, so a reply cannot make the board draw more than the board allows. */
 export const BOARD_DATA_LIMITS = { cards: 500, links: 1000, positions: 2000, title: 200, text: 4000, label: 200, path: 1000, coordinate: 1_000_000 } as const;
@@ -155,6 +158,12 @@ export function cleanBoard(raw: unknown): BoardView {
 
 export const boardKey = (workspace: string | null) => ['board', workspace] as const;
 
+registerLiveFeedReaction({
+  isDatabase: (workspace, queryClient) => queryClient.getQueryData<BoardView>(boardKey(workspace))?.dbId !== undefined,
+  onBoard: (workspace, queryClient) => { void queryClient.invalidateQueries({ queryKey: boardKey(workspace) }); },
+  onConnected: (workspace, queryClient) => { void queryClient.invalidateQueries({ queryKey: boardKey(workspace) }); },
+});
+
 /**
  * The board, read again when a board event arrives on the live feed and whenever the feed connects (liveFeedHub). While
  * the board is shown and the feed is not connected (the backend is not answering, or the stream has not opened yet) it
@@ -169,8 +178,6 @@ export function useBoard(workspace: string | null, options: { poll?: boolean } =
     refetchInterval: options.poll ? 30_000 : false,
   });
 }
-
-export const workspaceFilesKey = (workspace: string | null) => ['workspace-files', workspace] as const;
 
 /** Refresh interval for the workspace file listing: once every few minutes when active, never on every 30 s Board poll. */
 export const WORKSPACE_FILES_REFETCH_MS = 3 * 60_000;

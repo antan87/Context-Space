@@ -5,12 +5,11 @@
 
 import { useMemo } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { apiFetch } from '../../lib/api/client.js';
+import { fetchNeedsYou, needsYouKey, type WorkspaceNeeds } from '../../lib/requests/needsYou.js';
 import { useChatAttention } from '../chat/useChatAttention.js';
 import type { PlanObservation } from '../plan/planFile.js';
 import { heldTitle } from '../plan/heldChange.js';
-import type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
-export type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
+export { needsYouKey, type WorkspaceNeeds } from '../../lib/requests/needsYou.js';
 
 /** One thing that waits for the developer, wherever it is. */
 export type NeedItem =
@@ -119,8 +118,6 @@ export function summarizeNeeds(needs: readonly WorkspaceNeeds[]) {
   };
 }
 
-export const needsYouKey = (ids: readonly string[], asked = '') => ['needs-you', ids.join(','), asked] as const;
-
 /**
  * What needs the developer in the named workspaces, read again every half minute while it is shown. The Overview and
  * the left bar ask for the same active workspaces in the same order, so they share one request. The open chat questions
@@ -132,16 +129,7 @@ export function useNeedsYou(ids: readonly string[], { enabled = true }: { enable
   const asked = useMemo(() => open.map((request) => request.id).sort().join(','), [open]);
   return useQuery({
     queryKey: needsYouKey(ids, asked),
-    queryFn: async ({ signal }) => {
-      // The server caps each request at 100. Include the rest of a long workspace list too.
-      const workspaces: WorkspaceNeeds[] = [];
-      for (let i = 0; i < ids.length; i += 100) {
-        const batch = encodeURIComponent(ids.slice(i, i + 100).join(','));
-        const result = await apiFetch<{ workspaces: WorkspaceNeeds[] }>(`/api/needs-you?workspaces=${batch}`, { signal });
-        workspaces.push(...result.workspaces);
-      }
-      return { workspaces };
-    },
+    queryFn: ({ signal }) => fetchNeedsYou(ids, signal),
     enabled: enabled && ids.length > 0,
     // Keep a 30 s safety poll so off-screen CLI/MCP decisions and goal-reached writes
     // are still noticed while EventBus pushes instant updates for in-process/watched changes.
