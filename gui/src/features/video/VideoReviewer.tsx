@@ -363,7 +363,7 @@ export function VideoReviewer({
             aria-label="Playback speed"
             value={playbackRate}
             onChange={(event) => setPlaybackRate(Number(event.target.value))}
-            className="h-7 cursor-pointer rounded-md border border-border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-7 cursor-pointer rounded-md border border-border bg-background pl-1.5 pr-3 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {PLAYBACK_RATES.map((rate) => (
               <option key={rate} value={rate}>

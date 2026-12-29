@@ -366,7 +366,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       {!archived && <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
         current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli'} tab={openTabs.includes(workspace.branchName)}
         onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />}
-      <div role="group" aria-label="Tools" className="mt-1 flex justify-between border-t border-[var(--divider)] pt-1">
+      {/* Leave 2 px on each side so nine 24 px targets fit even at the 224 px minimum. */}
+      <div role="group" aria-label="Tools" className="-mx-2.5 mt-1 flex justify-between border-t border-[var(--divider)] pt-1">
         {!archived && tool('goal', 'Goal', <Target size={16} />)}
         {tool('plan', 'Plan', <ListChecks size={16} />, !!progress?.total && `${progress.done} of ${progress.total}`)}
         {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
@@ -399,8 +400,10 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         </Link>}
         {!allWork && <button type="button" ref={menuButton} data-testid="workspace-menu-toggle" data-workspace-navigation-opener="" onClick={toggleMenu} aria-label={workspace ? 'Menu' : 'All work'}
           aria-expanded={workspace ? docked || sheet : undefined} aria-keyshortcuts="z ["
+          title={docked ? 'Hide menu' : undefined}
           className="flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-accent">
-          <PanelLeft size={15} /> <span className="max-[380px]:sr-only">{workspace ? 'Menu' : 'All work'}</span>
+          <PanelLeft size={15} />
+          {!docked && <span className="max-[380px]:sr-only">{workspace ? 'Menu' : 'All work'}</span>}
         </button>}
         {narrow && <span className="min-w-0 flex-1 truncate text-sm font-semibold max-[540px]:invisible" title={title}>{title ?? BRAND_NAME}</span>}
         {(!sheet || docked) && <button type="button" ref={findButton} onClick={() => find()} aria-keyshortcuts="Control+k Meta+k"

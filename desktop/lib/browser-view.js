@@ -26,7 +26,7 @@ function emptyState(workspaceId) {
  * No preload script is attached, nodeIntegration is disabled, contextIsolation & sandbox are enabled,
  * and every navigation / redirect / popup is checked against `isAllowedBrowserNavigation`.
  */
-export function createBrowserViewController({ getMainWindow, getAssignedPort, diag = () => {}, maxViews = 4 }) {
+export function createBrowserViewController({ getMainWindow, getAssignedPort, diag = (_message) => {}, maxViews = 4 }) {
   /** @type {Map<string, { view: WebContentsView, state: ReturnType<typeof emptyState>, lastUsed: number, attached: boolean }>} */
   const views = new Map();
   let activeWorkspaceId = null;
