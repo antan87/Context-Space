@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { flushSync } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowUp, Check, ChevronDown, Database, Download, FileUp, GripVertical, LayoutTemplate, PanelsTopLeft, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import type { BoardItem, BoardView, Connection, DashboardRange, FoundSource, Vendor, WidgetContent, WidgetResult, WidgetStarter, WidgetView } from '../../../../src/shared/dashboard.js';
-import { Button, Dialog, DialogPopup, DialogTitle, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
+import { ArrowUp, Check, ChevronDown, ChevronRight, Database, Download, FileUp, GripVertical, LayoutTemplate, PanelsTopLeft, Pencil, Plus, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import type { BoardExample, BoardItem, BoardView, Connection, DashboardRange, FoundSource, Vendor, WidgetContent, WidgetResult, WidgetStarter, WidgetView } from '../../../../src/shared/dashboard.js';
+import { Button, Dialog, DialogPopup, DialogTitle, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Pill, questionSurface } from '../../design/index.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
@@ -28,12 +28,18 @@ const bars = rows.map((row, i) => {
 });
 return \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \${width} \${height}">\${bars.join('')}</svg>\`;`;
 
+const PROMPT_IDEAS = [
+  'GitHub stars & issues',
+  'Cloudflare errors',
+  'Custom SVG chart from JSON',
+] as const;
+
 interface Props {
   workspaces: Feature[];
   customTitles: Record<string, { title: string } | undefined>;
 }
 type Editing = { vendor: Vendor; connection: Connection; content: WidgetContent; id?: string };
-type Connecting = { vendor: Vendor; fields?: Record<string, string>; problem?: string };
+type Connecting = { vendor: Vendor; fields?: Record<string, string>; problem?: string; addStarters?: boolean };
 type Said = { text: string; undo?: () => Promise<unknown>; tell?: () => void };
 
 /** Moves widgets to their new places instead of jumping, when the person did not ask for less movement. */
@@ -56,6 +62,7 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   const board = view.data;
   const empty = boards.isSuccess && (current === undefined || (board !== undefined && !board.widgets.length));
   const found = useQuery({ queryKey: ['board-found'], queryFn: boardApi.found, enabled: empty, staleTime: 60_000, retry: false });
+  const examples = useQuery({ queryKey: ['board-examples'], queryFn: boardApi.examples, enabled: empty, staleTime: 60_000, retry: false });
 
   const [range, setRange] = useState<DashboardRange>(168);
   const [picked, setPicked] = useState<string[]>([]);
@@ -107,8 +114,13 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
       undo: () => Promise.all(widgets.map((widget) => boardApi.removeWidget(id, widget.id))),
     };
   }
-  function connected(connection: Connection) {
+  function connected(connection: Connection, addStarterWidgets = true) {
     setConnecting(null);
+    if (!addStarterWidgets) {
+      void reload();
+      setSaid({ text: `${connection.name} is connected. Click Review on any paused widget to allow its query.` });
+      return;
+    }
     const vendor = vendorOf(connection.vendor);
     if (vendor?.starters.length) void run(() => addStarters(connection));
     else if (vendor) { void reload(); setEditing({ vendor, connection, content: starterContent(vendor) }); }
@@ -193,9 +205,15 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   }
 
   const reviewed = board?.widgets.find(({ widget }) => widget.id === reviewing);
+  const paused = board?.widgets.filter((entry) => !entry.allowed) ?? [];
+  const missingVendors = [...new Set(paused.map((entry) => entry.widget.vendor))]
+    .filter((id) => !connections.some((connection) => connection.vendor === id && !connection.outdated))
+    .map((id) => vendorOf(id))
+    .filter((vendor): vendor is Vendor => vendor !== undefined);
   const request = board?.requests[0];
   const suggestions = !board || picked.length ? [] : connections.filter((connection) => !connection.outdated).flatMap((connection) => (vendorOf(connection.vendor)?.starters ?? [])
     .filter((starter) => !board.widgets.some(({ widget }) => widget.vendor === connection.vendor && widget.query === starter.query && widget.title === starter.title)).map((starter) => ({ connection, starter }))).slice(0, 3);
+  const showPromptIdeas = empty && !wish && !picked.length && !connecting && !request && !said;
   const add = (connection: Connection, starter: WidgetStarter) => void run(() => addStarters(connection, [starter.id]));
   const hasPeriods = board?.widgets.some(({ widget }) => followsRange(widget.query) || widget.draw.kind === 'line' || (board.readings[widget.id]?.length ?? 0) > 1);
   const failed = boards.error ?? sources.error ?? (board ? null : view.error);
@@ -216,7 +234,7 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   return (
     <PointerContext.Provider value={pointer}>
       <div className="@container mx-auto flex min-h-full max-w-6xl flex-col">
-        <div className="mb-3 flex min-h-8 items-center gap-0.5">
+        <div className="mb-4 flex min-h-8 flex-wrap items-center gap-2">
           {renaming && board ? (
             <form className="min-w-0 flex-1" onSubmit={(event) => {
               event.preventDefault();
@@ -229,47 +247,83 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
                 className="w-full max-w-sm rounded-md border bg-card px-2 py-1 text-lg/6 font-semibold outline-ring" />
             </form>
           ) : (
-            <Menu>
-              <MenuTrigger className="-ml-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-lg/6 font-semibold hover:bg-accent data-popup-open:bg-accent max-sm:text-base">
-                <h1 className="truncate">{board?.name ?? 'My dashboard'}</h1><ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              </MenuTrigger>
-              <MenuPopup align="start" className="min-w-56">
-                {all.map((entry) => <MenuItem key={entry.id} onClick={() => navigate('/dashboards/' + entry.id)}><PanelsTopLeft /> <span className="truncate">{entry.name}</span> {entry.id === current && <Check aria-label="Open now" className="ml-auto" />}</MenuItem>)}
-                {all.length > 0 && <MenuSeparator />}
-                <MenuItem onClick={() => void run(async () => { navigate('/dashboards/' + (await boardApi.create(all.length ? `My dashboard ${all.length + 1}` : 'My dashboard')).id); })}><Plus /> New dashboard</MenuItem>
-                {!empty && <MenuItem onClick={() => setFiles({ kind: 'examples' })}><LayoutTemplate /> Start from an example</MenuItem>}
-                {!empty && <MenuItem onClick={() => setFiles({ kind: 'import' })}><FileUp /> Import from file</MenuItem>}
-                {board && <MenuSeparator />}
-                {board && board.widgets.length > 0 && <MenuItem onClick={() => setFiles({ kind: 'export', id: board.id })}><Download /> Export dashboard</MenuItem>}
-                {board && <MenuItem onClick={() => setRenaming(true)}><Pencil /> Rename</MenuItem>}
-                {board && <MenuItem onClick={() => {
-                  if (!window.confirm(`Delete the dashboard “${board.name}”, its ${board.widgets.length} widgets and their saved numbers? This cannot be undone. Your sources stay connected.`)) return;
-                  void run(async () => { await boardApi.remove(board.id); navigate('/dashboards', { replace: true }); });
-                }}><Trash2 /> Delete</MenuItem>}
-              </MenuPopup>
-            </Menu>
+            <div className="flex min-w-0 items-center gap-2">
+              <Menu>
+                <MenuTrigger className="-ml-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-lg/6 font-semibold hover:bg-accent data-popup-open:bg-accent max-sm:text-base">
+                  <h1 className="truncate">{board?.name ?? 'My dashboard'}</h1><ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                </MenuTrigger>
+                <MenuPopup align="start" className="min-w-56">
+                  {all.map((entry) => <MenuItem key={entry.id} onClick={() => navigate('/dashboards/' + entry.id)}><PanelsTopLeft /> <span className="truncate">{entry.name}</span> {entry.id === current && <Check aria-label="Open now" className="ml-auto" />}</MenuItem>)}
+                  {all.length > 0 && <MenuSeparator />}
+                  <MenuItem onClick={() => void run(async () => { navigate('/dashboards/' + (await boardApi.create(all.length ? `My dashboard ${all.length + 1}` : 'My dashboard')).id); })}><Plus /> New dashboard</MenuItem>
+                  {!empty && <MenuItem onClick={() => setFiles({ kind: 'examples' })}><LayoutTemplate /> Start from an example</MenuItem>}
+                  {!empty && <MenuItem onClick={() => setFiles({ kind: 'import' })}><FileUp /> Import from file</MenuItem>}
+                  {board && <MenuSeparator />}
+                  {board && board.widgets.length > 0 && <MenuItem onClick={() => setFiles({ kind: 'export', id: board.id })}><Download /> Export dashboard</MenuItem>}
+                  {board && <MenuItem onClick={() => setRenaming(true)}><Pencil /> Rename</MenuItem>}
+                  {board && <MenuItem onClick={() => {
+                    if (!window.confirm(`Delete the dashboard “${board.name}”, its ${board.widgets.length} widgets and their saved numbers? This cannot be undone. Your sources stay connected.`)) return;
+                    void run(async () => { await boardApi.remove(board.id); navigate('/dashboards', { replace: true }); });
+                  }}><Trash2 /> Delete</MenuItem>}
+                </MenuPopup>
+              </Menu>
+              {board && board.widgets.length > 0 && (
+                <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden">
+                  {board.widgets.length} {board.widgets.length === 1 ? 'widget' : 'widgets'}
+                  {paused.length > 0 && ` · ${paused.length} paused`}
+                </span>
+              )}
+            </div>
           )}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {hasPeriods && (
-              <div role="group" aria-label="Period" className="mr-1 flex gap-0.5">
+              <div role="group" aria-label="Period" className="flex gap-0.5 rounded-md border border-border bg-card p-0.5">
                 {PERIODS.map(([hours, label]) => (
                   <button key={hours} type="button" aria-pressed={range === hours} onClick={() => setRange(hours)}
-                    className="h-7 rounded-md px-2 text-xs whitespace-nowrap text-muted-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-foreground max-sm:px-1.5">{label}</button>
+                    className="h-6 rounded-sm px-2 text-xs whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-foreground max-sm:px-1.5">{label}</button>
                 ))}
               </div>
             )}
             {(board?.widgets.length ?? 0) > 1 && <IconButton label="Move widgets" icon={<GripVertical />} aria-pressed={moving} className="aria-pressed:bg-accent aria-pressed:text-primary" onClick={() => setMoving(!moving)} />}
-            <IconButton label="Sources" icon={<Database />} onClick={() => setSheet(true)} />
+            <Button size="sm" variant="outline" aria-label="Sources" onClick={() => setSheet(true)}>
+              <Database />
+              <span className="max-sm:sr-only">Sources</span>
+              {connections.length > 0 && <span aria-hidden="true" className="ml-0.5 rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground">{connections.length}</span>}
+            </Button>
           </div>
         </div>
 
         {failed && <p role="alert" className="mb-3 text-sm text-destructive">{failed.message} <Button size="sm" variant="ghost" onClick={() => void reload()}>Try again</Button></p>}
         {[...(boards.data?.broken ?? []), ...(board?.broken ?? [])].map((file) => <p key={file.file} role="alert" className="mb-3 break-all text-xs text-destructive">{file.file}: {file.message}</p>)}
 
+        {!empty && board && paused.length > 0 && (
+          <div role="region" aria-label="Setup next steps" className={cn(questionSurface(), 'mb-4 flex flex-wrap items-center justify-between gap-3 p-3.5')}>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-[13px] font-medium text-foreground">
+                {missingVendors.length > 0
+                  ? `${paused.length} ${paused.length === 1 ? 'widget is' : 'widgets are'} paused — connect ${missingVendors.map((vendor) => vendor.name).join(' and ')} to load live data`
+                  : `${paused.length} ${paused.length === 1 ? 'widget is' : 'widgets are'} waiting for your approval`}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {missingVendors.length > 0
+                  ? 'Keys stay on this computer. After connecting, review and allow each widget query.'
+                  : 'Shared and imported queries stay paused until you inspect what they read.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {missingVendors.length > 0
+                ? missingVendors.map((vendor) => (
+                  <Button key={vendor.id} size="sm" onClick={() => setConnecting({ vendor, addStarters: false })}>Connect {vendor.name}</Button>
+                ))
+                : <Button size="sm" onClick={() => setReviewing(paused[0].widget.id)}><ShieldCheck /> Review next widget</Button>}
+            </div>
+          </div>
+        )}
+
         {empty ? (
-          <Start found={found.data?.found ?? []} {...{ connections, vendorOf, startWith }} onConnected={connected} onOther={() => setSheet(true)} onFile={setFiles} />
+          <Start found={found.data?.found ?? []} examples={examples.data?.examples ?? []} {...{ connections, vendorOf, startWith }} onConnected={connected} onOther={() => setSheet(true)} onFile={setFiles} />
         ) : board ? (
-          <div className="grid auto-rows-[88px] grid-flow-dense grid-cols-2 gap-px @3xl:grid-cols-4">
+          <div className="grid auto-rows-[104px] grid-flow-dense grid-cols-2 gap-3 @3xl:grid-cols-4">
             {board.layout.map((item) => {
               const entry = board.widgets.find(({ widget }) => widget.id === item.widget);
               return entry && (
@@ -280,16 +334,16 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
           </div>
         ) : !failed && <p role="status" className="py-20 text-center text-sm text-muted-foreground">Opening your dashboards…</p>}
 
-        <div className="pointer-events-none sticky bottom-0 mt-auto pt-10">
-          <div className="pointer-events-auto mx-auto max-w-[620px] rounded-xl border bg-card shadow-lg focus-within:border-primary">
+        <div className="pointer-events-none sticky bottom-0 mt-auto pt-8">
+          <div className="pointer-events-auto mx-auto max-w-[620px] rounded-xl border border-border bg-card shadow-lg focus-within:border-primary">
             {connecting ? (
               <div className="p-4"><QuickConnect key={connecting.vendor.id} vendor={connecting.vendor} title={'Connect ' + connecting.vendor.name} fields={connecting.fields} problem={connecting.problem} forAgents={false}
                 connect={(input) => boardApi.connect(input)} onCancel={() => setConnecting(null)}
-                onConnected={(connection, may) => void (async () => { if (may) await boardApi.agents(await needBoard(), connection.id, true); connected(connection); })().catch((failure: Error) => setError(failure.message))} /></div>
+                onConnected={(connection, may) => void (async () => { if (may) await boardApi.agents(await needBoard(), connection.id, true); connected(connection, connecting.addStarters !== false); })().catch((failure: Error) => setError(failure.message))} /></div>
             ) : request ? (
               <div className="max-h-[65dvh] overflow-y-auto p-4"><QuickConnect key={request.id} vendor={request.vendor}
                 title={request.from === 'file' ? `Connect ${request.vendor.name} for “${request.why}”` : `To show “${request.why}”, an agent needs ${request.vendor.name}`}
-                proposed={request.proposed} fromFile={request.from === 'file'} forAgents={request.from !== 'file'}
+                filled={request.filled} proposed={request.proposed} fromFile={request.from === 'file'} forAgents={request.from !== 'file'}
                 connect={({ name, origin, fields, key, test, allowPrivate }, may) => boardApi.answer(request.id, { name, origin, fields, key, test, allowPrivate }, may)}
                 onCancel={() => void run(async () => { await boardApi.decline(request.id); })}
                 onConnected={(_connection, may) => void run(async () => {
@@ -299,12 +353,15 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
                 })} /></div>
             ) : (
               <>
-                {(picked.length > 0 || suggestions.length > 0 && !said) && (
-                  <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
+                {(picked.length > 0 || (suggestions.length > 0 && !said) || showPromptIdeas) && (
+                  <div className={cn('flex flex-wrap gap-1.5 px-2.5 pt-2', picked.length === 0 && suggestions.length === 0 && showPromptIdeas && 'max-sm:hidden')}>
                     {board?.widgets.filter(({ widget }) => picked.includes(widget.id)).map(({ widget }) => (
                       <Chip key={widget.id} label={'Leave out ' + widget.title} onClick={() => setPicked(picked.filter((id) => id !== widget.id))}>{widget.title} <X /></Chip>
                     ))}
                     {suggestions.map(({ connection, starter }) => <Chip key={connection.id + starter.id} label={'Add ' + starter.title} onClick={() => add(connection, starter)}><Plus /> {starter.title}</Chip>)}
+                    {showPromptIdeas && PROMPT_IDEAS.map((idea) => (
+                      <Chip key={idea} label={'Try prompt: ' + idea} onClick={() => { setWish(idea); field.current?.focus(); }}>{idea}</Chip>
+                    ))}
                   </div>
                 )}
                 {error && <p role="alert" className="px-3.5 pt-2 text-xs text-destructive">{error}</p>}
@@ -343,7 +400,9 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
       <Dialog open={reviewed !== undefined} onOpenChange={(open) => { if (!open) setReviewing(null); }}>
         <DialogPopup className="gap-3 overflow-y-auto p-5">
           {reviewed && board && <Review key={reviewed.digest} view={reviewed} vendor={vendorOf(reviewed.widget.vendor)} connections={connections.filter((connection) => connection.vendor === reviewed.widget.vendor && !connection.outdated)}
-            onAllow={(connection) => { setReviewing(null); void run(async () => { await boardApi.allow(board.id, reviewed, connection); }); }} onSources={() => { setReviewing(null); setSheet(true); }} />}
+            onAllow={(connection) => { setReviewing(null); void run(async () => { await boardApi.allow(board.id, reviewed, connection); }); }}
+            onConnectVendor={(vendor) => { setReviewing(null); setConnecting({ vendor, addStarters: false }); }}
+            onSources={() => { setReviewing(null); setSheet(true); }} />}
         </DialogPopup>
       </Dialog>
     </PointerContext.Provider>
@@ -354,44 +413,138 @@ function Chip({ label, onClick, children }: { label: string; onClick: () => void
   return <button type="button" aria-label={label} onClick={onClick} className="flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-xs hover:border-primary focus-visible:outline-2 focus-visible:outline-ring [&_svg]:size-3 [&_svg]:text-muted-foreground">{children}</button>;
 }
 
-function Start({ found, connections, vendorOf, startWith, onConnected, onOther, onFile }: {
+function StartGlyph({ index }: { index: number }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 40 24" className="h-6 w-10 shrink-0 text-primary">
+      {index % 3 === 0 ? (
+        <polyline points="2,19 10,14 18,16 28,7 38,9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      ) : index % 3 === 1 ? (
+        <>
+          <rect x="4" y="13" width="6" height="9" rx="1.5" fill="currentColor" fillOpacity={0.45} />
+          <rect x="13" y="8" width="6" height="14" rx="1.5" fill="currentColor" fillOpacity={0.7} />
+          <rect x="22" y="11" width="6" height="11" rx="1.5" fill="currentColor" fillOpacity={0.55} />
+          <rect x="31" y="4" width="6" height="18" rx="1.5" fill="currentColor" />
+        </>
+      ) : (
+        <>
+          <polyline points="2,12 10,8 19,14 29,6 38,10" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="4" y="17" width="6" height="5" rx="1" fill="currentColor" fillOpacity={0.35} />
+          <rect x="13" y="18" width="6" height="4" rx="1" fill="currentColor" fillOpacity={0.35} />
+          <rect x="22" y="15" width="6" height="7" rx="1" fill="currentColor" fillOpacity={0.35} />
+          <rect x="31" y="16" width="6" height="6" rx="1" fill="currentColor" fillOpacity={0.35} />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function Start({ found, examples, connections, vendorOf, startWith, onConnected, onOther, onFile }: {
   onFile: (action: FileAction) => void;
+  examples: BoardExample[];
   found: FoundSource[]; connections: Connection[]; vendorOf: (id: string) => Vendor | undefined; startWith: (source: FoundSource) => void; onConnected: (connection: Connection) => void; onOther: () => void;
 }) {
   const known = connections.filter((connection) => !connection.outdated);
   const more = found.filter((source) => vendorOf(source.vendor) && !known.some((connection) => connection.vendor === source.vendor && JSON.stringify(connection.fields) === JSON.stringify(source.fields)));
   const rows = [
-    ...known.map((connection) => ({ key: connection.id, name: vendorOf(connection.vendor)?.name ?? connection.vendor, where: connection.name, state: 'Connected', go: () => onConnected(connection) })),
+    ...known.map((connection) => ({ key: connection.id, name: vendorOf(connection.vendor)?.name ?? connection.vendor, where: connection.name, state: 'Connected', tone: 'done' as const, go: () => onConnected(connection) })),
     ...more.map((source) => {
       const vendor = vendorOf(source.vendor)!;
-      return { key: source.vendor + source.where, name: vendor.name, where: source.where, state: vendor.signIn.kind === 'none' || vendor.signIn.optional ? '' : 'Needs a key', go: () => startWith(source) };
+      const keyless = vendor.signIn.kind === 'none' || vendor.signIn.optional;
+      return { key: source.vendor + source.where, name: vendor.name, where: source.where, state: keyless ? 'No key needed' : 'Needs a key', tone: keyless ? 'done' as const : 'neutral' as const, go: () => startWith(source) };
     }),
   ].slice(0, 6);
+  const exampleBadge = (vendorIds: string[]) => {
+    const matched = vendorIds.map((id) => vendorOf(id));
+    if (matched.every((vendor) => vendor && vendor.signIn.kind === 'none')) return { label: 'No key needed', tone: 'done' as const };
+    return { label: 'Connect later', tone: 'neutral' as const };
+  };
   return (
-    <section aria-labelledby="board-start" className="mx-auto mt-[7vh] w-full max-w-[520px]">
-      <h2 id="board-start" className="text-lg/6.5 font-semibold">What do you want to keep an eye on?</h2>
-      <p className="text-xs text-muted-foreground">{rows.length ? 'Say it below in your own words, or start with what your projects already use.' : 'Connect a source, or say it below in your own words.'}</p>
-      <div className="mt-4 divide-y overflow-hidden rounded-card border bg-card">
-        {rows.map(({ key, name, where, state, go }) => (
-          <button key={key} type="button" onClick={go} className="flex min-h-13 w-full items-center gap-3 px-3.5 py-2 text-left hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
-            <span className="min-w-0 flex-1"><span className="block text-[13px]">{name}</span><span className="block truncate text-xs text-muted-foreground">{where}</span></span>
-            {state && <span className="text-xs text-muted-foreground">{state}</span>}
-            <Plus aria-hidden="true" className="size-4 text-muted-foreground" />
-          </button>
-        ))}
-        <button type="button" onClick={onOther} className={cn('flex min-h-11 w-full items-center gap-3 px-3.5 text-left text-[13px] hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring', rows.length && 'text-muted-foreground')}>
-          <span className="flex-1">{rows.length ? 'Another source' : 'Connect a source'}</span><Database aria-hidden="true" className="size-4 text-muted-foreground" />
-        </button>
+    <section aria-labelledby="board-start" className="mx-auto mt-6 w-full max-w-4xl space-y-5">
+      <div className="space-y-1.5">
+        <h2 id="board-start" className="text-xl/7 font-semibold tracking-tight">What do you want to keep an eye on?</h2>
+        <p className="max-w-2xl text-[13px]/5 text-muted-foreground">
+          Monitor any API, build custom code charts, or ask an agent to create widgets — credentials stay local and every query waits for your approval.
+        </p>
       </div>
-      <div className="-ml-2 mt-2 flex flex-wrap gap-1">
-        <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'examples' })}><LayoutTemplate /> Start from an example</Button>
-        <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'import' })}><FileUp /> Import from file</Button>
+
+      <ol aria-label="How dashboards work" className="grid gap-3 rounded-card border bg-card px-4 py-3 text-xs text-muted-foreground sm:grid-cols-3">
+        <li className="flex gap-2.5">
+          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">1</span>
+          <span><span className="font-medium text-foreground">Pick a source or example</span> — start without a key or connect your own.</span>
+        </li>
+        <li className="flex gap-2.5">
+          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">2</span>
+          <span><span className="font-medium text-foreground">Review before running</span> — inspect every query before it fetches.</span>
+        </li>
+        <li className="flex gap-2.5">
+          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">3</span>
+          <span><span className="font-medium text-foreground">Ask an agent</span> — select any widgets below to investigate in chat.</span>
+        </li>
+      </ol>
+
+      <div className="grid min-w-0 gap-4 @3xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col rounded-card border bg-card p-4">
+          <div className="mb-3 space-y-0.5">
+            <h3 className="text-sm font-semibold">Your data sources</h3>
+            <p className="text-xs text-muted-foreground">
+              {rows.length ? 'Detected from your projects or already connected.' : 'Connect GitHub, Cloudflare, New Relic, Open-Meteo, npm, or any JSON URL.'}
+            </p>
+          </div>
+          <div className="min-w-0 divide-y overflow-hidden rounded-md border">
+            {rows.map(({ key, name, where, state, tone, go }) => (
+              <button key={key} type="button" onClick={go} className="flex min-h-14 w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium">{name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{where}</span>
+                </span>
+                <Pill tone={tone} className="shrink-0">{state}</Pill>
+                <Plus aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              </button>
+            ))}
+            <button type="button" onClick={onOther} className={cn('flex min-h-12 w-full min-w-0 items-center gap-3 px-3.5 text-left text-[13px] transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring', rows.length && 'text-muted-foreground')}>
+              <span className="min-w-0 flex-1 truncate">{rows.length ? 'Another source' : 'Connect a source'}</span>
+              <Database aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-col rounded-card border bg-card p-4">
+          <div className="mb-3 space-y-0.5">
+            <h3 className="text-sm font-semibold">Start from a ready-made layout</h3>
+            <p className="text-xs text-muted-foreground">Try a complete dashboard layout first — connect data now or later.</p>
+          </div>
+          {examples.length > 0 && (
+            <div className="min-w-0 divide-y overflow-hidden rounded-md border">
+              {examples.slice(0, 3).map((entry, index) => {
+                const badge = exampleBadge(entry.vendors);
+                return (
+                  <button key={entry.id} type="button" onClick={() => onFile({ kind: 'examples', initialId: entry.id })} className="flex w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                    <StartGlyph index={index} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[13px] font-medium">{entry.name}</span>
+                        <Pill tone={badge.tone} className="shrink-0">{badge.label}</Pill>
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">{entry.about}</span>
+                      <span className="mt-0.5 block truncate text-xs text-primary">{entry.widgets.length} widgets · {entry.vendors.map((id) => vendorOf(id)?.name ?? id).join(' + ')}</span>
+                    </span>
+                    <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="-ml-2 mt-auto flex flex-wrap gap-1 pt-3">
+            <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'examples' })}><LayoutTemplate /> Start from an example</Button>
+            <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'import' })}><FileUp /> Import from file</Button>
+          </div>
+        </div>
       </div>
     </section>
   );
 }
 
-function Review({ view, vendor, connections, onAllow, onSources }: { view: WidgetView; vendor?: Vendor; connections: Connection[]; onAllow: (connection: string) => void; onSources: () => void }) {
+function Review({ view, vendor, connections, onAllow, onConnectVendor, onSources }: { view: WidgetView; vendor?: Vendor; connections: Connection[]; onAllow: (connection: string) => void; onConnectVendor: (vendor: Vendor) => void; onSources: () => void }) {
   const { widget, allowed } = view;
   const [chosen, setChosen] = useState(view.connection ?? connections[0]?.id);
   const connection = connections.find((entry) => entry.id === chosen);
@@ -421,7 +574,7 @@ function Review({ view, vendor, connections, onAllow, onSources }: { view: Widge
       )}
       {connection && <p className="text-xs break-all text-muted-foreground">With {connection.name}, at {connection.origin}</p>}
       <div className="flex justify-end">
-        {!connection ? <Button size="sm" onClick={onSources}>Connect {vendor?.name ?? 'a source'}</Button>
+        {!connection ? <Button size="sm" onClick={() => (vendor ? onConnectVendor(vendor) : onSources())}>Connect {vendor?.name ?? 'a source'}</Button>
           : !allowed || connection.id !== view.connection ? <Button size="sm" onClick={() => onAllow(connection.id)}>Allow this query</Button>
             : <span className="text-xs text-muted-foreground">You allowed this.</span>}
       </div>

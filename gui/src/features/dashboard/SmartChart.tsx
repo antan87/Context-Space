@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { chartValues, finding, sayNumber } from '../../../../src/shared/dashboard-reading.js';
 import type { WidgetDrawing, WidgetRow, WidgetSize } from '../../../../src/shared/dashboard.js';
 import { cn } from '../../lib/utils.js';
@@ -21,8 +21,16 @@ export function useBox() {
 export function Finding({ draw, rows, className }: { draw: WidgetDrawing; rows: WidgetRow[]; className?: string }) {
   const { text, unusual, bad } = finding(draw, rows);
   if (!text) return null;
+  const tinted = unusual && !className?.includes('truncate');
   return (
-    <p className={cn('text-xs text-balance', unusual ? 'font-medium text-foreground' : 'text-muted-foreground', bad && 'text-warning-foreground', className)}>
+    <p className={cn(
+      'text-xs text-balance',
+      unusual ? 'font-medium text-foreground' : 'text-muted-foreground',
+      bad && 'text-warning-foreground',
+      tinted && 'rounded-md px-2 py-1',
+      tinted && (bad ? 'bg-warning/10' : 'bg-primary/10'),
+      className,
+    )}>
       {unusual && <span aria-hidden="true" className={cn('mr-1.5 inline-block size-1.5 rounded-full align-middle', bad ? 'bg-warning' : 'bg-primary')} />}
       {text}
     </p>
@@ -69,6 +77,8 @@ export function SmartChart({ id, title, draw, rows, all, size }: {
 function Plot({ title, draw, list, labels, index, small, reading, point, pointing, usual }: {
   title: string; draw: WidgetDrawing; list: (number | null)[]; labels: unknown[]; index: number; small: boolean; reading: string; point: (at: number | null) => void; pointing: boolean; usual?: [number, number];
 }) {
+  const rawGradId = useId();
+  const gradId = 'grad-' + rawGradId.replace(/[^a-zA-Z0-9_-]/g, '');
   const { ref, width, height } = useBox();
   const bars = draw.kind === 'bars', count = list.length;
   const known = list.filter((value) => value !== null);
@@ -85,13 +95,33 @@ function Plot({ title, draw, list, labels, index, small, reading, point, pointin
     if (i === 0 || list[i - 1] === null) lines.push([]);
     lines.at(-1)!.push(`${x(i)},${y(value)}`);
   });
+  const baseY = height - bottom;
   const at = list[index];
   const text = 'fill-muted-foreground text-xs tabular-nums';
   return (
     <div ref={ref} className="relative min-h-0 min-w-0 flex-1 text-primary">
       {width > 0 && height > 20 && known.length > 0 && (
         <svg aria-hidden="true" className="absolute inset-0" width={width} height={height}>
-          {usual && <rect x={left} width={room} y={y(usual[1])} height={Math.max(1, y(usual[0]) - y(usual[1]))} className="fill-accent" />}
+          {!bars && (
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="currentColor" stopOpacity={0.16} />
+                <stop offset="100%" stopColor="currentColor" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+          )}
+          {!small && (
+            <>
+              <line x1={left} x2={width - 4} y1={y(high)} y2={y(high)} className="stroke-border" strokeOpacity={0.65} strokeDasharray="2 3" />
+              {low !== high && (
+                <>
+                  <line x1={left} x2={width - 4} y1={y(high / 2 + low / 2)} y2={y(high / 2 + low / 2)} className="stroke-border" strokeOpacity={0.5} strokeDasharray="2 3" />
+                  <line x1={left} x2={width - 4} y1={y(low)} y2={y(low)} className="stroke-border" strokeOpacity={0.65} strokeDasharray="2 3" />
+                </>
+              )}
+            </>
+          )}
+          {usual && <rect x={left} width={room} y={y(usual[1])} height={Math.max(1, y(usual[0]) - y(usual[1]))} className="fill-accent" fillOpacity={0.75} />}
           {!small && (
             <>
               <text x={left - 8} y={y(high) + 4} textAnchor="end" className={text}>{compact.format(high)}</text>
@@ -108,13 +138,26 @@ function Plot({ title, draw, list, labels, index, small, reading, point, pointin
           )}
           {bars
             ? list.map((value, i) => value !== null && (
-              <rect key={i} x={x(i) - Math.min(step - 2, 24) / 2} width={Math.max(1, Math.min(step - 2, 24))} y={Math.min(y(value), y(0))} height={Math.max(1, Math.abs(y(value) - y(0)))} rx="2" fill="currentColor" opacity={pointing && i !== index ? 0.5 : 1} />
+              <rect key={i} x={x(i) - Math.min(step - 2, 24) / 2} width={Math.max(1, Math.min(step - 2, 24))} y={Math.min(y(value), y(0))} height={Math.max(1, Math.abs(y(value) - y(0)))} rx="3" fill="currentColor" opacity={pointing && i !== index ? 0.38 : 1} />
             ))
-            : lines.map((line, i) => (line.length === 1
-              ? <circle key={i} cx={line[0].split(',')[0]} cy={line[0].split(',')[1]} r="2" fill="currentColor" />
-              : <polyline key={i} points={line.join(' ')} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />))}
+            : lines.map((line, i) => {
+              if (line.length === 1) return <circle key={i} cx={line[0].split(',')[0]} cy={line[0].split(',')[1]} r="2" fill="currentColor" />;
+              const firstX = line[0].split(',')[0];
+              const lastX = line.at(-1)!.split(',')[0];
+              return (
+                <g key={i}>
+                  <polygon points={`${firstX},${baseY} ${line.join(' ')} ${lastX},${baseY}`} fill={`url(#${gradId})`} />
+                  <polyline points={line.join(' ')} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
+              );
+            })}
           {pointing && <line x1={x(index)} x2={x(index)} y1="0" y2={height - bottom + 4} className="stroke-muted-foreground" strokeDasharray="2 3" />}
-          {!bars && at !== null && at !== undefined && <circle cx={x(index)} cy={y(at)} r="4" fill="currentColor" className="stroke-card" strokeWidth="2" />}
+          {!bars && at !== null && at !== undefined && (
+            <>
+              <circle cx={x(index)} cy={y(at)} r="7" fill="currentColor" fillOpacity={0.16} />
+              <circle cx={x(index)} cy={y(at)} r="3.5" fill="currentColor" className="stroke-card" strokeWidth="2" />
+            </>
+          )}
         </svg>
       )}
       <input
@@ -140,14 +183,16 @@ export function Ranking({ draw, rows }: { draw: WidgetDrawing; rows: WidgetRow[]
   const { values, error } = chartValues(draw, rows);
   if (error || !values) return <p role="alert" className="text-sm text-destructive">{error}</p>;
   const most = Math.max(...values.map((value) => Math.abs(value ?? 0))) || 1;
-  const fit = Math.max(1, Math.floor(height / 24));
+  const fit = Math.max(1, Math.floor(height / 28));
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1">
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
         {rows.slice(0, fit).map((row, i) => (
-          <div key={i} className="grid h-6 grid-cols-[minmax(5rem,30%)_1fr_auto] items-center gap-3 text-[13px]">
+          <div key={i} className="grid h-7 grid-cols-[minmax(5rem,30%)_1fr_auto] items-center gap-3 text-[13px]">
             <span className="truncate" title={String((draw.label && row[draw.label]) ?? i + 1)}>{String((draw.label && row[draw.label]) ?? i + 1)}</span>
-            <span aria-hidden="true" className="h-2 rounded-r-sm bg-primary" style={{ width: `${(Math.abs(values[i] ?? 0) / most) * 100}%` }} />
+            <span aria-hidden="true" className="h-2 w-full overflow-hidden rounded-sm bg-muted">
+              <span className="block h-full rounded-sm bg-primary transition-[width] duration-150" style={{ width: `${(Math.abs(values[i] ?? 0) / most) * 100}%` }} />
+            </span>
             <span className="min-w-10 text-right tabular-nums">{values[i] === null ? '—' : sayNumber(values[i]!, draw.unit)}</span>
           </div>
         ))}

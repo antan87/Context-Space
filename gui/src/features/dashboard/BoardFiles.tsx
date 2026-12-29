@@ -1,13 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartColumn, ChartLine, ChevronDown, ChevronRight, CodeXml, Download, FileUp, Hash, ShieldCheck, Table2 } from 'lucide-react';
 import type { Board, BoardExample, BoardFilePreview, Connection, Vendor } from '../../../../src/shared/dashboard.js';
-import { Button, Dialog, DialogPopup, DialogTitle } from '../../design/index.js';
+import { Button, Dialog, DialogPopup, DialogTitle, Pill } from '../../design/index.js';
 import { boardApi } from './boardData.js';
 import { QuickConnect } from './QuickConnect.js';
 import { fieldClass, selectClass } from './widget.js';
 
-export type FileAction = { kind: 'examples' } | { kind: 'import' } | { kind: 'export'; id: string };
+export type FileAction = { kind: 'examples'; initialId?: string } | { kind: 'import' } | { kind: 'export'; id: string };
 interface Props {
   action: FileAction;
   vendors: Vendor[];
@@ -19,6 +19,13 @@ interface Props {
 const FILE_LIMIT = 1024 * 1024;
 const count = (n: number) => n === 1 ? '1 widget' : n + ' widgets';
 const drawing = { line: ChartLine, bars: ChartColumn, number: Hash, table: Table2, code: CodeXml };
+
+function exampleKeyBadge(vendorIds: string[], vendors: Vendor[]) {
+  const matched = vendorIds.map((id) => vendors.find((vendor) => vendor.id === id));
+  if (matched.every((vendor) => vendor && vendor.signIn.kind === 'none')) return { label: 'No key needed', tone: 'done' as const };
+  if (matched.every((vendor) => vendor && (vendor.signIn.kind === 'none' || vendor.signIn.optional))) return { label: 'Optional key', tone: 'neutral' as const };
+  return { label: 'Needs key', tone: 'neutral' as const };
+}
 
 function Queries({ widgets, sources }: Pick<BoardFilePreview, 'widgets' | 'sources'>) {
   return (
@@ -56,11 +63,17 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
   const client = useQueryClient();
   const [connecting, setConnecting] = useState<Vendor>();
   const [picked, setPicked] = useState<BoardExample>();
+  const autoPicked = useRef(false);
   const [selected, setSelected] = useState(new Map<string, string>());
   const [incoming, setIncoming] = useState<{ file: unknown; preview: BoardFilePreview }>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const examples = useQuery({ queryKey: ['board-examples'], queryFn: boardApi.examples, enabled: action.kind === 'examples', retry: false });
+  useEffect(() => {
+    if (autoPicked.current || action.kind !== 'examples' || !action.initialId || !examples.data) return;
+    const match = examples.data.examples.find((entry) => entry.id === action.initialId);
+    if (match) { autoPicked.current = true; setPicked(match); }
+  }, [action, examples.data]);
   const outgoing = useQuery({
     queryKey: ['board-export', action.kind === 'export' ? action.id : null],
     queryFn: async () => {
@@ -100,16 +113,22 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
               <p className="text-muted-foreground">Choose a layout. You can connect your data later.</p>
               {!examples.data.examples.length && <p>No examples are available.</p>}
               <div className="divide-y overflow-hidden rounded-card border">
-                {examples.data.examples.map((entry) => (
-                  <button type="button" className="flex w-full items-center gap-3 p-3 text-left hover:bg-accent focus-visible:-outline-offset-2" key={entry.id} onClick={() => setPicked(entry)}>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-medium">{entry.name}</span>
-                      <span className="block text-xs text-muted-foreground">{entry.about}</span>
-                      <span className="mt-1 block text-xs text-primary">{count(entry.widgets.length)} · {entry.vendors.map(vendorName).join(' + ')}</span>
-                    </span>
-                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                  </button>
-                ))}
+                {examples.data.examples.map((entry) => {
+                  const badge = exampleKeyBadge(entry.vendors, vendors);
+                  return (
+                    <button type="button" className="flex w-full items-center gap-3 p-3 text-left hover:bg-accent focus-visible:-outline-offset-2" key={entry.id} onClick={() => setPicked(entry)}>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{entry.name}</span>
+                          <Pill tone={badge.tone} className="shrink-0">{badge.label}</Pill>
+                        </span>
+                        <span className="block text-xs text-muted-foreground">{entry.about}</span>
+                        <span className="mt-1 block text-xs text-primary">{count(entry.widgets.length)} · {entry.vendors.map(vendorName).join(' + ')}</span>
+                      </span>
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  );
+                })}
               </div>
             </>
           )}
@@ -127,7 +146,17 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
           {picked && !connecting && (
             <>
               <p>{picked.about}</p>
-              <ul className="divide-y rounded-card border">{picked.widgets.map((name, i) => <li className="px-3 py-2" key={i}>{name}</li>)}</ul>
+              <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+                Connect a source now to load live widgets right away, or create the layout first and connect later.
+              </p>
+              <ul className="divide-y rounded-card border">
+                {picked.widgets.map((name, i) => (
+                  <li className="flex items-center gap-2.5 px-3 py-2" key={i}>
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary/60" />
+                    {name}
+                  </li>
+                ))}
+              </ul>
               {picked.vendors.map((id) => {
                 const vendor = vendors.find((entry) => entry.id === id);
                 const mine = connections.filter((item) => item.vendor === id && !item.outdated);
@@ -139,8 +168,8 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
                     </select>
                   </label>
                 ) : vendor ? (
-                  <div className="flex items-center justify-between gap-3" key={id}>
-                    <span>{vendor.name}</span>
+                  <div className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2" key={id}>
+                    <span className="min-w-0 truncate">{vendor.name}</span>
                     <Button size="sm" variant="outline" aria-label={'Connect ' + vendor.name} disabled={busy} onClick={() => setConnecting(vendor)}>Connect</Button>
                   </div>
                 ) : <p key={id}>{id} · Source unavailable</p>;

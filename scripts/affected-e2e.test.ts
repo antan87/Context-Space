@@ -551,6 +551,10 @@ describe('affected e2e specs', () => {
     expect(findDesignPieceUsers('gui/src', ['Pill']).sort()).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/changes/CommitsView.tsx',
+      'gui/src/features/dashboard/BoardFiles.tsx',
+      'gui/src/features/dashboard/BoardSources.tsx',
+      'gui/src/features/dashboard/BoardWidget.tsx',
+      'gui/src/features/dashboard/BoardsPage.tsx',
       // The design page (DS7) draws each piece in every state; its spec is on each piece's row.
       'gui/src/pages/DesignPieces.tsx',
     ]);

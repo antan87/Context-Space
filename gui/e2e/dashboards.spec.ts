@@ -157,6 +157,25 @@ test('an agent asks for a source, and the person sees the address and decides', 
   await expect(page.getByRole('textbox').filter({ hasText: 'Parcels is connected now' })).toBeVisible();
 });
 
+test('an agent fills in what it knows, and the person checks it and gives the key', async ({ page }, info) => {
+  const { boards, dashboards } = await openDashboards(page, info, true);
+  await boards.askForSource('shop', 'alpha', { why: 'Open issues', vendor: 'github', filled: { fields: { owner: 'acme', repo: 'site' } } });
+  const card = page.getByRole('form', { name: 'To show “Open issues”, an agent needs GitHub' });
+  await expect(card).toContainText('An agent filled in what it knew. Check it before you connect.');
+  await expect(card.locator('input[name="field-owner"]')).toHaveValue('acme');
+  await card.locator('input[name="field-repo"]').fill('shop');
+  await card.locator('input[name="key"]').fill('wrong');
+  await card.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(card.getByRole('alert')).toContainText('refused the key');
+  await expect.poll(async () => (await boards.view('shop')).requests[0]?.problem).toBe('key-refused');
+  await expect(card.locator('input[name="field-repo"]')).toHaveValue('shop');
+  await page.screenshot({ path: info.outputPath('filled-card.png') });
+  await card.locator('input[name="key"]').fill('right');
+  await card.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByText('GitHub is connected.')).toBeVisible();
+  expect((await dashboards.connections()).find((connection) => connection.vendor === 'github')).toMatchObject({ fields: { owner: 'acme', repo: 'shop' } });
+});
+
 test('dashboards are made, renamed and deleted, and sources are managed beside them', async ({ page }, info) => {
   const { boards, dashboards } = await openDashboards(page, info, true);
   await page.getByRole('button', { name: 'Shop', exact: true }).click();
