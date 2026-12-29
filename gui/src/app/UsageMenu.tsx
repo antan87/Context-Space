@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import type { AccountUsage } from '../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { usageHeadline } from '../features/chat/chatLimits.js';
-import { LimitRow } from '../features/chat/MemoryLimitsPopover.js';
+import { LimitRow } from '../features/chat/UsagePanel.js';
 import { agoText } from '../features/plan/whatsNew.js';
 import { useAccountUsage } from '../features/usage/accountUsage.js';
 import { cn } from '../lib/utils.js';

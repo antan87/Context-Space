@@ -1,5 +1,5 @@
 /** What happens after an agent reached its usage limit: tell the person when it resets, or go on by itself. */
-import type { ConversationLimitResume } from './conversation-types.js';
+import { hasNextInQueue, type ConversationLimitResume } from './conversation-types.js';
 import { CONTINUE_MESSAGE, RESUME_MISSED_MS, resumeStep } from './limit-resume.js';
 import { limitAttention, newestLimits } from './usage-limits.js';
 import { ConversationError, appendEntry, clearLimitResume, isRoomBusy } from './conversation-room.js';
@@ -34,7 +34,7 @@ export class LimitResumes {
       participantId, action, state: 'waiting', limit: attention.window?.label ?? null, resetsAt: attention.resetsAt,
     };
     // What is queued waits for the reset too, instead of being spent on a limit that refuses it.
-    if (action === 'continue' && room.queue.length) room.queuePaused = true;
+    if (action === 'continue' && hasNextInQueue(room.queue)) room.queuePaused = true;
     this.chat.trySave(cwd, room);
     this.chat.changed(cwd, room);
     this.step(cwd, room, room.limitResume);
@@ -120,7 +120,9 @@ export class LimitResumes {
     room.limitResumedAt = Date.now();
     const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
-    if (room.queue.length) {
+    // What was written to it meanwhile says better what to do than "continue".
+    this.queue.release(room, Date.now(), { skipInGrace: true });
+    if (hasNextInQueue(room.queue)) {
       room.queuePaused = false;
       this.queue.advance(cwd, room);
     } else {

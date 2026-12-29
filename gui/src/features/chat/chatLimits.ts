@@ -1,5 +1,5 @@
 import type { ConversationSnapshot, ConversationLimitWindow, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import { blocksWork, hasReset, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
+import { blocksWork, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
 
 export const MEMORY_WARNING_PERCENT = 75;
 export const MEMORY_DANGER_PERCENT = 90;
@@ -62,7 +62,7 @@ export function usageAttention(accounts: readonly UsageAccount[], now = Date.now
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** Beside Memory above the message box: "5-hour 91%, resets in 38m" or "Weekly limit reached, continue Thu 09:00". */
+/** What the agent's icon says about its limit: "5-hour 91%, resets in 38m" or "Weekly limit reached, continue Thu 09:00". */
 export function usageLine(attention: LimitAttention, now = Date.now()): string {
   const { reached, window, resetsAt } = attention;
   const name = window ? capital(shortLimitName(window.label)) : 'Usage';
@@ -111,6 +111,15 @@ export function handoverOptions(snapshot: ConversationSnapshot, focusedId: strin
   return { from, destinations, backup, backups: severalKinds ? able : [], severalKinds };
 }
 
+/** Agents a limit stops from answering at all. A limit for one model is not one: another model may still work. */
+export function limitedIds(participants: readonly RoomParticipantSnapshot[], now: number): Set<string> {
+  return new Set(participants.filter(({ status, agent }) => {
+    const limits = newestLimits(participants, agent);
+    const window = limitAttention(limits, now)?.window;
+    return status !== 'ended' && blocksWork(limits, now) && !(window && isModelLimit(window));
+  }).map(({ id }) => id));
+}
+
 export type HandoverOptions = ReturnType<typeof handoverOptions>;
 
 /** The agent to continue at the reset: ready, at a reached limit with a known reset; the one in focus first. */
@@ -155,23 +164,6 @@ export function usageHeadline(accounts: readonly UsageAccount[], now = Date.now(
 export function windowTone(window: ConversationLimitWindow): 'normal' | 'warning' | 'danger' {
   if (window.status === 'reached' || (window.usedPercent ?? 0) >= 100) return 'danger';
   return limitAttention({ status: 'ok', resetsAt: null, windows: [{ ...window, resetsAt: null }] }) ? 'warning' : 'normal';
-}
-
-/** "Memory 34%", or the fullest agent's: "Codex memory 81% (max of 2)". */
-export function memoryLabel(participants: readonly RoomParticipantSnapshot[], focusedId: string | null): string {
-  if (participants.length === 1) {
-    const { memoryTokens: used, memorySize: size } = participants.find((each) => each.id === focusedId) ?? participants[0]!;
-    const share = memoryShare(used, size);
-    if (used === null) return 'Memory unknown';
-    if (share === null) return `Memory ${used.toLocaleString()} tokens`;
-    return `Memory ${used > 0 && (used / size!) * 100 < 1 ? '<1' : share}%`;
-  }
-  const active = live(participants);
-  const fullest = active
-    .map((participant) => ({ alias: participant.alias, share: memoryShare(participant.memoryTokens, participant.memorySize) }))
-    .filter((each): each is { alias: string; share: number } => each.share !== null)
-    .sort((a, b) => b.share - a.share)[0];
-  return fullest ? `${fullest.alias} memory ${fullest.share}% (max of ${active.length})` : 'Memory unknown';
 }
 
 /** Only when an active agent's memory is filling up: the fullest one. */
@@ -226,12 +218,4 @@ export function limitAnnouncement(attention: (LimitAttention & { name: string })
   if (!attention) return '';
   if (attention.reached) return `${attention.name}: ${usageLine(attention, now)}`;
   return `${attention.name}: ${attention.window ? describeWindow(attention.window, now) : 'close to its usage limit'}`;
-}
-
-/** Every limit in words, for the line's description: each window, or that the agent never reports them. */
-export function usageDetails(accounts: readonly UsageAccount[], now = Date.now()): string[] {
-  return accounts.flatMap(({ name, reported, limits }) => {
-    if (limits?.windows.length) return limits.windows.map((window) => (hasReset(window, now) ? `${window.label} has reset` : describeWindow(window, now)));
-    return reported ? [] : [`${name} doesn't report its usage limits.`];
-  });
 }

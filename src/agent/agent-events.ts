@@ -7,7 +7,7 @@
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { modelOption, optionChoices } from './acp/content.js';
-import type { AcpActivity, AcpStepOutput } from './acp/content.js';
+import type { AcpActivity, AcpBackgroundEnd, AcpStepOutput } from './acp/content.js';
 import type { AcpApprovalRequest, AcpQuestionRequest, AcpSignInRequest } from './acp/pending-requests.js';
 import type { AcpHistoryEntry, AcpMcpStatus } from './acp/session-updates.js';
 import type { AcpSubagentSnapshot } from './acp/subagents.js';
@@ -15,7 +15,7 @@ import { describeQuestion } from './describe-question.js';
 import { filesFromNote, saveAgentPicture } from './conversation-files.js';
 import { classifyConversationCommands } from './conversation-commands.js';
 import { formatAuthorLabel, stripContextSpaceEnvelopes } from './conversation-room-relay.js';
-import { joinFiles } from './conversation-types.js';
+import { isLeftRunning, joinFiles } from './conversation-types.js';
 import type {
   ConversationEntry, ConversationFile, ConversationLimits, ConversationMcpProblem, ConversationModel,
   ConversationPermission, ConversationQuestion, ConversationSignIn, RoomEntryMeta,
@@ -43,6 +43,8 @@ export interface AgentInRoom {
   ignoreReplayedHistory: boolean;
   /** Tells everyone who watches this chat that it changed. */
   changed: () => void;
+  /** Saves the chat. The end of a turn does that too, but not everything happens in one. */
+  save: () => void;
   /** Keeps what a step wrote. */
   writeOutput: (entryId: string, text: string, replaces: boolean) => void;
   /** The agent named its models and efforts. */
@@ -254,10 +256,12 @@ function listenForState(agent: AgentInRoom): void {
     const model = optionChoices(config);
     const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
     const effort = effortConfig?.type === 'select' ? optionChoices(effortConfig) : null;
-    if (participant.status === 'changing-model' && lateModelValue === undefined) {
+    if (participant.settingChange && lateModelValue === undefined) {
       participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
       return;
     }
+    // This report is newer than one that still waits for a change to finish.
+    delete participant.pendingModel;
     participant.modelConfigId = config.id;
     participant.effortConfigId = effortConfig?.id;
     participant.model = model;
@@ -369,7 +373,7 @@ function listenForReplies(agent: AgentInRoom): void {
   const activities = new Map<string, string>();
   /** Every step by the agent's id for it, also of earlier turns: a command in the background can still write. */
   const steps = new Map<string, string>();
-  adapter.on('activity', ({ title, id, status, paths, kind, description, pictures = [] }: AcpActivity) => {
+  adapter.on('activity', ({ title, id, status, paths, kind, description, background, pictures = [] }: AcpActivity) => {
     if (!participant.canReceive || participant.status !== 'working') return;
     const saved = savePictures(agent, pictures);
     const trackedEntryId = activities.get(id);
@@ -382,6 +386,8 @@ function listenForReplies(agent: AgentInRoom): void {
       kind: 'activity', id, title, status, paths, tool: kind,
       ...(description ? { description } : {}),
       ...stepTimes(before?.kind === 'activity' ? before : undefined, status),
+      // It began when it was started, not when the agent went on without it.
+      ...(background ? { background, ...(before?.kind === 'activity' && before.startedAt !== undefined ? { startedAt: before.startedAt } : {}) } : {}),
       ...outputOf(before),
       ...(files.length ? { files } : {}),
     };
@@ -419,6 +425,15 @@ function listenForReplies(agent: AgentInRoom): void {
     const entry = room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)];
     if (participant.status === 'working' && entry?.kind === 'activity' && entry.status === 'pending') entry.status = 'in_progress';
     tellSoon();
+  });
+  adapter.on('background_ended', ({ id, status }: AcpBackgroundEnd) => {
+    const entryId = steps.get(id);
+    const entry = entryId ? room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)] : undefined;
+    if (!participant.canReceive || !entry || !isLeftRunning(entry)) return;
+    entry.status = status;
+    entry.endedAt = Date.now();
+    agent.save();
+    changed();
   });
   adapter.on('subagent_update', (update: AcpSubagentSnapshot, output?: AcpStepOutput) => {
     if (!participant.canReceive || (ignoreReplayedHistory && update.replayed)) return;

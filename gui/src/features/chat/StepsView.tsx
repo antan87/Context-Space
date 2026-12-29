@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Bot, Check, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, CircleStop, CircleX, Copy } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConversationActivity, ConversationSubagent, StepOutput } from '../../../../src/agent/conversation-types.js';
+import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { RunningRing } from '../../components/icons/RunningRing.js';
 import { IconButton } from '../../design/index.js';
@@ -58,7 +59,7 @@ function TerminalText({ text, copyLabel, follow = false }: { text: string; copyL
 }
 
 /** What a step wrote. It is asked for only while the step is open, and again when there is more. */
-function Output({ path, version, running }: { path: string; version: number; running: boolean }) {
+function Output({ path, version, running, background }: { path: string; version: number; running: boolean; background: boolean }) {
   const { data, isError } = useQuery({
     queryKey: ['step-output', path, version],
     queryFn: async ({ signal }): Promise<StepOutput | null> => {
@@ -74,7 +75,8 @@ function Output({ path, version, running }: { path: string; version: number; run
     retry: 1,
   });
   const note = (text: string) => <p className="text-xs text-muted-foreground">{text}</p>;
-  if (!version) return running ? note('No output yet.') : null;
+  // Claude sends what a command in the background wrote when it ends, Codex also before that.
+  if (!version) return running ? note(background ? 'No output yet. It can come only when the command ends.' : 'No output yet.') : null;
   if (isError) return note('Could not load the output.');
   if (data === undefined) return null;
   if (data === null) return note('The output is no longer kept.');
@@ -101,6 +103,7 @@ function Step({ row, now, outputPath }: { row: StepRow; now: number; outputPath?
     {reads && <span className="hidden min-w-0 flex-1 truncate sm:block">{paths.slice(0, 2).map(fileName).join(', ')}{paths.length > 2 && ` and ${paths.length - 2} more`}</span>}
     {first.status === 'failed' && <span className="shrink-0 text-destructive">failed</span>}
     {first.status === 'stopped' && <span className="shrink-0">stopped</span>}
+    {isLeftRunning(first) && <span className="shrink-0">in the background</span>}
     <Took seconds={seconds} />
   </>;
   const shape = 'flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] leading-5 text-muted-foreground';
@@ -118,7 +121,7 @@ function Step({ row, now, outputPath }: { row: StepRow; now: number; outputPath?
           {command !== null && <TerminalText text={command} copyLabel="Copy the command" />}
           {command === null && !reads && first.title.trim() !== label && paths.length === 0 && <p className="text-xs break-words whitespace-pre-wrap text-muted-foreground">{first.title}</p>}
           {paths.length > 0 && <ul className="space-y-0.5 font-mono text-xs break-all text-muted-foreground">{paths.map((path) => <li key={path}>{path}</li>)}</ul>}
-          {!reads && outputPath && (command !== null || first.output) && <Output path={outputPath} version={first.output ?? 0} running={first.status === 'in_progress' || first.status === 'pending'} />}
+          {!reads && outputPath && (command !== null || first.output) && <Output path={outputPath} version={first.output ?? 0} running={first.status === 'in_progress' || first.status === 'pending'} background={isLeftRunning(first)} />}
         </div>
       )}
     </li>

@@ -143,7 +143,10 @@ test('two agents that answer at the same time each fill their own message', asyn
   // The first answer is long enough to still be going when the second begins, on a slow computer too.
   const answers = [['Claude', 'left', 700], ['Codex', 'right', 200]] as const;
   for (const [agent, name, to] of answers) {
-    await chat(page).getByRole('group', { name: 'Message target' }).getByRole('button', { name: `@${agent}`, exact: true }).click();
+    const box = chat(page).getByRole('textbox', { name: 'Message', exact: true });
+    // Pressing the only chosen agent opens its card instead.
+    if (await box.getAttribute('placeholder') !== `Write to ${agent}`) await chat(page).locator(`[data-agent-pill="${agent}"]`).click();
+    await expect(box).toHaveAttribute('placeholder', `Write to ${agent}`);
     await send(page, `Count ${name} to ${to}`);
     await expect(chat(page).getByText(new RegExp(`${name}1 ${name}2`))).toBeVisible();
   }

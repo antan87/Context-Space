@@ -1,23 +1,14 @@
-import { Bell, Check, Clock, Play, X } from 'lucide-react';
+import { ArrowRightLeft, Bell, Check, Clock, Play, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ConversationLimitResume, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import { Button, Checkbox, IconButton } from '../../design/index.js';
+import { Button, Checkbox, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { useConfig } from '../../lib/api/config.js';
 import { accessLook, chosenMode } from './agentLook.js';
 import { AgentSign } from './AgentSign.js';
 import { formatIn, formatReset, type HandoverOptions } from './chatLimits.js';
-
-/** Told outside the window too when the browser or desktop allows it; the line in the chat says it either way. */
-function notify(text: string) {
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-  try {
-    new Notification('ContextSpace', { body: text });
-  } catch {
-    // Some browsers only allow this from a service worker.
-  }
-}
+import { planName, resetWords } from './resetNotification.js';
 
 /** In the usage popup: one setting for every chat, off until the person turns it on. */
 export function AlwaysContinue({ onTurnedOn }: { onTurnedOn: () => void }) {
@@ -111,19 +102,36 @@ export function LimitResume({ handover, onHandover, ...props }: ResetProps & {
   onHandover: (from: string, to: string) => void;
 }) {
   const from = props.busy ? undefined : handover.from;
+  const only = handover.destinations.length === 1 ? handover.destinations[0] : undefined;
+  const explain = (to: RoomParticipantSnapshot) => `Hand over once. Send ${from?.alias}’s request, available attachments and changed file names to ${to.alias}. ${to.alias} gets the next messages too.${props.plan ? ' This replaces the reset plan.' : ''}`;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
       <ResetActions {...props} />
-      {from && handover.destinations.map((to) => (
-        <Button key={to.id} type="button" variant="ghost" size="sm" disabled={props.disabled}
-          aria-label={`Let ${to.alias} continue`} className="max-w-full text-primary"
-          title={`Hand over once. Send ${from.alias}’s request, available attachments and changed file names to ${to.alias}. ${to.alias} gets the next messages too.${props.plan ? ' This replaces the reset plan.' : ''}`}
-          onClick={() => onHandover(from.id, to.id)}>
-          <AgentSign agent={to.agent} />
-          <span className="truncate">Let {to.alias} continue</span>
-          <span className="font-normal text-muted-foreground">{accessWords(to)}</span>
+      {from && only && (
+        <Button type="button" variant="ghost" size="sm" disabled={props.disabled}
+          aria-label={`Let ${only.alias} continue`} className="max-w-full text-primary" title={explain(only)}
+          onClick={() => onHandover(from.id, only.id)}>
+          <AgentSign agent={only.agent} />
+          <span className="truncate">Let {only.alias} continue</span>
+          <span className="font-normal text-muted-foreground">{accessWords(only)}</span>
         </Button>
-      ))}
+      )}
+      {from && handover.destinations.length > 1 && (
+        <Menu>
+          <MenuTrigger disabled={props.disabled} render={<Button type="button" variant="ghost" size="sm" className="text-primary" />}>
+            <ArrowRightLeft aria-hidden="true" />Hand over
+          </MenuTrigger>
+          <MenuPopup side="top" align="end">
+            {handover.destinations.map((to) => (
+              <MenuItem key={to.id} title={explain(to)} onClick={() => onHandover(from.id, to.id)}>
+                <AgentSign agent={to.agent} />
+                <span className="flex-1">Let {to.alias} continue</span>
+                <span className="text-xs text-muted-foreground">{accessWords(to)}</span>
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      )}
       {from && !handover.destinations.length && (
         <span className="text-xs text-muted-foreground">Add a different AI with usage left to continue now.</span>
       )}
@@ -132,15 +140,7 @@ export function LimitResume({ handover, onHandover, ...props }: ResetProps & {
 }
 
 function ResetActions({ participants, focusedId, plan, queued, busy, disabled, act, candidate, now }: ResetProps) {
-  const name = participants.find((each) => each.id === plan?.participantId)?.alias ?? 'The agent';
-  const limit = plan?.limit?.toLowerCase() ?? 'usage limit';
-  const before = useRef(plan?.state);
-  const told = plan?.state === 'reset' ? `${name}'s ${limit} has reset.`
-    : plan?.state === 'missed' ? `${name}'s ${limit} has reset, but the chat could not continue by itself.` : '';
-  useEffect(() => {
-    if (before.current === 'waiting' && told) notify(told);
-    before.current = plan?.state;
-  }, [plan?.state, told]);
+  const told = resetWords(plan, planName(plan, participants));
 
   if (plan) {
     const waiting = plan.state === 'waiting';

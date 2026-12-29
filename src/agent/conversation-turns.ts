@@ -5,11 +5,11 @@
 import { randomUUID } from 'node:crypto';
 import { conversationFilesNote, readPromptPictures, resolveConversationFiles } from './conversation-files.js';
 import { NOTE_END, NOTE_START, buildRoomDeltaNote, buildRoomRosterNote } from './conversation-room-relay.js';
-import type { ConversationFile, ConversationLimits, RoomEntryMeta } from './conversation-types.js';
+import { hasNextInQueue, type ConversationFile, type ConversationLimits, type RoomEntryMeta } from './conversation-types.js';
 import { CHAT_HARNESSES, reportsLimits } from './acp/catalogue.js';
 import {
   ConversationError, appendEntry, buildRoomSnapshot, clearLimitResume, finishEntries, isMultiAgentRoom,
-  normalizedTurnOrder, prunePendingHops, resolveSendTargets, spliceEntry,
+  normalizedTurnOrder, prunePendingHops, resolveSendTargets, spliceEntry, statusAfterTurn,
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession, SendMessageOptions } from './conversation-room.js';
 import type { ChatHost } from './chat-host.js';
@@ -276,7 +276,7 @@ export class ConversationTurns {
       participant.inFlightTurn = undefined;
       if (!this.chat.isOpen(cwd, room)) return;
       if (completed && !failed && participant.status === 'working' && inFlight?.turnId === turnId) {
-        participant.deliveredIds.add(inFlight.userEntryId);
+        participant.deliveredIds.add(userEntryId);
         for (const entryId of inFlight.batchEntryIds) participant.deliveredIds.add(entryId);
         if (inFlight.rosterDigest !== null) participant.lastRosterDigest = inFlight.rosterDigest;
         if (participant.selfHistoryRelayBeforeIndex !== undefined) {
@@ -303,7 +303,7 @@ export class ConversationTurns {
       if (participant.status === 'working') {
         finishEntries(room, participant.id);
         participant.status = 'ready';
-        if (failed && room.queue.length && !room.queuePaused) {
+        if (failed && hasNextInQueue(room.queue) && !room.queuePaused) {
           room.queuePaused = true;
           room.queuePausedByTurn = turnId;
         }
@@ -346,6 +346,30 @@ export class ConversationTurns {
         this.finishStep(cwd, room, sequenceId, participant.id, turnId);
       }
     });
+  }
+
+  /** The agent went on by itself, such as when a command it left running ended. It works like in any other turn. */
+  startOwn(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
+    if (!participant.canReceive || (participant.status !== 'ready' && participant.status !== 'changing-model') || !this.chat.isOpen(cwd, room)) return;
+    const turnId = randomUUID();
+    participant.status = 'working';
+    participant.turnId = turnId;
+    participant.turnExchangeId = room.activeExchange?.exchangeId;
+    participant.inFlightTurn = { turnId, batchEntryIds: [], rosterDigest: null, replyStart: room.entries.length };
+    // Told with its first words or step, which follow at once: until then the turn before would look at work again.
+  }
+
+  endOwn(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
+    if (!participant.inFlightTurn || participant.inFlightTurn.userEntryId) return;
+    participant.inFlightTurn = undefined;
+    // One that is being stopped is finished there.
+    if (participant.status !== 'working' || !this.chat.isOpen(cwd, room)) return;
+    finishEntries(room, participant.id);
+    participant.status = statusAfterTurn(participant);
+    this.chat.trySave(cwd, room);
+    this.chat.changed(cwd, room);
+    this.parts.settings.takeNextMode(cwd, room, participant);
+    this.chat.goOn(cwd, room);
   }
 
   private async questionNote(cwd: string, participant: ParticipantSession): Promise<{ notes: string[]; ids: string[] }> {

@@ -116,6 +116,7 @@ export class AcpCliAdapter extends EventEmitter {
     this.updates = new SessionUpdates({
       harness: options.harness,
       ownSession: () => this.sessionId ?? this.rootSessionId,
+      inTurn: () => this.currentTurn !== null,
       cancelRequestsOf: (sessionIds) => this.requests.cancelOf(sessionIds),
       emit,
     });
@@ -286,9 +287,10 @@ export class AcpCliAdapter extends EventEmitter {
     void transport.connection.closed.then(
       () => {
         own = null;
-        if (this.transport === transport) {
-          this.requests.cancelAll();
-        }
+        if (this.transport !== transport) return;
+        this.requests.cancelAll();
+        // Nothing more can come from it, also when its process goes on.
+        if (!this.stopped) this.reportConnectionFailure(new Error('ACP connection closed'));
       },
       (error) => {
         own = null;
@@ -346,7 +348,7 @@ export class AcpCliAdapter extends EventEmitter {
         } finally {
           if (!replaced()) {
             this.updates.replaying = false;
-            this.updates.activities.clear();
+            this.updates.forgetTurn();
           }
         }
         if (replaced()) return;
@@ -513,6 +515,10 @@ export class AcpCliAdapter extends EventEmitter {
       this.currentTurn.cancelled = true;
       this.requests.cancelTurn(this.transport);
       await this.transport.connection.cancel({ sessionId: this.sessionId });
+    } else if (this.updates.inOwnTurn && this.transport && this.sessionId) {
+      this.requests.cancelTurn(this.transport);
+      await this.transport.connection.cancel({ sessionId: this.sessionId });
+      await this.updates.ownTurnStopped();
     }
   }
 
@@ -524,6 +530,8 @@ export class AcpCliAdapter extends EventEmitter {
     readPictures?: () => Promise<{ data: string; mimeType: string }[]>,
   ): Promise<void> {
     if (this.currentTurn || this.stopped || !data) return;
+    // The message takes over from what the agent does by itself.
+    this.updates.endOwnTurn();
     const turn = { cancelled: false };
     this.currentTurn = turn;
     const generation = this.generation;
@@ -542,7 +550,7 @@ export class AcpCliAdapter extends EventEmitter {
       if (replaced() || this.stopped || turn.cancelled) return;
 
       this.updates.turnProducedMessage = false;
-      this.updates.activities.clear();
+      this.updates.forgetTurn();
       const result = await connection.prompt({
         sessionId: this.sessionId,
         prompt: [
@@ -556,6 +564,8 @@ export class AcpCliAdapter extends EventEmitter {
       if (result.usage) {
         this.emit('usage', extractAcpUsage(result.usage));
       }
+      // A stop ends the commands of its turn, and the agent then says nothing more about them.
+      if (result.stopReason !== 'cancelled') this.updates.keepRunningCommands();
 
       // 'turn_failed' tells the conversation that this turn did not finish its work, so nothing queued follows it.
       if (result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled') {
@@ -581,7 +591,7 @@ export class AcpCliAdapter extends EventEmitter {
       if (turnTransport) {
         this.requests.cancelTurn(turnTransport);
       }
-      if (!replaced()) this.updates.activities.clear();
+      if (!replaced()) this.updates.forgetTurn();
       if (this.currentTurn === turn) {
         this.currentTurn = null;
         if (!this.stopped) this.emit('idle');
@@ -657,6 +667,7 @@ export class AcpCliAdapter extends EventEmitter {
 
   private stopTransport(kill: boolean): void {
     this.requests.cancelAll();
+    this.updates.closeOwnTurn();
     const child = this.transport?.process ?? null;
     child?.stdin?.end();
     if (kill) killTree(child, { detached: process.platform !== 'win32' });

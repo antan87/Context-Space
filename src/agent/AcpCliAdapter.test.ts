@@ -949,6 +949,8 @@ describe('AcpCliAdapter', () => {
       let close!: () => void;
       const closed = new Promise<void>((resolve) => { close = resolve; });
       const { harness, getClient } = makeHarness(makeConnection({ closed }));
+      const errors: string[] = [];
+      harness.on('error', (error: Error) => errors.push(error.message));
       await harness.start('C:\\workspace');
       const ids: string[] = [];
       harness.on('approval_request', (req) => ids.push(req.requestId));
@@ -970,6 +972,8 @@ describe('AcpCliAdapter', () => {
         toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
       })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
       expect(ids).toHaveLength(1);
+      // The person hears that the agent is gone.
+      await vi.waitFor(() => expect(errors).toEqual(['GitHub Copilot CLI failed: ACP connection closed']), { timeout: 5_000 });
     });
 
     it('ignores a failure from an old connection after a restart', async () => {
@@ -2486,6 +2490,156 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('a turn the agent begins by itself', () => {
+    const open = async (harness: 'claude' | 'codex' = 'claude', connection = makeConnection()) => {
+      const fixture = makeHarness(connection, { harness });
+      const seen: string[] = [];
+      fixture.harness.on('own_turn_started', () => seen.push('started'));
+      fixture.harness.on('message', (text: string) => seen.push(text));
+      fixture.harness.on('own_turn_ended', () => seen.push('ended'));
+      const start = fixture.harness.start('C:\\workspace');
+      const client = fixture.getClient();
+      await start;
+      const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
+      const says = (text: string, messageId: string | undefined = 'msg_1') => send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+      const cost = () => send({ sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 1, currency: 'USD' } });
+      return { seen, send, says, cost, adapter: fixture.harness, child: fixture.child };
+    };
+
+    it('lasts from its first words to its cost, and a notice begins none', async () => {
+      const { seen, send, says, cost } = await open();
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'notice' } });
+      await cost();
+      expect(seen).toEqual(['notice']);
+      await says('It ');
+      await says('ended.');
+      await cost();
+      expect(seen).toEqual(['notice', 'started', 'It ', 'ended.', 'ended']);
+    });
+
+    it('is only known of Claude, and a message is no turn of its own', async () => {
+      const codex = await open('codex');
+      await codex.says('late');
+      expect(codex.seen).toEqual(['late']);
+    });
+
+    it('is over when the agent closes the connection and its process goes on', async () => {
+      const closed = Promise.withResolvers<void>();
+      const { send, adapter } = await open('claude', makeConnection({ closed: closed.promise }));
+      adapter.on('error', () => undefined);
+      const broken = vi.fn();
+      adapter.on('connection_error', broken);
+      vi.useFakeTimers();
+      try {
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        closed.resolve();
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(broken).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves no timer behind when the connection breaks in the middle of a step', async () => {
+      vi.useFakeTimers();
+      try {
+        const { send, adapter, child } = await open();
+        adapter.on('error', () => undefined);
+        const before = vi.getTimerCount();
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        expect(vi.getTimerCount()).toBe(before + 1);
+        child.emit('error', new Error('broken'));
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is over after a long silence, but not while a step runs', async () => {
+      const { seen, send, says } = await open();
+      vi.useFakeTimers();
+      try {
+        const step = { toolCallId: 'a', title: 'npm test', kind: 'execute' };
+        await send({ sessionUpdate: 'tool_call', ...step, status: 'in_progress' });
+        await vi.advanceTimersByTimeAsync(200_000);
+        expect(seen).toEqual(['started']);
+        await send({ sessionUpdate: 'tool_call_update', ...step, status: 'completed' });
+        await says('Done.');
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(seen).toEqual(['started', 'Done.', 'ended']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('a command the agent leaves running', () => {
+    type Send = (update: Record<string, unknown>) => Promise<void>;
+    const claudeLeaves = async (send: Send, id: string) => {
+      await send({ sessionUpdate: 'tool_call', toolCallId: id, title: 'npm run dev', kind: 'execute', status: 'pending', _meta: { terminal_info: { terminal_id: id } } });
+      await send({ sessionUpdate: 'tool_call_update', toolCallId: id, _meta: { claudeCode: { toolResponse: { backgroundTaskId: 'b1' } } } });
+      await send({ sessionUpdate: 'tool_call_update', toolCallId: id, _meta: { terminal_output_delta: { terminal_id: id, data: 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output.' } } });
+      await send({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' });
+    };
+    const exit = (id: string, exit_code: number | null) => ({ terminal_exit: { terminal_id: id, exit_code, signal: null } });
+    const run = async (turn: (send: Send) => Promise<void>, stopReason: acp.StopReason = 'end_turn') => {
+      let client: AcpAdapterClient;
+      const send: Send = async (update) => { await client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate }); };
+      const fixture = makeHarness(makeConnection({ prompt: vi.fn(async (): Promise<acp.PromptResponse> => { await turn(send); return { stopReason }; }) }));
+      const seen: unknown[] = [];
+      fixture.harness.on('activity', ({ id, status, background }: AcpActivity) => seen.push([id, status, background]));
+      fixture.harness.on('step_output', ({ id, text }) => seen.push([id, text]));
+      fixture.harness.on('background_ended', ({ id, status }) => seen.push(['ended', id, status]));
+      const start = fixture.harness.start('C:\\workspace');
+      client = fixture.getClient();
+      await start;
+      await fixture.harness.send('Go');
+      return { seen, send, adapter: fixture.harness };
+    };
+    const output = (id: string, data: string) => ({ sessionUpdate: 'tool_call_update', toolCallId: id, _meta: { terminal_output: { terminal_id: id, data } } });
+    const ends = (id: string, code: number | null, rest = {}) => ({ sessionUpdate: 'tool_call_update', toolCallId: id, _meta: exit(id, code), ...rest });
+
+    it('is still running when Claude calls it completed, and ends after the turn as its output says', async () => {
+      const { seen, send } = await run((send) => claudeLeaves(send, 'cmd'));
+      expect(seen).toEqual([['cmd', 'pending', undefined], ['cmd', 'in_progress', true]]);
+      seen.length = 0;
+      await send(output('cmd', 'tick\n\n[exited with code 3]\n'));
+      await send(ends('cmd', null));
+      await send(ends('cmd', null));
+      expect(seen).toEqual([['cmd', 'tick\n\n[exited with code 3]\n'], ['ended', 'cmd', 'failed']]);
+    });
+
+    it.each([['[exited with code 0]', 'completed'], ['[killed]', 'stopped']])('ends with %s as %s', async (last, status) => {
+      const { seen, send } = await run((send) => claudeLeaves(send, 'cmd'));
+      await send(output('cmd', `tick\n\n${last}\n`));
+      await send(ends('cmd', null));
+      expect(seen.at(-1)).toEqual(['ended', 'cmd', status]);
+    });
+
+    it('is what Codex has open at the end of its turn, and still writes in later turns', async () => {
+      const { seen, send, adapter } = await run((send) => send({
+        sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'npm run dev', kind: 'execute', status: 'in_progress', _meta: { terminal_info: { terminal_id: 'cmd' } },
+      }));
+      expect(seen).toEqual([['cmd', 'in_progress', undefined], ['cmd', 'in_progress', true]]);
+      seen.length = 0;
+      await adapter.send('Go on');
+      seen.length = 0;
+      await send({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', _meta: { terminal_output_delta: { terminal_id: 'cmd', data: 'ready\n' } } });
+      await send(ends('cmd', 0, { status: 'completed' }));
+      expect(seen).toEqual([['cmd', 'ready\n'], ['ended', 'cmd', 'completed']]);
+    });
+
+    it('is not one of a turn that was stopped, one that ended, or a step without a terminal', async () => {
+      const open = { sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'npm test', kind: 'execute', status: 'in_progress', _meta: { terminal_info: { terminal_id: 'cmd' } } };
+      expect((await run((send) => send(open), 'cancelled')).seen).toEqual([['cmd', 'in_progress', undefined]]);
+      expect((await run((send) => send({ ...open, _meta: {} }))).seen).toEqual([['cmd', 'in_progress', undefined]]);
+      expect((await run(async (send) => { await send(open); await send(ends('cmd', 0, { status: 'completed' })); })).seen)
+        .toEqual([['cmd', 'in_progress', undefined], ['cmd', 'completed', undefined]]);
+    });
   });
 
   it('advertises form elicitation on initialize only when formElicitation is enabled', async () => {
