@@ -1,5 +1,5 @@
 /**
- * @module core/database/plan-migrate
+ * @module core/migration/plan-migrate
  * The real move of a workspace to its workspace database (`ctxspace plan migrate`), the way back (`ctxspace plan
  * restore <archive>`), and what state a workspace is in (`ctxspace plan migrate --status`).
  *
