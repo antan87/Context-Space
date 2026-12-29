@@ -1,4 +1,4 @@
-import { type LineRange, type LineNote } from './lineNotes.js';
+import { lineNotesRefetchInterval, type LineRange, type LineNote } from './lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -194,7 +194,7 @@ export function BoardReader({
     queryKey: ['line-notes', workspaceId],
     queryFn: () => apiFetch<{ notes: LineNote[] }>(`/api/workspace/${encodeURIComponent(workspaceId)}/line-notes`),
     enabled: active && !isHtml && !isVideo && !isKnowledge,
-    refetchInterval: active && !busConnected ? 5000 : false,
+    refetchInterval: lineNotesRefetchInterval(active && !isHtml && !isVideo && !isKnowledge, busConnected),
   });
   const notes = preview.isError ? [] : lineNotes.data?.notes?.filter(n => n.path === path && (n.repo ?? '') === (repo?.name ?? '')) ?? [];
   const askLines = useCallback((range: LineRange) => {

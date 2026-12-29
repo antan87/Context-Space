@@ -2,6 +2,12 @@
 import type { LineNote } from '../../../../src/shared/board.js';
 export type { LineNote } from '../../../../src/shared/board.js';
 
+/** Poll cadence for line notes: 5 s disconnected, 20 s safety poll when connected (catches external edits if no screen-events stream is open). */
+export function lineNotesRefetchInterval(active: boolean, busConnected: boolean): number | false {
+  if (!active) return false;
+  return busConnected ? 20_000 : 5000;
+}
+
 export interface LineRange { line: number; endLine: number }
 export function sourceLineRange(position: { start: { line: number }; end: { line: number } } | undefined): LineRange | null {
   return position ? { line: position.start.line, endLine: position.end.line } : null;

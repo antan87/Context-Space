@@ -281,25 +281,29 @@ describe('createWorkspaceFsWatcher', () => {
     await fs.writeFile(switchPath(root), JSON.stringify({ state: 'on', at: new Date().toISOString(), by: 'test' }));
     await fs.writeFile(path.join(root, PLAN_FILE), '# Read-only plan\n');
 
-    // Make workspace root read-only so publishing PLAN.md fails inside draft-refresh.
+    // Make workspace root read-only so publishing exports fails inside draft-refresh.
     await fs.chmod(root, 0o555);
+    const dataExportPath = path.join(root, 'contextspace-data.json');
+    const fileExists = (p: string) => fs.access(p).then(() => true, () => false);
     try {
-      const baseNow = 1_000_000;
-      const token1 = await dbPollToken(root, null, baseNow);
+      // Use one clock anchored to real Date.now() so watchLiveEvents and dbPollToken share the same timeline.
+      const startNow = Date.now();
+      const token1 = await dbPollToken(root, null, startNow);
       expect(token1).toBeTruthy();
+      expect(await fileExists(dataExportPath)).toBe(false);
 
       const exportsAfterFirstFail = (await fs.readdir(path.join(root, '.contextspace'))).filter((n) => n.startsWith('.export-'));
 
       // Calls within the 15 s failure backoff must skip draft-refresh and create no additional .export-* temp files.
       const before = Date.now();
-      const token2 = await dbPollToken(root, token1, baseNow + 1_000);
-      const token3 = await dbPollToken(root, token2, baseNow + 2_000);
+      const token2 = await dbPollToken(root, token1, startNow + 1_000);
+      const token3 = await dbPollToken(root, token2, startNow + 2_000);
       expect(token3).toBe(token2);
       expect(Date.now() - before).toBeLessThan(200);
       const exportsDuringBackoff = (await fs.readdir(path.join(root, '.contextspace'))).filter((n) => n.startsWith('.export-'));
       expect(exportsDuringBackoff).toEqual(exportsAfterFirstFail);
 
-      // Even with watchLiveEvents running and read-only export failures, the feed must not spin.
+      // Even with watchLiveEvents running during the backoff window, the feed must not spin.
       let cycleCount = 0;
       const controller = new AbortController();
       const running = (async () => {
@@ -316,9 +320,17 @@ describe('createWorkspaceFsWatcher', () => {
       await running;
       expect(cycleCount).toBeLessThanOrEqual(4);
 
-      // After DB_EXPORT_FAILURE_BACKOFF_MS elapses, dbPollToken retries again cleanly.
-      const token4 = await dbPollToken(root, token3, baseNow + DB_EXPORT_FAILURE_BACKOFF_MS + 1);
-      expect(token4).toBe(token2);
+      // Restore write permissions while still inside the 15 s backoff: a call before expiry must STILL skip export.
+      await fs.chmod(root, 0o755);
+      const stillBlockedNow = Date.now();
+      expect(stillBlockedNow).toBeLessThan(startNow + DB_EXPORT_FAILURE_BACKOFF_MS);
+      await dbPollToken(root, token3, stillBlockedNow);
+      expect(await fileExists(dataExportPath)).toBe(false);
+
+      // Once DB_EXPORT_FAILURE_BACKOFF_MS has elapsed on the same clock, dbPollToken retries and publishes contextspace-data.json.
+      const token4 = await dbPollToken(root, token3, startNow + DB_EXPORT_FAILURE_BACKOFF_MS + 1);
+      expect(token4).toBeTruthy();
+      expect(await fileExists(dataExportPath)).toBe(true);
     } finally {
       await fs.chmod(root, 0o755).catch(() => {});
     }

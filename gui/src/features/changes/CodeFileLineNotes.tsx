@@ -6,7 +6,7 @@ import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
-import { placeLineNote, type LineNote, type LineRange } from '../board/lineNotes.js';
+import { lineNotesRefetchInterval, placeLineNote, type LineNote, type LineRange } from '../board/lineNotes.js';
 import { monacoSelectionLines } from './codeLineNotes.js';
 import { visibleMatch } from './visibleMatch.js';
 
@@ -35,7 +35,7 @@ export function CodeFileLineNotes({ editor, workspace, path, repo, content, acti
   const query = useQuery({
     queryKey: ['line-notes', workspace],
     queryFn: ({ signal }) => apiFetch<{ notes: LineNote[] }>(`/api/workspace/${encodeURIComponent(workspace)}/line-notes`, { signal }),
-    enabled: active, refetchInterval: active && !busConnected ? 5000 : false, retry: false,
+    enabled: active, refetchInterval: lineNotesRefetchInterval(active, busConnected), retry: false,
   });
   const notes = (query.data?.notes ?? []).filter(n => !n.doneAt && n.path === path && (n.repo ?? '') === (repo ?? ''));
   const placed = notes.map(note => ({ note, ...placeLineNote(note, content) }));

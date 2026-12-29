@@ -17,7 +17,7 @@
  * so background tabs never poll or spawn git processes (`perf/rules.mjs` R1).
  */
 
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient } from '@tanstack/react-query';
 import { APP_EVENT_KINDS, type AppEvent, type AppEventKind } from '../../../../src/shared/events.js';
 import { API_BASE } from '../apiBase.js';
 
@@ -199,6 +199,7 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
   const eventListeners = new Map<AppEventKind, Set<AppEventListener>>();
   const pendingCoalesce = new Map<string, { timer: ReturnType<typeof setTimeout>; event: AppEvent }>();
   const deferredKeys = new Map<string, readonly unknown[]>();
+  const deferredColdQueries = new Set<Query>();
   const coldFollowUps = new WeakSet<object>();
 
   const setConnected = (next: boolean) => {
@@ -207,22 +208,36 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     for (const listener of [...connectedListeners]) listener();
   };
 
+  const refetchSettledColdQuery = (queryClient: QueryClient, q: Query) => {
+    if (q.isActive()) {
+      void queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: 'active' });
+    } else if (q.getObserversCount() > 0 && q.state.fetchStatus === 'idle') {
+      // Passive observers (e.g. usePlanFile 'first-show') disable themselves as soon as the cold
+      // load resolves; run one follow-up fetch directly while the observer is still mounted.
+      q.invalidate();
+      void q.fetch().catch(() => {});
+    } else {
+      void queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: 'none' });
+    }
+  };
+
   const invalidateActive = (queryClient: QueryClient, queryKey: readonly unknown[], allowWhileHidden = false) => {
     const matching = queryClient.getQueryCache?.().findAll({ queryKey, type: 'active' }) ?? [];
     for (const q of matching) {
       if (q.state.fetchStatus !== 'fetching' || q.state.data !== undefined || !q.promise || coldFollowUps.has(q)) continue;
       // Do not cancel a cold in-flight fetch (canceling on steady events would starve first load).
-      // Let it settle, then invalidate that exact query once so the missed event still refreshes.
+      // Let it settle, then invalidate/refetch that exact query once so the missed event still lands.
       coldFollowUps.add(q);
       const onSettle = () => {
         coldFollowUps.delete(q);
         if (currentQueryClient !== queryClient) return;
         if (isHidden() && !allowWhileHidden) {
           deferredKeys.set(JSON.stringify(q.queryKey), q.queryKey);
+          if (!q.isActive() && q.getObserversCount() > 0) deferredColdQueries.add(q);
           void queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: 'none' });
           return;
         }
-        void queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: 'active' });
+        refetchSettledColdQuery(queryClient, q);
       };
       void q.promise.then(onSettle, onSettle);
     }
@@ -246,7 +261,13 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
   };
 
   const flushDeferred = () => {
-    if (!currentQueryClient || isHidden() || deferredKeys.size === 0) return;
+    if (!currentQueryClient || isHidden()) return;
+    if (deferredColdQueries.size > 0) {
+      const cold = [...deferredColdQueries];
+      deferredColdQueries.clear();
+      for (const q of cold) refetchSettledColdQuery(currentQueryClient, q);
+    }
+    if (deferredKeys.size === 0) return;
     const keys = [...deferredKeys.values()];
     deferredKeys.clear();
     for (const queryKey of keys) {
@@ -409,6 +430,7 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     for (const entry of pendingCoalesce.values()) clearTimeout(entry.timer);
     pendingCoalesce.clear();
     deferredKeys.clear();
+    deferredColdQueries.clear();
     if (isLeader) broadcast({ kind: 'status', connected: false });
     isLeader = false;
     lockAbort?.abort();

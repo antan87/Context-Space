@@ -37,8 +37,15 @@ export function usePlanReadFailed(
   return query.isError || failureCount > 0 || query.errorUpdatedAt > query.dataUpdatedAt;
 }
 
+export type PlanFileMode = 'live' | 'first-show' | 'cache-only';
+
+/** Passive cards observe the shared cache and only fetch a missing plan on their first show. */
+export function planFileEnabled(workspace: string | null, mode: PlanFileMode, status: string): boolean {
+  return Boolean(workspace) && (mode === 'live' || (mode === 'first-show' && status === 'pending'));
+}
+
 /** The plan, pushed via the live feed and EventBus while connected, with a 30 s fallback poll otherwise. */
-export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show' | 'cache-only' = 'live') {
+export function usePlanFile(workspace: string | null, mode: PlanFileMode = 'live') {
   const busConnected = useEventBusConnected();
   return useQuery({
     queryKey: planFileKey(workspace),
@@ -48,8 +55,7 @@ export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show
       if (!Array.isArray(plan?.checkpoints)) throw new Error('the plan came back in a form this version of the app does not read');
       return plan;
     },
-    // Passive cards observe the shared cache and only fetch a missing plan on their first show.
-    enabled: query => Boolean(workspace) && (mode === 'live' || (mode === 'first-show' && query.state.status === 'pending')),
+    enabled: query => planFileEnabled(workspace, mode, query.state.status),
     staleTime: 5000,
     refetchInterval: mode === 'live' ? (busConnected ? 60_000 : 30_000) : false,
     refetchOnWindowFocus: mode === 'live',
