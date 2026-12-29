@@ -10,7 +10,7 @@ import { PRIMARY_MANIFEST_FILE } from './utils/constants.js';
 import { loadWorkspaceState, recordVerificationReport, saveWorkspaceState } from './core/workspace/workspace-state.js';
 import { verifyRepo } from './core/workspace/verify.js';
 import { loadWorkspaceLifecycle } from './core/plan/lifecycle.js';
-import { parsePlanFile } from './core/plan/plan-file.js';
+import { parsePlanFile } from './shared/plan-file.js';
 import { readPlanChanges } from './core/plan/plan-file-store.js';
 import { ANSWERED_IN_CHAT } from './core/plan/plan-questions.js';
 import type { LifecycleStep } from './types.js';

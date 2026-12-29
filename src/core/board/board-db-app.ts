@@ -22,7 +22,7 @@ import {
 import { assertWorkspaceActive, isArchived } from '../workspace/archive-guard.js';
 import { appendScreenEvent } from './screen-events.js';
 import { PlanDbChangeError, planChangesOf, readPlanDb, refusalOf } from '../plan/plan-db-app.js';
-import { planItems, type PlanFile } from '../plan/plan-file.js';
+import { planItems, type PlanFile } from '../../shared/plan-file.js';
 import { CHANGES_KEPT, readPlanChanges, readPlanFile, readPlanTextReadOnly, type PlanFileChange } from '../plan/plan-file-store.js';
 import { publishExports } from '../database/workspace-db-exports.js';
 import { readAppDb, storeOf, writeAppDb } from '../database/workspace-db-app.js';

@@ -5,7 +5,7 @@
  * every AI reads it.
  */
 
-import { addToPlan, answerDecision, parsePlanFile, setDone } from './plan-file.js';
+import { addToPlan, answerDecision, parsePlanFile, setDone } from '../../shared/plan-file.js';
 import { applyForApp, changePlanDbForApp, planDbParts } from './plan-db-app.js';
 import { storeOf } from '../database/workspace-db-app.js';
 import { changePlanFile, readPlanFile } from './plan-file-store.js';

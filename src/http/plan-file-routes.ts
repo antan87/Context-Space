@@ -6,7 +6,7 @@
 import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { PLAN_FILE, PLAN_LINE_MAX, PlanFileError } from '../core/plan/plan-file.js';
+import { PLAN_FILE, PLAN_LINE_MAX, PlanFileError } from '../shared/plan-file.js';
 import { changePlanFileForApp, planFileForApp, type PlanFileAppChange } from '../core/plan/plan-file-app.js';
 import { PlanDbChangeError, changePlanDbForApp, planDbForApp } from '../core/plan/plan-db-app.js';
 import { stepActorsForApp } from '../core/plan/roads-app.js';

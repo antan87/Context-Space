@@ -14,7 +14,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { PLAN_FILE, PlanFileError, parsePlanFile, planItems, workableSteps, type PlanFile, type PlanStep } from './plan-file.js';
+import { PLAN_FILE, PlanFileError, parsePlanFile, planItems, workableSteps, type PlanFile, type PlanStep } from '../../shared/plan-file.js';
 import { planViewOf, type PlanFileAppChange } from './plan-file-app.js';
 import type { PlanFileView } from '../../shared/plan.js';
 import type { PlanFileChange, PlanItemKind, PlanNow } from './plan-file-store.js';
