@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   BROWSER_PARTITION,
+  clampBoundsToWindow,
+  computeViewportZoomFactor,
   isAllowedBrowserNavigation,
   normalizeBrowserUrl,
   sanitizeBrowserBounds,
+  sanitizeViewportWidth,
 } from './browser-security.js';
 
 describe('desktop in-app browser security helpers', () => {
@@ -88,5 +91,47 @@ describe('desktop in-app browser security helpers', () => {
       height: 0,
     });
     expect(sanitizeBrowserBounds(null)).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+  });
+
+  it('sanitizes viewport width, clamps bounds to window content size, and computes zoom factor', () => {
+    expect(sanitizeViewportWidth(768)).toBe(768);
+    expect(sanitizeViewportWidth(1280.4)).toBe(1280);
+    expect(sanitizeViewportWidth(0)).toBeNull();
+    expect(sanitizeViewportWidth(-390)).toBeNull();
+    expect(sanitizeViewportWidth(null)).toBeNull();
+    expect(sanitizeViewportWidth(Number.NaN)).toBeNull();
+    expect(sanitizeViewportWidth(99999)).toBe(16384);
+
+    expect(clampBoundsToWindow({ x: 596, y: 120, width: 768, height: 800 }, [1200, 800])).toEqual({
+      x: 596,
+      y: 120,
+      width: 604,
+      height: 680,
+    });
+    expect(clampBoundsToWindow({ x: 1300, y: 900, width: 400, height: 400 }, [1200, 800])).toEqual({
+      x: 1200,
+      y: 800,
+      width: 0,
+      height: 0,
+    });
+    expect(clampBoundsToWindow({ x: 100, y: 50, width: 400, height: 300 }, { width: 350, height: 250 })).toEqual({
+      x: 100,
+      y: 50,
+      width: 250,
+      height: 200,
+    });
+    expect(clampBoundsToWindow({ x: 10, y: 20, width: 300, height: 400 }, null)).toEqual({
+      x: 10,
+      y: 20,
+      width: 300,
+      height: 400,
+    });
+
+    expect(computeViewportZoomFactor(600, null)).toBe(1);
+    expect(computeViewportZoomFactor(600, 390)).toBe(1);
+    expect(computeViewportZoomFactor(600, 768)).toBeCloseTo(600 / 768, 5);
+    expect(computeViewportZoomFactor(600, 1280)).toBeCloseTo(600 / 1280, 5);
+    expect(computeViewportZoomFactor(100, 1280)).toBe(0.25);
+    expect(computeViewportZoomFactor(0, 1280)).toBe(1);
   });
 });

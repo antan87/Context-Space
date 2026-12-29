@@ -18,6 +18,7 @@ import {
   type BrowserViewport,
   type RecentBrowserUrl,
 } from './browserUrl.js';
+import { mergeDesktopBrowserState, shouldApplyNavigationError } from './desktopBrowserState.js';
 import { useDesktopBrowserBounds } from './useDesktopBrowserBounds.js';
 
 export interface BrowserViewProps {
@@ -46,6 +47,7 @@ export function BrowserView({
   const desktopBrowser = typeof window !== 'undefined' ? window.contextspaceBridge?.browser : undefined;
   const isDesktop = Boolean(desktopBrowser);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
 
   const [viewport, setViewport] = useState<BrowserViewport>('fill');
   const [recentUrls, setRecentUrls] = useState<RecentBrowserUrl[]>(() => loadRecentBrowserUrls(workspaceId));
@@ -60,6 +62,16 @@ export function BrowserView({
 
   // Desktop Electron native state
   const [desktopState, setDesktopState] = useState<ContextSpaceDesktopBrowserState | null>(null);
+  const desktopStateRef = useRef<ContextSpaceDesktopBrowserState | null>(null);
+
+  const applyDesktopState = useCallback((incoming: ContextSpaceDesktopBrowserState) => {
+    const prev = desktopStateRef.current;
+    const next = mergeDesktopBrowserState(prev, incoming);
+    if (next === prev) return false;
+    desktopStateRef.current = next;
+    setDesktopState(next);
+    return true;
+  }, []);
 
   const currentUrl = isDesktop
     ? (desktopState?.url ?? '')
@@ -75,13 +87,15 @@ export function BrowserView({
 
   useEffect(() => {
     if (!desktopBrowser) return undefined;
+    desktopStateRef.current = null;
+    setDesktopState(null);
     let mounted = true;
     void desktopBrowser.getState(workspaceId).then((state) => {
-      if (mounted) setDesktopState(state);
+      if (mounted) applyDesktopState(state);
     });
     const unsubscribe = desktopBrowser.onState((state) => {
       if (state.workspaceId !== workspaceId) return;
-      setDesktopState(state);
+      if (!applyDesktopState(state)) return;
       if (state.error) setError(state.error);
       if (state.url && !state.loading) {
         setRecentUrls(recordRecentBrowserUrl(workspaceId, { url: state.url, title: state.title || state.url }));
@@ -91,7 +105,7 @@ export function BrowserView({
       mounted = false;
       unsubscribe();
     };
-  }, [desktopBrowser, workspaceId]);
+  }, [desktopBrowser, workspaceId, applyDesktopState]);
 
   const navigate = useCallback((rawInput: string, title?: string) => {
     const normalized = normalizeAddressInput(rawInput);
@@ -105,8 +119,10 @@ export function BrowserView({
 
     if (desktopBrowser) {
       void desktopBrowser.navigate(workspaceId, normalized).then((result) => {
-        if (!result.ok && result.error) setError(result.error);
-        if (result.state) setDesktopState(result.state);
+        if (result.state) applyDesktopState(result.state);
+        if (shouldApplyNavigationError(desktopStateRef.current, result) && result.error) {
+          setError(result.error);
+        }
       });
       return;
     }
@@ -117,7 +133,7 @@ export function BrowserView({
       setHistoryIndex(next.length - 1);
       return next;
     });
-  }, [desktopBrowser, workspaceId, historyIndex]);
+  }, [desktopBrowser, workspaceId, historyIndex, applyDesktopState]);
 
   // Consume openInAppBrowser requests (Header pins, WireframeToolbar, LivePage).
   const browserRequest = useBrowserRequest(workspaceId);
@@ -131,8 +147,12 @@ export function BrowserView({
   const handleHome = useCallback(() => {
     setError(null);
     if (desktopBrowser) {
-      void desktopBrowser.setBounds(workspaceId, { x: 0, y: 0, width: 0, height: 0 }, false);
-      setDesktopState((prev) => (prev ? { ...prev, url: '', title: '', loading: false, error: null } : null));
+      void desktopBrowser.stop(workspaceId);
+      void desktopBrowser.setBounds(workspaceId, { x: 0, y: 0, width: 0, height: 0, viewportWidth: null }, false);
+      const prev = desktopStateRef.current;
+      const next = prev ? { ...prev, url: '', title: '', loading: false, error: null } : null;
+      desktopStateRef.current = next;
+      setDesktopState(next);
       return;
     }
     setHistory([]);
@@ -169,15 +189,18 @@ export function BrowserView({
     if (desktopBrowser) void desktopBrowser.stop(workspaceId);
   }, [desktopBrowser, workspaceId]);
 
+  const widthPx = viewport === 'fill' ? null : BROWSER_VIEWPORT_WIDTHS[viewport];
+
   useDesktopBrowserBounds({
     workspaceId,
     hostRef,
+    stageRef,
     active,
     hasUrl: Boolean(currentUrl),
+    viewportWidth: widthPx,
     enabled: isDesktop,
   });
 
-  const widthPx = viewport === 'fill' ? null : BROWSER_VIEWPORT_WIDTHS[viewport];
   const isView = currentUrl ? isSameOriginViewUrl(currentUrl) : false;
   const showExternalNote = !isDesktop && Boolean(currentUrl) && !isView && !isLocalDevUrl(currentUrl) && !dismissedFrameNote;
   const pins = useWorkspacePins(workspaceId);
@@ -258,13 +281,18 @@ export function BrowserView({
         />
       ) : (
         <div
+          ref={stageRef}
           data-browser-stage=""
           data-viewport={viewport}
           className={widthPx ? 'min-h-0 flex-1 overflow-auto bg-muted/30 p-3' : 'flex min-h-0 flex-1 flex-col overflow-hidden bg-white'}
         >
           <div
             ref={hostRef}
-            className={widthPx ? 'mx-auto flex h-full min-h-[420px] flex-col overflow-hidden rounded-card border border-border bg-white' : 'flex size-full min-h-0 flex-1 flex-col'}
+            className={widthPx
+              ? (isDesktop
+                ? 'mx-auto flex h-full min-h-0 max-w-full flex-col overflow-hidden rounded-card border border-border bg-white'
+                : 'mx-auto flex h-full min-h-[420px] flex-col overflow-hidden rounded-card border border-border bg-white')
+              : 'flex size-full min-h-0 flex-1 flex-col'}
             style={widthPx ? { width: `${widthPx}px` } : undefined}
           >
             {isDesktop ? (

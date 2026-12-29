@@ -1,9 +1,11 @@
-import { WebContentsView, session } from 'electron';
 import {
   BROWSER_PARTITION,
+  clampBoundsToWindow,
+  computeViewportZoomFactor,
   isAllowedBrowserNavigation,
   normalizeBrowserUrl,
   sanitizeBrowserBounds,
+  sanitizeViewportWidth,
 } from './browser-security.js';
 
 const STATE_EVENT = 'browser:state';
@@ -18,19 +20,34 @@ function emptyState(workspaceId) {
     loading: false,
     devToolsOpen: false,
     error: null,
+    seq: 0,
   };
+}
+
+function isAbortedLoadError(error) {
+  return Boolean(error && typeof error === 'object' && (error.errno === -3 || error.code === 'ERR_ABORTED'));
 }
 
 /**
  * Manages per-workspace isolated Electron WebContentsView instances rendered inside the main window.
  * No preload script is attached, nodeIntegration is disabled, contextIsolation & sandbox are enabled,
  * and every navigation / redirect / popup is checked against `isAllowedBrowserNavigation`.
+ *
+ * @param {{
+ *   WebContentsView: typeof import('electron').WebContentsView,
+ *   session: typeof import('electron').session,
+ *   getMainWindow: () => import('electron').BrowserWindow | undefined,
+ *   getAssignedPort: () => number,
+ *   diag?: (message: string) => void,
+ *   maxViews?: number,
+ * }} options
  */
-export function createBrowserViewController({ getMainWindow, getAssignedPort, diag = (_message) => {}, maxViews = 4 }) {
-  /** @type {Map<string, { view: WebContentsView, state: ReturnType<typeof emptyState>, lastUsed: number, attached: boolean }>} */
+export function createBrowserViewController({ WebContentsView, session, getMainWindow, getAssignedPort, diag = (_message) => {}, maxViews = 4 }) {
+  /** @type {Map<string, { view: import('electron').WebContentsView, state: ReturnType<typeof emptyState>, lastUsed: number, attached: boolean, viewportWidth: number | null, lastBounds: { x: number, y: number, width: number, height: number } | null, lastZoom: number }>} */
   const views = new Map();
   let activeWorkspaceId = null;
   let permissionPolicyApplied = false;
+  let nextStateSeq = 0;
 
   function ensurePartitionPolicy() {
     if (permissionPolicyApplied) return;
@@ -44,9 +61,20 @@ export function createBrowserViewController({ getMainWindow, getAssignedPort, di
   }
 
   function emit(workspaceId, entry) {
+    entry.state.seq = ++nextStateSeq;
     const mainWindow = getMainWindow();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(STATE_EVENT, { ...entry.state });
+    }
+  }
+
+  function syncViewportZoom(entry, force = false) {
+    const wc = entry.view.webContents;
+    if (!wc || wc.isDestroyed() || typeof wc.setZoomFactor !== 'function') return;
+    const targetZoom = computeViewportZoomFactor(entry.lastBounds?.width ?? 0, entry.viewportWidth);
+    if (force || entry.lastZoom !== targetZoom) {
+      entry.lastZoom = targetZoom;
+      wc.setZoomFactor(targetZoom);
     }
   }
 
@@ -129,6 +157,9 @@ export function createBrowserViewController({ getMainWindow, getAssignedPort, di
       state: emptyState(workspaceId),
       lastUsed: Date.now(),
       attached: false,
+      viewportWidth: null,
+      lastBounds: null,
+      lastZoom: 1,
     };
     views.set(workspaceId, entry);
     evictIfNeeded(workspaceId);
@@ -168,8 +199,15 @@ export function createBrowserViewController({ getMainWindow, getAssignedPort, di
       refreshHistory(entry);
       emit(workspaceId, entry);
     });
+    wc.on('dom-ready', () => {
+      syncViewportZoom(entry, true);
+    });
+    wc.on('did-finish-load', () => {
+      syncViewportZoom(entry, true);
+    });
     wc.on('did-navigate', (_e, url) => {
       entry.state.url = url;
+      syncViewportZoom(entry, true);
       refreshHistory(entry);
       emit(workspaceId, entry);
     });
@@ -215,8 +253,19 @@ export function createBrowserViewController({ getMainWindow, getAssignedPort, di
       emit(workspaceId, entry);
       try {
         await entry.view.webContents.loadURL(normalized);
+        const wc = entry.view.webContents;
+        if (!wc.isDestroyed() && typeof wc.isLoading === 'function' && !wc.isLoading() && entry.state.loading) {
+          entry.state.loading = false;
+          entry.state.url = wc.getURL();
+          entry.state.title = wc.getTitle();
+          refreshHistory(entry);
+          emit(workspaceId, entry);
+        }
         return { ok: true, state: { ...entry.state } };
       } catch (error) {
+        if (isAbortedLoadError(error)) {
+          return { ok: true, aborted: true, state: { ...entry.state } };
+        }
         entry.state.loading = false;
         entry.state.error = error instanceof Error ? error.message : String(error);
         emit(workspaceId, entry);
@@ -237,7 +286,11 @@ export function createBrowserViewController({ getMainWindow, getAssignedPort, di
         if (otherId !== workspaceId) detachView(other);
       }
       const safe = sanitizeBrowserBounds(bounds);
-      if (safe.width <= 0 || safe.height <= 0) {
+      const contentSize = typeof mainWindow.getContentSize === 'function' ? mainWindow.getContentSize() : null;
+      const clamped = clampBoundsToWindow(safe, contentSize);
+      entry.viewportWidth = sanitizeViewportWidth(bounds?.viewportWidth);
+      entry.lastBounds = clamped;
+      if (clamped.width <= 0 || clamped.height <= 0) {
         detachView(entry);
         return true;
       }
@@ -245,8 +298,9 @@ export function createBrowserViewController({ getMainWindow, getAssignedPort, di
         mainWindow.contentView.addChildView(entry.view);
         entry.attached = true;
       }
-      entry.view.setBounds(safe);
+      entry.view.setBounds(clamped);
       entry.view.setVisible(true);
+      syncViewportZoom(entry, false);
       entry.lastUsed = Date.now();
       activeWorkspaceId = workspaceId;
       return true;

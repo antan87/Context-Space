@@ -122,3 +122,36 @@ export function sanitizeBrowserBounds(bounds) {
     height: clampInt(bounds.height, 0, 16384),
   };
 }
+
+export function sanitizeViewportWidth(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return clampInt(num, 1, 16384);
+}
+
+export function clampBoundsToWindow(bounds, contentSize) {
+  const safe = sanitizeBrowserBounds(bounds);
+  const rawW = Array.isArray(contentSize) ? contentSize[0] : contentSize?.width;
+  const rawH = Array.isArray(contentSize) ? contentSize[1] : contentSize?.height;
+  const contentW = Number(rawW);
+  const contentH = Number(rawH);
+  if (!Number.isFinite(contentW) || !Number.isFinite(contentH) || contentW <= 0 || contentH <= 0) {
+    return safe;
+  }
+  const maxW = Math.floor(contentW);
+  const maxH = Math.floor(contentH);
+  const x = Math.max(0, Math.min(safe.x, maxW));
+  const y = Math.max(0, Math.min(safe.y, maxH));
+  const width = Math.max(0, Math.min(safe.width, maxW - x));
+  const height = Math.max(0, Math.min(safe.height, maxH - y));
+  return { x, y, width, height };
+}
+
+export function computeViewportZoomFactor(visibleWidth, viewportWidth) {
+  const vis = Number(visibleWidth);
+  const target = Number(viewportWidth);
+  if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(vis) || vis <= 0 || target <= vis) {
+    return 1;
+  }
+  return Math.max(0.25, Math.min(1, vis / target));
+}

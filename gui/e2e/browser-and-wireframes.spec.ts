@@ -465,3 +465,148 @@ test('reviews video without stacked headers, uses transport controls, and sends 
   await expect(reviewer.getByLabel('Timestamp pins').locator('button')).toHaveCount(1);
   await expect(page.locator('[data-conversation-composer]')).toHaveValue(/Regarding `demos\/demo\.webm` @ `00:00\.0`: Slow down the intro fade/);
 });
+
+test('desktop browser clips native view bounds inside stage and ignores stale loading replies in both arrival orders', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    type State = {
+      workspaceId: string;
+      url: string;
+      title: string;
+      canGoBack: boolean;
+      canGoForward: boolean;
+      loading: boolean;
+      devToolsOpen: boolean;
+      error: string | null;
+      seq: number;
+    };
+    const listeners = new Set<(state: State) => void>();
+    const boundsCalls: Array<{ workspaceId: string; bounds: { x: number; y: number; width: number; height: number; viewportWidth?: number | null }; visible: boolean }> = [];
+    let current: State = {
+      workspaceId: 'demo',
+      url: '',
+      title: '',
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      devToolsOpen: false,
+      error: null,
+      seq: 0,
+    };
+    let seq = 0;
+    let navCount = 0;
+    const emit = (next: Partial<State>) => {
+      seq += 1;
+      current = { ...current, ...next, seq };
+      for (const listener of listeners) listener({ ...current });
+      return { ...current };
+    };
+    (window as unknown as Record<string, unknown>).__browserBoundsCalls = boundsCalls;
+    (window as unknown as Record<string, unknown>).contextspaceBridge = {
+      getServerPort: async () => 43123,
+      browser: {
+        navigate: async (workspaceId: string, url: string) => {
+          navCount += 1;
+          current = { ...current, workspaceId };
+          if (navCount === 1) {
+            // Stale-reply race: navigate captures loading=true, then did-stop-loading fires
+            // before the IPC promise resolves with the stale loading=true snapshot.
+            const stale = emit({ url, title: 'Fast Page 1', loading: true, error: null });
+            emit({ url, title: 'Fast Page 1', loading: false, error: null });
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            return { ok: true, state: stale };
+          }
+          // Normal arrival order: navigate resolves before did-stop-loading emits.
+          const started = emit({ url, title: 'Fast Page 2', loading: true, error: null });
+          setTimeout(() => emit({ url, title: 'Fast Page 2', loading: false, error: null }), 40);
+          return { ok: true, state: started };
+        },
+        setBounds: async (workspaceId: string, bounds: { x: number; y: number; width: number; height: number; viewportWidth?: number | null }, visible: boolean) => {
+          boundsCalls.push({ workspaceId, bounds, visible });
+          return true;
+        },
+        back: async () => true,
+        forward: async () => true,
+        reload: async () => true,
+        stop: async () => { emit({ loading: false }); return true; },
+        toggleDevTools: async () => true,
+        getState: async () => ({ ...current }),
+        destroy: async () => true,
+        onState: (listener: (state: State) => void) => {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+      },
+    };
+  });
+
+  await setupWorkspaceRoutes(page);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.goto('/#/workspaces/demo/browser');
+
+  const toolbar = page.getByRole('toolbar', { name: 'Browser controls' });
+  const address = toolbar.getByLabel('Address');
+
+  // Arrival order 1: stale loading=true reply arrives AFTER loading=false push event
+  await address.fill('5173');
+  await toolbar.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect(toolbar.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: 'Stop loading', exact: true })).toHaveCount(0);
+
+  // Wait past the 60ms stale reply window and confirm Reload stays shown
+  await page.waitForTimeout(120);
+  await expect(toolbar.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: 'Stop loading', exact: true })).toHaveCount(0);
+
+  // Arrival order 2: normal order (loading=true reply before loading=false push event)
+  await address.fill('http://localhost:5173/second');
+  await toolbar.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect(toolbar.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: 'Stop loading', exact: true })).toHaveCount(0);
+
+  // Check clipped bounds and viewportWidth across Fill, 390, 768, 1280, and short window (1200x480)
+  const stage = page.locator('[data-browser-stage]');
+  const checkBounds = async (expectedViewportWidth: number | null) => {
+    await expect.poll(async () => {
+      return page.evaluate((vp) => {
+        const calls = (window as unknown as { __browserBoundsCalls: Array<{ visible: boolean; bounds: { x: number; y: number; width: number; height: number; viewportWidth?: number | null } }> }).__browserBoundsCalls;
+        for (let i = calls.length - 1; i >= 0; i -= 1) {
+          if (calls[i]!.visible && calls[i]!.bounds.viewportWidth === vp) return calls[i]!.bounds;
+        }
+        return null;
+      }, expectedViewportWidth);
+    }).not.toBeNull();
+    const result = await page.evaluate((vp) => {
+      const el = document.querySelector('[data-browser-stage]')!;
+      const rect = el.getBoundingClientRect();
+      const calls = (window as unknown as { __browserBoundsCalls: Array<{ visible: boolean; bounds: { x: number; y: number; width: number; height: number; viewportWidth?: number | null } }> }).__browserBoundsCalls;
+      const last = [...calls].reverse().find((c) => c.visible && c.bounds.viewportWidth === vp)!;
+      return { rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, bounds: last.bounds };
+    }, expectedViewportWidth);
+    expect(result.bounds.x).toBeGreaterThanOrEqual(Math.floor(result.rect.left));
+    expect(result.bounds.y).toBeGreaterThanOrEqual(Math.floor(result.rect.top));
+    expect(result.bounds.x + result.bounds.width).toBeLessThanOrEqual(Math.ceil(result.rect.right));
+    expect(result.bounds.y + result.bounds.height).toBeLessThanOrEqual(Math.ceil(result.rect.bottom));
+    expect(result.bounds.viewportWidth).toBe(expectedViewportWidth);
+  };
+
+  await expect(stage).toBeVisible();
+  await checkBounds(null);
+
+  await toolbar.getByRole('button', { name: '390', exact: true }).click();
+  await checkBounds(390);
+
+  await toolbar.getByRole('button', { name: '768', exact: true }).click();
+  await checkBounds(768);
+
+  await toolbar.getByRole('button', { name: '1280', exact: true }).click();
+  await checkBounds(1280);
+
+  await page.setViewportSize({ width: 1200, height: 480 });
+  await page.evaluate(() => {
+    const calls = (window as unknown as { __browserBoundsCalls: unknown[] }).__browserBoundsCalls;
+    calls.length = 0;
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await checkBounds(1280);
+});
