@@ -99,20 +99,27 @@ describe('ServerEventBus', () => {
     expect(received).toEqual([]);
   });
 
-  it('resolves full hierarchical workspace IDs from contextspace.json instead of truncating with path.basename', async () => {
+  it('resolves full hierarchical workspace IDs from contextspace.json and legacy nexusflow.json instead of truncating with path.basename', async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'evbus-hier-'));
     const deepDir = path.join(tmp, 'user', 'alice', 'work');
+    const legacyDir = path.join(tmp, 'team', 'legacy-ws');
     const bareDir = path.join(tmp, 'bare');
     await fs.mkdir(deepDir, { recursive: true });
+    await fs.mkdir(legacyDir, { recursive: true });
     await fs.mkdir(bareDir, { recursive: true });
     await fs.writeFile(path.join(deepDir, 'contextspace.json'), JSON.stringify({
       id: 'user/alice/work',
       branchName: 'user/alice/work',
     }));
+    await fs.writeFile(path.join(legacyDir, 'nexusflow.json'), JSON.stringify({
+      id: 'team/legacy-ws',
+      branchName: 'team/legacy-ws',
+    }));
 
     vi.useFakeTimers();
     try {
       expect(resolveWorkspaceId(deepDir)).toBe('user/alice/work');
+      expect(resolveWorkspaceId(legacyDir)).toBe('team/legacy-ws');
       expect(resolveWorkspaceId(bareDir)).toBeUndefined();
 
       const bus = makeBus();
@@ -120,12 +127,14 @@ describe('ServerEventBus', () => {
       bus.subscribeAppEvents((ev) => events.push(ev));
 
       bus.notifyWorkspace(deepDir, 'db');
+      bus.notifyWorkspace(legacyDir, 'files');
       bus.notifyWorkspace(bareDir, 'line-notes');
       vi.advanceTimersByTime(100);
 
       expect(events.map((e) => `${e.type}:${e.workspace ?? '*'}`)).toEqual([
         'plan:user/alice/work',
         'board:user/alice/work',
+        'files:team/legacy-ws',
         'line-notes:*',
       ]);
     } finally {

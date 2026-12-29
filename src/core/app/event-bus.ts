@@ -8,11 +8,11 @@
  * publish without introducing dependency cycles.
  */
 
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { AppEvent, AppEventKind, WorkspaceWakeKind } from '../../shared/events.js';
 
-const workspaceIdCache = new Map<string, { mtimeMs: number; id: string | undefined }>();
+const workspaceIdCache = new Map<string, { manifest: string; mtimeMs: number; id: string | undefined }>();
 
 /**
  * Resolves the full workspace ID (including hierarchical IDs such as `user/alice/work`)
@@ -22,21 +22,27 @@ const workspaceIdCache = new Map<string, { mtimeMs: number; id: string | undefin
  */
 export function resolveWorkspaceId(workspaceRoot: string): string | undefined {
   const key = path.resolve(workspaceRoot);
-  for (const manifestName of ['contextspace.json', '.nexusflow.json']) {
+  for (const manifestName of ['contextspace.json', 'nexusflow.json']) {
     const manifestPath = path.join(key, manifestName);
+    let fd: number | undefined;
     try {
-      const stat = statSync(manifestPath);
+      fd = openSync(manifestPath, 'r');
+      const stat = fstatSync(fd);
       const cached = workspaceIdCache.get(key);
-      if (cached && cached.mtimeMs === stat.mtimeMs) return cached.id;
-      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { branchName?: unknown; id?: unknown };
+      if (cached && cached.manifest === manifestName && cached.mtimeMs === stat.mtimeMs) return cached.id;
+      const parsed = JSON.parse(readFileSync(fd, 'utf8')) as { branchName?: unknown; id?: unknown };
       const id = typeof parsed.branchName === 'string' && parsed.branchName.length > 0
         ? parsed.branchName
         : (typeof parsed.id === 'string' && parsed.id.length > 0 ? parsed.id : undefined);
       if (workspaceIdCache.size >= 512) workspaceIdCache.delete(workspaceIdCache.keys().next().value!);
-      workspaceIdCache.set(key, { mtimeMs: stat.mtimeMs, id });
+      workspaceIdCache.set(key, { manifest: manifestName, mtimeMs: stat.mtimeMs, id });
       return id;
     } catch {
       // Manifest missing or unreadable; try the next candidate.
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd); } catch { /* Ignore close errors. */ }
+      }
     }
   }
   workspaceIdCache.delete(key);

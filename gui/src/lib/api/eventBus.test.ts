@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { conversationSummaryQuery } from '../../app/useConversationMenuState.js';
 import { workSummariesRefetchInterval } from '../../app/useWorkSummaries.js';
@@ -300,46 +300,107 @@ describe('createAppEventBus', () => {
     expect(sources[1]!.closed).toBe(true);
   });
 
-  it('cancels cold in-flight fetches before invalidating so event-driven refreshes are not discarded', async () => {
+  it('does not starve a cold first load under steady events and runs exactly one follow-up fetch after an event during cold load', async () => {
     vi.useFakeTimers();
-    const sources: FakeEventSource[] = [];
-    const callOrder: string[] = [];
-    const queryClient = {
-      getQueryCache: () => ({
-        findAll: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-          queryKey[0] === 'plan-file'
-            ? [{ state: { fetchStatus: 'fetching', data: undefined } }]
-            : [],
-      }),
-      cancelQueries: vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => {
-        callOrder.push(`cancel:${String(queryKey[0])}`);
-      }),
-      invalidateQueries: vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => {
-        callOrder.push(`invalidate:${String(queryKey[0])}`);
-      }),
-    } as unknown as QueryClient;
 
-    const bus = createAppEventBus({
-      url: '/api/events',
-      coalesceMs: 50,
-      isHidden: () => false,
-      createChannel: null,
-      createSource: () => {
-        const s = new FakeEventSource();
-        sources.push(s);
-        return s;
-      },
-    });
+    // 1. Steady events arriving faster than the initial fetch must still let the first load complete with data.
+    {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const sources: FakeEventSource[] = [];
+      let fetches = 0;
+      let aborted = 0;
+      const bus = createAppEventBus({
+        url: '/api/events',
+        coalesceMs: 20,
+        isHidden: () => false,
+        createChannel: null,
+        createSource: () => {
+          const s = new FakeEventSource();
+          sources.push(s);
+          return s;
+        },
+      });
+      const stop = bus.start(queryClient);
+      sources[0]!.emit('ready', { seq: 0, timestamp: '2026-12-29T00:00:00.000Z' });
 
-    const stop = bus.start(queryClient);
-    sources[0]!.emit('ready', { seq: 0, timestamp: '2026-12-29T00:00:00.000Z' });
-    sources[0]!.emit('plan', { type: 'plan', workspace: 'alpha', seq: 1, timestamp: '2026-12-29T00:00:01.000Z' });
-    vi.advanceTimersByTime(50);
-    await Promise.resolve();
+      const observer = new QueryObserver<string>(queryClient, {
+        queryKey: ['plan-file', 'alpha'],
+        queryFn: ({ signal }) => new Promise<string>((resolve, reject) => {
+          const n = ++fetches;
+          const timer = setTimeout(() => resolve(`v${n}`), 400);
+          signal.addEventListener('abort', () => {
+            aborted += 1;
+            clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          }, { once: true });
+        }),
+      });
+      const unsub = observer.subscribe(() => {});
 
-    expect(callOrder).toContain('cancel:plan-file');
-    expect(callOrder.indexOf('cancel:plan-file')).toBeLessThan(callOrder.indexOf('invalidate:plan-file'));
-    stop();
+      // Emit an event every 150 ms while the cold fetch takes 400 ms.
+      await vi.advanceTimersByTimeAsync(150);
+      sources[0]!.emit('plan', { type: 'plan', workspace: 'alpha', seq: 1, timestamp: '2026-12-29T00:00:01.000Z' });
+      await vi.advanceTimersByTimeAsync(150);
+      sources[0]!.emit('plan', { type: 'plan', workspace: 'alpha', seq: 2, timestamp: '2026-12-29T00:00:02.000Z' });
+      // At 400 ms the first load must have succeeded without ever aborting.
+      await vi.advanceTimersByTimeAsync(120);
+
+      expect(aborted).toBe(0);
+      expect(observer.getCurrentResult().data).toBe('v1');
+
+      unsub();
+      stop();
+      queryClient.clear();
+    }
+
+    // 2. One event arriving during a cold fetch must cause exactly one follow-up fetch after the cold load finishes.
+    {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const sources: FakeEventSource[] = [];
+      let fetches = 0;
+      const bus = createAppEventBus({
+        url: '/api/events',
+        coalesceMs: 20,
+        isHidden: () => false,
+        createChannel: null,
+        createSource: () => {
+          const s = new FakeEventSource();
+          sources.push(s);
+          return s;
+        },
+      });
+      const stop = bus.start(queryClient);
+      sources[0]!.emit('ready', { seq: 0, timestamp: '2026-12-29T00:00:00.000Z' });
+
+      const observer = new QueryObserver<string>(queryClient, {
+        queryKey: ['plan-file', 'beta'],
+        queryFn: () => new Promise<string>((resolve) => {
+          const n = ++fetches;
+          setTimeout(() => resolve(`snapshot-${n}`), 200);
+        }),
+      });
+      const unsub = observer.subscribe(() => {});
+
+      // One event arrives mid-way through the cold fetch.
+      await vi.advanceTimersByTimeAsync(80);
+      sources[0]!.emit('plan', { type: 'plan', workspace: 'beta', seq: 1, timestamp: '2026-12-29T00:00:01.000Z' });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(fetches).toBe(1);
+
+      // Cold fetch finishes at 200 ms -> schedules exactly one follow-up fetch (fetches becomes 2).
+      await vi.advanceTimersByTimeAsync(120);
+      expect(observer.getCurrentResult().data).toBe('snapshot-1');
+      expect(fetches).toBe(2);
+
+      // Follow-up fetch finishes and does not loop further.
+      await vi.advanceTimersByTimeAsync(250);
+      expect(observer.getCurrentResult().data).toBe('snapshot-2');
+      expect(fetches).toBe(2);
+
+      unsub();
+      stop();
+      queryClient.clear();
+    }
   });
 
   it('defers non-attention refetches while hidden so background tabs make zero non-alert requests (R1)', () => {

@@ -199,6 +199,7 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
   const eventListeners = new Map<AppEventKind, Set<AppEventListener>>();
   const pendingCoalesce = new Map<string, { timer: ReturnType<typeof setTimeout>; event: AppEvent }>();
   const deferredKeys = new Map<string, readonly unknown[]>();
+  const coldFollowUps = new WeakSet<object>();
 
   const setConnected = (next: boolean) => {
     if (connected === next) return;
@@ -206,15 +207,24 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     for (const listener of [...connectedListeners]) listener();
   };
 
-  const invalidateActive = (queryClient: QueryClient, queryKey: readonly unknown[]) => {
+  const invalidateActive = (queryClient: QueryClient, queryKey: readonly unknown[], allowWhileHidden = false) => {
     const matching = queryClient.getQueryCache?.().findAll({ queryKey, type: 'active' }) ?? [];
-    const coldFetching = matching.some((q) => q.state.fetchStatus === 'fetching' && q.state.data === undefined);
-    if (coldFetching && typeof queryClient.cancelQueries === 'function') {
-      // Invalidation alone reuses a cold in-flight fetch whose snapshot may predate this event.
-      void queryClient.cancelQueries({ queryKey, exact: false }).then(() =>
-        queryClient.invalidateQueries({ queryKey, refetchType: 'active' }),
-      );
-      return;
+    for (const q of matching) {
+      if (q.state.fetchStatus !== 'fetching' || q.state.data !== undefined || !q.promise || coldFollowUps.has(q)) continue;
+      // Do not cancel a cold in-flight fetch (canceling on steady events would starve first load).
+      // Let it settle, then invalidate that exact query once so the missed event still refreshes.
+      coldFollowUps.add(q);
+      const onSettle = () => {
+        coldFollowUps.delete(q);
+        if (currentQueryClient !== queryClient) return;
+        if (isHidden() && !allowWhileHidden) {
+          deferredKeys.set(JSON.stringify(q.queryKey), q.queryKey);
+          void queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: 'none' });
+          return;
+        }
+        void queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: 'active' });
+      };
+      void q.promise.then(onSettle, onSettle);
     }
     void queryClient.invalidateQueries({ queryKey, refetchType: 'active' });
   };
@@ -225,7 +235,7 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
       void queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
       return;
     }
-    invalidateActive(queryClient, queryKey);
+    invalidateActive(queryClient, queryKey, allowWhileHidden);
   };
 
   const refreshReconnectKeys = () => {
