@@ -626,6 +626,10 @@ export interface AccountUsage {
   /** Whether this kind of agent reports its limits at all. */
   reported: boolean;
   limits: ConversationLimits | null;
+  /** The plan as the tool names it ("Claude Pro"). Absent when it did not say. Never an email or an organisation. */
+  plan?: string;
+  /** When the tool itself was last asked. Absent when only chats have reported. */
+  checkedAt?: number;
   /** Why the last check could not read them, in words for the person. */
   problem?: string;
 }
