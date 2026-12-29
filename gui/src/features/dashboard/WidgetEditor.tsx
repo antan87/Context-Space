@@ -13,6 +13,7 @@ function validation(columns: Column[], draw: WidgetDrawing) {
   if (names.includes('') || new Set(names).size !== names.length) return 'Give every column a different name.';
   if (names.some((name) => !/^[a-zA-Z_]\w{0,39}$/.test(name)))
     return 'Name columns with letters, digits and underscores. Start with a letter or underscore.';
+  if (draw.kind === 'code') return draw.code?.trim() ? undefined : 'Write the code that draws the widget.';
   if (draw.kind === 'table') return;
   if (draw.label && !names.includes(draw.label)) return 'Choose a label column.';
   if (draw.formula !== undefined) {
@@ -36,6 +37,7 @@ interface Props {
 
 export function WidgetEditor({ initial, vendor, connection, editing, onBack, onPreview, onSave }: Props) {
   const [title, setTitle] = useState(initial.title);
+  const [about, setAbout] = useState(initial.about ?? '');
   const [query, setQuery] = useState(initial.query);
   const [minutes, setMinutes] = useState(String(initial.everyMinutes));
   const [rows, setRows] = useState(initial.shape.rows);
@@ -52,17 +54,21 @@ export function WidgetEditor({ initial, vendor, connection, editing, onBack, onP
   const names = Object.keys(shape.columns);
   const formula = draw.formula !== undefined;
   const table = draw.kind === 'table';
+  const code = draw.kind === 'code';
   const invalid = validation(columns, draw);
   const problem = invalid || (result?.rows && chartValues(draw, result.rows).error);
   const content: WidgetContent = {
     title: title.trim(),
+    about: about.trim() || undefined,
     vendor: vendor.id,
     query,
     everyMinutes: Number(minutes),
     shape,
     draw: table
       ? { kind: 'table' }
-      : { ...draw, label: draw.label || undefined, unit: draw.unit || undefined, value: formula ? undefined : draw.value },
+      : code
+        ? { kind: 'code', code: draw.code }
+        : { ...draw, code: undefined, label: draw.label || undefined, unit: draw.unit || undefined, value: formula ? undefined : draw.value },
   };
   async function submit(save: boolean) {
     setBusy(true);
@@ -110,7 +116,17 @@ export function WidgetEditor({ initial, vendor, connection, editing, onBack, onP
               placeholder="Request volume"
             />
           </label>
-          <div className="break-all text-sm">
+          <label className={fieldClass}>
+            What it means
+            <Input
+              maxLength={500}
+              value={about}
+              onChange={(e) => setAbout(e.target.value)}
+              placeholder="Below 5 for three days means the page needs work"
+            />
+            <span className="text-xs font-normal text-muted-foreground">Agents read this when they decide something with it.</span>
+          </label>
+          <div className="break-words text-sm">
             {vendor.name} · {connection.name}
             <div className="font-mono text-xs text-muted-foreground">{connection.origin}</div>
           </div>
@@ -183,9 +199,10 @@ export function WidgetEditor({ initial, vendor, connection, editing, onBack, onP
                 <option value="line">Line</option>
                 <option value="bars">Bars</option>
                 <option value="table">Table</option>
+                <option value="code">Your own code</option>
               </select>
             </label>
-            {!table && (
+            {!table && !code && (
               <label className={fieldClass}>
                 Unit
                 <Input
@@ -197,7 +214,16 @@ export function WidgetEditor({ initial, vendor, connection, editing, onBack, onP
               </label>
             )}
           </div>
-          {!table && (
+          {code && (
+            <label className={fieldClass}>
+              Drawing code
+              <Composer mono rows={8} maxLength={20000} value={draw.code ?? ''} onChange={(value) => setDraw({ ...draw, code: value })} />
+              <span className="text-xs font-normal text-muted-foreground">
+                JavaScript that returns one &lt;svg&gt; as text. It gets rows, width, height and colors, and runs without network.
+              </span>
+            </label>
+          )}
+          {!table && !code && (
             <>
               <label className={fieldClass}>
                 Label column
@@ -286,7 +312,7 @@ export function WidgetEditor({ initial, vendor, connection, editing, onBack, onP
                 {result.problem.message}
               </p>
             )}
-            {result?.rows && !problem && <WidgetChart compact rows={result.rows} draw={draw} />}
+            {result?.rows && !problem && <WidgetChart compact rows={result.rows} draw={draw} title={title} />}
             {result?.sample && (
               <details className="text-xs">
                 <summary className="cursor-pointer">Response sample</summary>

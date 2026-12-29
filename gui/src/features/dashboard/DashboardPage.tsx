@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChartSpline, ChevronRight, Database, Pencil, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChartSpline, Database, Pencil, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
   DASHBOARD_RANGES,
   type Connection,
@@ -12,13 +12,13 @@ import {
   type WidgetResult,
   type WidgetView,
 } from '../../../../src/shared/dashboard.js';
-import { Button, Composer, IconButton } from '../../design/index.js';
+import { Button, Composer, IconButton, Switch } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { ConnectionForm } from './ConnectionForm.js';
 import { WidgetChart } from './WidgetChart.js';
 import { WidgetEditor } from './WidgetEditor.js';
-import { chartValues, fieldClass, selectClass, starterContent, surface } from './widget.js';
+import { chartValues, fieldClass, followsRange, readable, selectClass, starterContent, surface } from './widget.js';
 
 type Screen =
   | { kind: 'home' | 'sources' | 'add' | 'import' }
@@ -31,6 +31,9 @@ const send = <T,>(path: string, value: unknown, method = 'POST') =>
   apiFetch<T>(path, { method, body: JSON.stringify(value) });
 const widgetPath = (base: string, id: string) => base + '/widgets/' + encodeURIComponent(id);
 const home: Screen = { kind: 'home' };
+const askText = (what: string) =>
+  'Build this on my dashboard in Insights: ' + what.trim() + '\n\nUse the dashboard_read, dashboard_query and dashboard_save_widget tools.';
+const IDEAS = ['The three numbers that matter most, with what is good and bad', 'What changed this week, and why it might have'];
 
 interface Props {
   workspaceId: string;
@@ -42,6 +45,7 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
   const [range, setRange] = useState<DashboardRange>(3);
   const [screen, setScreen] = useState<Screen>(home);
   const [description, setDescription] = useState('');
+  const [wish, setWish] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const catalog = useQuery({
@@ -49,6 +53,8 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
+    // An agent adds widgets from the chat, so they must appear while the person looks on.
+    refetchInterval: 3000,
     queryFn: async () => {
       const [dashboard, { vendors, broken: vendorErrors }, { connections }] = await Promise.all([
         apiFetch<DashboardView>(base),
@@ -100,7 +106,9 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
     ) : (
       <p role="status">Loading insights…</p>
     );
-  const { widgets, vendors, connections, broken } = catalog.data;
+  const { widgets, vendors, connections, broken, agents } = catalog.data;
+  const shared = connections.filter((c) => !c.outdated && agents.includes(c.id));
+  const ranged = widgets.some(({ widget }) => followsRange(widget.query));
   const usable = (vendor: string) => connections.filter((c) => c.vendor === vendor && !c.outdated);
   function start(vendor: Vendor, connection: Connection, path?: string) {
     if (vendor.starters.length) go({ kind: 'choose', vendor, connection });
@@ -116,11 +124,14 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
       <ConnectionForm
         vendor={screen.vendor}
         existing={screen.existing}
+        base={base}
+        shared={!!screen.existing && agents.includes(screen.existing.id)}
         onBack={() => go(screen.back)}
         onConnected={(connection, path) => {
           void catalog.refetch();
           if (screen.back.kind === 'review') go({ ...screen.back, selected: connection.id });
           else if (screen.back.kind === 'sources') go(screen.back);
+          else if (onAsk && screen.back.kind === 'home') go(home);
           else start(screen.vendor, connection, path);
         }}
       />
@@ -293,18 +304,39 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
         <p className="text-sm text-muted-foreground">
           {vendor.name} · {connection.name}
         </p>
+        {warning}
         {vendor.starters.map((s) => (
-          <button
-            key={s.id}
-            className={surface + ' flex w-full items-center justify-between text-left hover:border-primary'}
-            onClick={() => go({ kind: 'editor', vendor, connection, content: starterContent(vendor, s) })}
-          >
-            <span>
-              <span className="block text-sm font-medium">{s.title}</span>
-              <span className="text-xs text-muted-foreground">{s.description}</span>
-            </span>
-            <ChevronRight className="size-4" />
-          </button>
+          <div key={s.id} className={surface + ' flex flex-wrap items-center gap-2'}>
+            <div className="min-w-0 flex-1 basis-52">
+              <h3 className="text-sm font-medium">{s.title}</h3>
+              <p className="text-xs text-muted-foreground">{s.description}</p>
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer">What it reads</summary>
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2">{s.query}</pre>
+              </details>
+            </div>
+            <Button
+              variant="ghost"
+              disabled={busy}
+              aria-label={'Change ' + s.title + ' first'}
+              onClick={() => go({ kind: 'editor', vendor, connection, content: starterContent(vendor, s) })}
+            >
+              Change first
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              aria-label={'Add ' + s.title}
+              onClick={() =>
+                void mutate(async () => {
+                  const { widget, digest } = await send<WidgetView>(base + '/widgets', starterContent(vendor, s));
+                  await send(widgetPath(base, widget.id) + '/allow', { digest, connection: connection.id });
+                }, home)
+              }
+            >
+              <Plus /> Add
+            </Button>
+          </div>
         ))}
         <Button
           variant="outline"
@@ -347,13 +379,24 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
               .filter((c) => c.vendor === vendor.id)
               .map((c) => (
                 <div key={c.id} className="flex flex-wrap items-center gap-2 border-t pt-3">
-                  <div className="min-w-0 flex-1 basis-36 break-all text-sm">
+                  <div className="min-w-0 flex-1 basis-36 break-words text-sm">
                     {c.name}
                     <p className="text-xs text-muted-foreground">
                       {c.outdated ? 'Reconnect · ' : ''}
                       {c.origin}
                     </p>
                   </div>
+                  {manage && !c.outdated && vendor.agentsMayRead && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <Switch
+                        checked={agents.includes(c.id)}
+                        disabled={busy}
+                        aria-label={'Agents here may read ' + c.name}
+                        onCheckedChange={(on) => void mutate(() => send(base + '/agents', { connection: c.id, on }, 'PUT'), screen)}
+                      />
+                      Agents here may read
+                    </label>
+                  )}
                   {manage || c.outdated ? (
                     <>
                       <Button
@@ -396,25 +439,64 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
   return (
     <div className="@container space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          className={selectClass + ' w-auto!'}
-          aria-label="Time range"
-          value={range}
-          onChange={(e) => setRange(Number(e.target.value) as DashboardRange)}
-        >
-          {DASHBOARD_RANGES.map((hours) => (
-            <option value={hours} key={hours}>
-              {hours === 168 ? 'Last 7 days' : 'Last ' + hours + ' hours'}
-            </option>
-          ))}
-        </select>
+        {ranged && (
+          <select
+            className={selectClass + ' w-auto!'}
+            aria-label="Time range"
+            value={range}
+            onChange={(e) => setRange(Number(e.target.value) as DashboardRange)}
+          >
+            {DASHBOARD_RANGES.map((hours) => (
+              <option value={hours} key={hours}>
+                {hours === 168 ? 'Last 7 days' : 'Last ' + hours + ' hours'}
+              </option>
+            ))}
+          </select>
+        )}
         <Button variant="ghost" className="ml-auto" onClick={() => go({ kind: 'sources' })}>
           <Database /> Data connections
         </Button>
-        <Button onClick={() => go({ kind: 'add' })}>
+        <Button variant={onAsk ? 'outline' : 'default'} onClick={() => go({ kind: 'add' })}>
           <Plus /> Add widget
         </Button>
       </div>
+      {onAsk && shared.length > 0 && (
+        <form
+          className={surface + ' space-y-3'}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!wish.trim()) return;
+            onAsk(askText(wish));
+            setWish('');
+          }}
+        >
+          <label className={fieldClass}>
+            What do you want to see?
+            <Composer
+              className="min-h-16"
+              rows={2}
+              maxLength={2000}
+              value={wish}
+              onChange={setWish}
+              placeholder="Downloads per day next to our releases, and tell me if a release helped"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {!widgets.length &&
+              IDEAS.map((idea) => (
+                <Button key={idea} size="sm" variant="ghost" onClick={() => setWish(idea)}>
+                  {idea}
+                </Button>
+              ))}
+            <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+              Agents here can read {shared.map((c) => c.name).join(', ')}.
+            </span>
+            <Button type="submit" disabled={!wish.trim()}>
+              Ask in chat <ArrowRight />
+            </Button>
+          </div>
+        </form>
+      )}
       {catalog.isError && (
         <p role="alert">
           {catalog.error.message}
@@ -428,13 +510,30 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
           {b.file} · {b.message}
         </p>
       ))}
-      {!widgets.length && (
+      {!widgets.length && !(onAsk && shared.length) && (
         <div className={surface + ' space-y-3 py-12 text-center'}>
           <ChartSpline className="mx-auto size-8 text-primary" />
           <h2 className="text-base font-semibold">Monitor this workspace</h2>
           <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-            Add a widget to turn data from your API into a chart, a number or a table.
+            {onAsk
+              ? 'Connect a source once. Then say in your own words what you want to see, and an agent builds it.'
+              : 'Add a widget to turn data from your API into a chart, a number or a table.'}
           </p>
+          {onAsk && (
+            <div className="flex flex-wrap justify-center gap-2">
+              {connections.length > 0 ? (
+                <Button onClick={() => go({ kind: 'sources' })}>
+                  <Database /> Let agents read a connection
+                </Button>
+              ) : (
+                vendors.map((vendor) => (
+                  <Button key={vendor.id} variant="outline" onClick={() => go({ kind: 'connect', vendor, back: home })}>
+                    {vendor.name}
+                  </Button>
+                ))
+              )}
+            </div>
+          )}
         </div>
       )}
       <div className="grid gap-4 @2xl:grid-cols-2">
@@ -444,6 +543,7 @@ export function DashboardPage({ workspaceId, onAsk }: Props) {
             view={view}
             base={base}
             range={range}
+            ranged={ranged}
             onAsk={onAsk}
             connection={connections.find((c) => c.id === view.connection)}
             vendor={vendors.find((v) => v.id === view.widget.vendor)}
@@ -464,6 +564,7 @@ function WidgetCard({
   view,
   base,
   range,
+  ranged,
   vendor,
   connection,
   onReview,
@@ -472,6 +573,8 @@ function WidgetCard({
   view: WidgetView;
   base: string;
   range: DashboardRange;
+  /** The page offers a time range, so a widget that ignores it says so. */
+  ranged: boolean;
   vendor?: Vendor;
   connection?: Connection;
   onReview: () => void;
@@ -481,7 +584,8 @@ function WidgetCard({
   const visible = usePageVisible();
   const refresh = useRef(false);
   const data = useQuery({
-    queryKey: ['insights', base, widget.id, digest, view.connection, range],
+    // The approval digest covers the request. The same response can supply different rows and columns.
+    queryKey: ['insights', base, widget.id, digest, view.connection, range, widget.shape],
     enabled: allowed && visible,
     gcTime: 0,
     retry: false,
@@ -495,7 +599,7 @@ function WidgetCard({
     },
   });
   const result = data.data;
-  const values = result?.rows && chartValues(widget.draw, result.rows).values;
+  const latest = result?.rows && chartValues(widget.draw, result.rows).values?.at(-1);
   return (
     <article className={surface + ' space-y-4 first:col-span-full'} aria-label={widget.title}>
       <div className="flex items-start gap-2">
@@ -503,8 +607,9 @@ function WidgetCard({
           <h3 className="text-sm font-semibold">{widget.title}</h3>
           <p className="text-xs text-muted-foreground">
             {vendor?.name ?? widget.vendor}
-            {connection ? ' · ' + connection.name : ''}
+            {connection && connection.name !== vendor?.name ? ' · ' + connection.name : ''}
           </p>
+          {widget.about && <p className="mt-1 text-xs text-muted-foreground">{widget.about}</p>}
         </div>
         {allowed && (
           <IconButton
@@ -533,20 +638,21 @@ function WidgetCard({
           {(data.error || result?.problem) && (
             <div role="alert" className="text-sm text-destructive">
               {data.error?.message ?? result?.problem?.message}
-              {result?.problem?.retryAt && ' · Retry after ' + new Date(result.problem.retryAt).toLocaleString()}
+              {result?.problem?.retryAt && ' · Retry after ' + readable(result.problem.retryAt)}
               <Button variant="link" onClick={onReview}>
                 Review query
               </Button>
             </div>
           )}
-          {result?.rows && <WidgetChart draw={widget.draw} rows={result.rows} />}
+          {result?.rows && <WidgetChart draw={widget.draw} rows={result.rows} title={widget.title} />}
           {result?.at && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>
-                {result.problem || data.error ? 'Last good data' : 'Updated'} · {new Date(result.at).toLocaleString()}
+                {result.problem || data.error ? 'Last good data' : 'Updated'} · {readable(result.at)}
                 {result.cut ? ' · Partial results' : ''}
+                {ranged && !followsRange(widget.query) ? ' · Ignores the time range' : ''}
               </span>
-              {onAsk && values?.at(-1) != null ? (
+              {onAsk && result.rows?.length ? (
                 <Button
                   variant="link"
                   onClick={() =>
@@ -555,10 +661,8 @@ function WidgetCard({
                         widget.title +
                         ' at ' +
                         result.at +
-                        '. Latest value: ' +
-                        values.at(-1) +
-                        (widget.draw.unit ?? '') +
-                        '.',
+                        '.' +
+                        (latest == null ? '' : ' Latest value: ' + latest + (widget.draw.unit ?? '') + '.'),
                     )
                   }
                 >

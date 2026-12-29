@@ -21,6 +21,7 @@ const words = (max: number) => z.string().trim().min(1).max(max);
 
 const widgetFields = {
   title: words(120),
+  about: words(500).optional(),
   query: words(20_000),
   everyMinutes: z.number().int().min(1).max(1440),
   shape: z.strictObject({
@@ -28,11 +29,12 @@ const widgetFields = {
     columns: z.record(columnName, z.string().max(300)).refine((c) => Object.keys(c).length >= 1 && Object.keys(c).length <= 20, 'name 1 to 20 columns'),
   }),
   draw: z.strictObject({
-    kind: z.enum(['number', 'line', 'bars', 'table']),
+    kind: z.enum(['number', 'line', 'bars', 'table', 'code']),
     label: columnName.optional(),
     value: columnName.optional(),
     formula: words(500).optional(),
     unit: z.string().max(20).optional(),
+    code: words(20_000).optional(),
   }),
 };
 export const widgetSchema = z.strictObject({ ...widgetFields, vendor: idSchema });
@@ -61,6 +63,8 @@ const vendorSchema = z.strictObject({
   language: z.enum(['path', 'graphql', 'text']),
   /** Where a GraphQL or text query is posted, and the body. `{"$":"query"}` and the like are filled in as whole values. */
   request: z.strictObject({ path: z.string().regex(/^\/(?!\/)/).max(500), body: z.record(z.string(), z.unknown()) }).optional(),
+  /** For `text`: the vendor's language can only read. Without it no agent may write queries, because nobody checks them. */
+  readsOnly: z.boolean().optional(),
   /** Where the answer lists errors although the request itself went well, as GraphQL does. */
   errorsAt: z.string().max(200).optional(),
   /** Run when the person connects. */
@@ -96,7 +100,7 @@ export function readVendor(value: unknown, builtIn: boolean): LoadedVendor {
   const problem = queryProblem(description, description.test);
   if (problem) throw new Error(`test: ${problem}`);
   const { id, name, description: about, addresses, fields, signIn, language, starters } = description;
-  return { description, view: { id, name, description: about, builtIn, addresses, fields, signIn, language, starters, digest: sha256(description) } };
+  return { description, view: { id, name, description: about, builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: sha256(description) } };
 }
 
 export async function readJsonFile(file: string): Promise<unknown> {

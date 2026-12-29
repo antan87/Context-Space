@@ -310,4 +310,14 @@ describe('dashboard HTTP routes', () => {
     expect(report.content).not.toContain(keyCanary);
     expect(report.content).not.toContain(widgetCanary);
   });
+
+  it('switches agents on and off for one connection', async () => {
+    await dashboards.saveVendor(sampleVendor);
+    const { connection } = await dashboards.saveConnection({ vendor: 'sample-metrics', name: 'Mine', origin: 'https://metrics.example.test', fields: { project: 'p' }, key: { from: 'saved', value: 'k' } });
+    const put = (body: unknown) => app.request('/api/workspace/demo/dashboard/agents', { method: 'PUT', headers: jsonHeaders(), body: JSON.stringify(body) });
+    expect(await (await put({ connection: connection!.id, on: true })).json()).toMatchObject({ agents: [connection!.id] });
+    expect(await (await put({ connection: connection!.id, on: false })).json()).toMatchObject({ agents: [] });
+    expect((await put({ connection: 'gone', on: true })).status).toBe(404);
+    expect((await put({ connection: connection!.id })).status).toBe(400);
+  });
 });

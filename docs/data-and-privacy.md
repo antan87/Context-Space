@@ -41,6 +41,11 @@ configuration/environment, credentials and Workroom databases are excluded. Ther
 no raw-log option. This avoids relying on a pattern scanner to recognize every
 possible secret.
 
+When you let the agents in a workspace read with a dashboard connection, they can
+query that vendor without asking each time. They never get the key and can only
+read, but what they read goes to the AI company behind them. Switch it off under
+Insights, Data connections.
+
 For the CLI, capture a sanitized candidate, read the entire `content` in the JSON
 preview, and use its `digest` to confirm that exact captured report:
 

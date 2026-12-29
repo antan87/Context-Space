@@ -34,6 +34,7 @@
     "createUrl": "https://one.newrelic.com/api-keys"
   },
   "language": "text",
+  "readsOnly": true,
   "request": {
     "path": "/graphql",
     "body": {

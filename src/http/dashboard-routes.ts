@@ -25,6 +25,8 @@ const allowSchema = z.strictObject({
   connection: z.string().trim().min(1).max(128),
 });
 
+const agentsSchema = z.strictObject({ connection: z.string().trim().min(1).max(128), on: z.boolean() });
+
 const previewSchema = z.strictObject({
   widget: z.unknown(),
   connection: z.string().trim().min(1).max(128),
@@ -145,6 +147,15 @@ export function registerDashboardRoutes(
   // ---- Workspace dashboard & widgets
 
   app.get('/api/workspace/:id/dashboard', wsRoute((root) => dashboards.view(root)));
+
+  // The person's switch: may this workspace's agents read with a connection.
+  app.put('/api/workspace/:id/dashboard/agents',
+    jsonLimit(WIDGET_BODY_LIMIT),
+    wsRoute(async (root, c) => {
+      const { connection, on } = await parseJsonBody(c, agentsSchema);
+      await dashboards.letAgentsRead(root, connection, on);
+      return dashboards.view(root);
+    }));
 
   app.post('/api/workspace/:id/dashboard/widgets',
     jsonLimit(WIDGET_BODY_LIMIT),

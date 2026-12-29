@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import type { Connection, ConnectionInput, QueryPreview, Vendor } from '../../../../src/shared/dashboard.js';
 import { Button, IconButton, Input } from '../../design/index.js';
@@ -8,11 +8,15 @@ import { fieldClass, selectClass, surface } from './widget.js';
 interface Props {
   vendor: Vendor;
   existing?: Connection;
+  /** The page to change who may read with it. */
+  base: string;
+  /** Agents in this workspace may already read with it. */
+  shared: boolean;
   onBack: () => void;
   onConnected: (connection: Connection, path?: string) => void;
 }
 
-export function ConnectionForm({ vendor, existing, onBack, onConnected }: Props) {
+export function ConnectionForm({ vendor, existing, base, shared, onBack, onConnected }: Props) {
   const { addresses, signIn } = vendor;
   const [origin, setOrigin] = useState(existing?.origin ?? addresses[0]?.origin ?? '');
   const [mode, setMode] = useState(
@@ -20,13 +24,15 @@ export function ConnectionForm({ vendor, existing, onBack, onConnected }: Props)
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Saved, but a later step failed: trying again must change it, not add a second one.
+  const savedId = useRef(existing?.id);
   const customPath = !addresses.length && vendor.language === 'path';
   const canKeep = existing && !existing.outdated && origin === existing.origin;
 
   async function connect(data: FormData) {
     const read = (key: string) => String(data.get(key) ?? '').trim();
     const input: ConnectionInput = {
-      id: existing?.id,
+      id: savedId.current,
       vendor: vendor.id,
       name: read('name'),
       origin,
@@ -51,6 +57,10 @@ export function ConnectionForm({ vendor, existing, onBack, onConnected }: Props)
         body: JSON.stringify(input),
       });
       if (!result.connection) throw new Error(result.test.problem?.message ?? 'Could not test this connection.');
+      savedId.current = result.connection.id;
+      const agents = data.has('agents');
+      if (agents !== shared)
+        await apiFetch(base + '/agents', { method: 'PUT', body: JSON.stringify({ connection: result.connection.id, on: agents }) });
       onConnected(result.connection, input.test);
     } catch (e) {
       setError((e as Error).message);
@@ -169,8 +179,20 @@ export function ConnectionForm({ vendor, existing, onBack, onConnected }: Props)
           <input type="checkbox" name="private" defaultChecked={existing?.allowPrivate} />
           Allow this server on my private network
         </label>
+        {vendor.agentsMayRead && (
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" name="agents" defaultChecked={existing ? shared : true} />
+            <span>
+              Agents in this workspace may read with it
+              <span className="block text-xs text-muted-foreground">
+                They can build charts and answer questions without asking you each time. They never see the key and cannot change
+                anything at {vendor.name}. What they read goes to the AI company behind them.
+              </span>
+            </span>
+          </label>
+        )}
       </fieldset>
-      <div className="flex items-start gap-2 break-all rounded-md bg-muted p-3 text-xs">
+      <div className="flex items-start gap-2 break-words rounded-md bg-muted p-3 text-xs">
         <ShieldCheck className="size-4 shrink-0" />
         {origin ? 'Test against ' + origin + ' before saving. ' : 'Enter an address to test. '}The connection is available to
         your other workspaces on this computer.

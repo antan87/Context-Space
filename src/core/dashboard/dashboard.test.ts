@@ -220,6 +220,61 @@ describe('widgets', () => {
   });
 });
 
+describe('agents', () => {
+  const { vendor: _vendor, ...drawn } = widget;
+  it('read only with a connection the person switched on, in that workspace', async () => {
+    const id = await connect(); sent = [];
+    await expect(boards.agentQuery(work, id, '/x', 24)).rejects.toThrow('has not let agents');
+    await expect(boards.agentSaveWidget(work, id, drawn)).rejects.toThrow('has not let agents');
+    expect(await boards.forAgents(work)).toEqual({ connections: [], notShared: [{ name: 'Mine', vendor: 'acme' }] });
+    await boards.letAgentsRead(work, id, true);
+    expect((await boards.view(work)).agents).toEqual([id]);
+    await expect(boards.agentQuery(path.join(root, 'elsewhere'), id, '/x', 24)).rejects.toThrow('has not let agents');
+    expect(sent).toEqual([]);
+    const seen = await boards.agentQuery(work, id, '/errors', 24);
+    expect(seen).toMatchObject({ rows: null, sample: expect.stringContaining('/checkout') });
+    expect(JSON.stringify([seen, await boards.forAgents(work)])).not.toContain(KEY);
+  });
+  it('put a widget on the dashboard that runs until the person switches them off', async () => {
+    const id = await connect(); await boards.letAgentsRead(work, id, true);
+    const made = await boards.agentSaveWidget(work, id, { ...drawn, about: 'Above 5 is bad.' });
+    expect(made.result.rows).toEqual([{ page: '/checkout', errors: 3 }]);
+    expect((await boards.view(work)).widgets[0]).toMatchObject({ allowed: true, connection: id });
+    expect(await boards.agentWidgets(work, 3)).toMatchObject([{ widget: { about: 'Above 5 is bad.' }, result: { rows: [{ errors: 3 }] } }]);
+    await boards.letAgentsRead(work, id, false); sent = [];
+    expect((await boards.run(work, made.widget.id, 3)).problem!.kind).toBe('not-allowed');
+    expect((await boards.agentWidgets(work, 3))[0]!.result).toMatchObject({ rows: null, problem: { kind: 'not-allowed' } });
+    expect(sent).toEqual([]);
+  });
+  it('do not see the numbers of a widget the person allowed only for themselves', async () => {
+    await allowed();
+    expect((await boards.agentWidgets(work, 3))[0]!.result).toMatchObject({ rows: null, problem: { kind: 'not-allowed' } });
+    expect(sent).toEqual([]);
+  });
+  it('save nothing when the query fails or finds nothing in the columns', async () => {
+    const id = await connect(); await boards.letAgentsRead(work, id, true);
+    await expect(boards.agentSaveWidget(work, id, { ...drawn, shape: { rows: 'data.items', columns: { page: 'x', errors: 'y' } } })).rejects.toThrow('columns found nothing');
+    answer = { status: 500, headers: {}, text: '{}' };
+    await expect(boards.agentSaveWidget(work, id, drawn)).rejects.toThrow('Nothing was saved');
+    expect((await boards.view(work)).widgets).toEqual([]);
+  });
+  it('cannot write queries in a language nobody checks', async () => {
+    await boards.saveVendor({ ...acme, id: 'sql', language: 'text', request: { path: '/q', body: { q: { $: 'query' } } } });
+    const { connection } = await boards.saveConnection({ ...input, vendor: 'sql' });
+    expect((await boards.vendors()).vendors.find((v) => v.id === 'sql')).toMatchObject({ agentsMayRead: false });
+    await expect(boards.letAgentsRead(work, connection!.id, true)).rejects.toThrow('only read');
+  });
+  it('keep both changes when the app and an agent save at once, and read files from before agents', async () => {
+    const id = await connect();
+    await fs.writeFile(path.join(home, 'dashboard/allowed.json'), '{"version":1,"allowed":{}}');
+    await fs.mkdir(path.join(root, 'b'));
+    const beside = new Dashboards({ home, send, now: () => now, env: {} });
+    await Promise.all([boards.letAgentsRead(work, id, true), beside.letAgentsRead(path.join(root, 'b'), id, true)]);
+    expect((await boards.view(work)).agents).toEqual([id]);
+    expect((await boards.view(path.join(root, 'b'))).agents).toEqual([id]);
+  });
+});
+
 describe('requests', () => {
   it('blocks the own network unless allowed, and addresses that give out keys always', () => {
     for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.20.0.1', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', 'fd12::1']) {

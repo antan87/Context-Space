@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { WidgetDrawing, WidgetRow } from '../../../../src/shared/dashboard.js';
-import { chartValues } from './widget.js';
+import { CodeChart } from './CodeChart.js';
+import { chartValues, readable } from './widget.js';
 
 const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
 const cell = (row: WidgetRow, key: string) => (Object.hasOwn(row, key) ? row[key] : null);
@@ -11,8 +12,9 @@ interface ChartProps {
   compact?: boolean;
 }
 
-export function WidgetChart({ draw, rows, compact }: ChartProps) {
-  if (!rows.length) return <p className="text-sm text-muted-foreground">No rows in this time range.</p>;
+export function WidgetChart({ draw, rows, compact, title }: ChartProps & { title: string }) {
+  if (!rows.length) return <p className="text-sm text-muted-foreground">The source returned no rows.</p>;
+  if (draw.kind === 'code') return <CodeChart code={draw.code ?? ''} rows={rows} title={title} compact={compact} />;
   if (draw.kind === 'table') {
     const keys = Object.keys(rows[0]);
     return (
@@ -32,7 +34,7 @@ export function WidgetChart({ draw, rows, compact }: ChartProps) {
               <tr key={i} className="border-t">
                 {keys.map((key) => (
                   <td className="max-w-72 break-words p-2" key={key}>
-                    {String(cell(row, key) ?? '—')}
+                    {readable(cell(row, key))}
                   </td>
                 ))}
               </tr>
@@ -62,7 +64,7 @@ function Plot({ draw, rows, values, compact }: ChartProps & { values: (number | 
   const [cursor, setCursor] = useState<number | null>(null);
   const last = values.length - 1;
   const index = Math.min(last, cursor ?? last);
-  const label = (i: number) => String((draw.label && cell(rows[i], draw.label)) ?? i + 1);
+  const label = (i: number) => readable((draw.label ? cell(rows[i], draw.label) : null) ?? i + 1);
   const bars = draw.kind === 'bars';
   const chart = draw.kind !== 'number' && last > 0;
   const finite = values.filter((v) => v !== null);

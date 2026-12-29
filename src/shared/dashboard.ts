@@ -35,12 +35,17 @@ export type QueryLanguage = 'path' | 'graphql' | 'text';
 
 /** What the widget looks like. `value` and `label` name columns of `WidgetShape`. A `formula` replaces `value`. */
 export interface WidgetDrawing {
-  kind: 'number' | 'line' | 'bars' | 'table';
+  kind: 'number' | 'line' | 'bars' | 'table' | 'code';
   label?: string;
   value?: string;
   /** Arithmetic on column names, such as `hits / requests * 100`. Never run as JavaScript. */
   formula?: string;
   unit?: string;
+  /**
+   * For `code`: the body of a JavaScript function that gets `rows`, `width`, `height` and `colors`, and returns SVG text. It runs
+   * in a worker without network or page, and the SVG is shown as a picture, so nothing in it runs either.
+   */
+  code?: string;
 }
 
 /** Which parts of the vendor's answer the widget uses. Paths are names and positions with dots between: `data.items.0.name`. */
@@ -54,6 +59,8 @@ export interface WidgetShape {
 /** What a widget file holds, without its id. It never names a person's connection or key. */
 export interface WidgetContent {
   title: string;
+  /** What the number means and when it is good or bad, for the person and for an agent that decides something with it. */
+  about?: string;
   vendor: string;
   query: string;
   everyMinutes: number;
@@ -82,6 +89,8 @@ export interface Vendor {
   fields: VendorField[];
   signIn: VendorSignIn;
   language: QueryLanguage;
+  /** Its queries can only read, so the person may let agents write them. */
+  agentsMayRead: boolean;
   starters: WidgetStarter[];
   /** Changes whenever the description does. A connection only works with the description it was made for. */
   digest: string;
@@ -159,6 +168,8 @@ export interface WidgetView {
 
 export interface DashboardView {
   widgets: WidgetView[];
+  /** Ids of the connections that the agents in this workspace may read with. */
+  agents: string[];
   /** Files that could not be read, so that one broken file does not hide the rest. */
   broken: { file: string; message: string }[];
 }
