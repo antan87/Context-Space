@@ -11,7 +11,7 @@ const send = <T>(path: string, value: unknown, method = 'POST') => apiFetch<T>(p
 export const boardPath = (id: string) => '/api/dashboards/' + encodeURIComponent(id);
 const widgetPath = (board: string, id: string) => boardPath(board) + '/widgets/' + encodeURIComponent(id);
 
-export type Connected = { connection: Connection | null; test: QueryPreview };
+export type Connected = { connection: Connection | null; test: QueryPreview; /** Widgets that came along, as the card said. */ added?: Widget[] };
 
 export const boardApi = {
   examples: () => apiFetch<{ examples: BoardExample[] }>('/api/dashboards/examples'),
@@ -50,6 +50,10 @@ export const boardApi = {
   data: (board: string, id: string, range: DashboardRange, fresh: boolean, signal?: AbortSignal) =>
     apiFetch<WidgetResult>(widgetPath(board, id) + '/data?range=' + range + '&fresh=' + (fresh ? 1 : 0), { signal }),
 };
+
+/** What the person sends an agent to get help with a source. It never holds an error text, which could contain what they typed. */
+export const helpText = (vendor: Vendor, failed: boolean, dashboard: string) =>
+  `Help me connect ${vendor.name}${failed ? '. I tried, and it did not work' : ''}. Look at it with dashboard_sources (vendor "${vendor.id}"), tell me in simple steps where I find each thing, and open the card with dashboard_ask_source on dashboard "${dashboard}" with what you know filled in. I give the key in the card, not here.`;
 
 export const contentOf = ({ title, about, vendor, query, everyMinutes, shape, draw }: Widget): WidgetContent => ({ title, about, vendor, query, everyMinutes, shape, draw });
 export const nextSize = (size: WidgetSize): WidgetSize => ({ S: 'M', M: 'L', L: 'S' } as const)[size];

@@ -26,6 +26,7 @@ const askSchema = z.object({
     origin: z.string().max(300).optional().describe('The address: one of the vendor\'s addresses, or for a web address the start of it, such as https://api.example.com.'),
     fields: z.record(z.string(), z.string().trim().min(1).max(300)).optional().describe('Field id to value, such as {"owner": "acme"}.'),
   }).optional().describe('What you already know, so that the person only checks it and gives the key. Only values you found or the person told you: do not guess. Never a key, token or password.'),
+  readyMade: z.array(z.string().max(64)).max(10).optional().describe('Ready-made widgets from dashboard_sources, by name, to add as soon as the person connects. The card names them. Pick those that show what the person asked for.'),
   vendor: z.string().max(64).optional().describe('The id of a vendor from dashboard_read. For any other service give a description instead.'),
   description: z.strictObject({
     id: z.string().describe('Small letters, digits and dashes, such as "acme".'),
@@ -189,15 +190,16 @@ export const dashboardTools: NexusFlowTool[] = [
           name: signIn.label ?? 'Key', needed: !signIn.optional, ...(signIn.help ? { help: signIn.help } : {}), ...(signIn.createUrl ? { makeOneAt: signIn.createUrl } : {}),
           where: 'The person pastes it into the card on the dashboard, or names an environment variable there. Never in the chat.',
         },
+        readyMade: vendor.starters.map(({ id, title, description }) => ({ name: id, title, description })),
         ...about(vendor.id),
       };
     }),
   dashboardTool('dashboard_ask_source',
-    'Ask the person for a source you cannot read yet. They get a small card on the dashboard where they give the key and the permission; you never see the key. Look at the source with dashboard_sources first, and fill in what you know. Then tell them the card is there and what to do in it, and end your turn. Do not ask for a key in the chat, and do not ask twice, unless to correct what you filled in: that replaces the card.',
-    askSchema, false, async ({ why, vendor, description, filled }, { board, workspace }) => {
+    'Ask the person for a source you cannot read yet. They get a small card on the dashboard where they give the key and the permission; you never see the key. Look at the source with dashboard_sources first, fill in what you know, and name the ready-made widgets that show what they want: those appear as soon as they connect. Then tell them the card is there and what to do in it, and end your turn. Do not ask for a key in the chat, and do not ask twice, unless to correct what you filled in: that replaces the card.',
+    askSchema, false, async ({ why, vendor, description, filled, readyMade }, { board, workspace }) => {
       if ((vendor === undefined) === (description === undefined)) throw new Error('Give either "vendor" or "description".');
       const { boards } = await loadBoards();
-      const ask = { ...(vendor !== undefined ? { why, vendor } : { why, description: { ...description, language: 'path', starters: [] } }), ...(filled ? { filled } : {}) };
+      const ask = { ...(vendor !== undefined ? { why, vendor } : { why, description: { ...description, language: 'path', starters: [] } }), ...(filled ? { filled } : {}), ...(readyMade ? { readyMade } : {}) };
       const { boards: all } = board === undefined ? await boards.list() : { boards: [] };
       if (all.length > 1) throw new Error(`Say which dashboard: ${all.map(({ id, name }) => `${id} (${name})`).join(', ')}.`);
       const made = board === undefined && !all.length ? await boards.create('My dashboard') : undefined;

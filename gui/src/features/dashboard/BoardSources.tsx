@@ -19,10 +19,12 @@ interface Props {
   needBoard: () => Promise<string>;
   onAdd: (connection: Connection, starter: WidgetStarter) => void;
   onWrite: (vendor: Vendor, connection: Connection) => void;
+  /** Opens a chat with an agent that helps to connect. */
+  onHelp?: (vendor: Vendor, failed: boolean) => void;
 }
 
 /** Where the data comes from: connect once, use on every dashboard. */
-export function BoardSources({ open, onOpenChange, board, vendors, connections, onChanged, needBoard, onAdd, onWrite }: Props) {
+export function BoardSources({ open, onOpenChange, board, vendors, connections, onChanged, needBoard, onAdd, onWrite, onHelp }: Props) {
   const [form, setForm] = useState<{ vendor: Vendor; existing?: Connection } | null>(null);
   const [error, setError] = useState('');
   const agents = board?.agents ?? [];
@@ -94,7 +96,7 @@ export function BoardSources({ open, onOpenChange, board, vendors, connections, 
             <ConnectionForm vendor={form.vendor} existing={form.existing} base={board ? boardPath(board.id) : async () => boardPath(await needBoard())} shared={agents.includes(form.existing.id)} readers="Agents" onBack={() => setForm(null)} onConnected={done} />
           ) : form ? (
             <QuickConnect
-              vendor={form.vendor} title={'Connect ' + form.vendor.name} forAgents={false} connect={(input) => boardApi.connect(input)} onCancel={() => setForm(null)}
+              vendor={form.vendor} title={'Connect ' + form.vendor.name} forAgents={false} onHelp={onHelp && ((failed) => onHelp(form.vendor, failed))} connect={(input) => boardApi.connect(input)} onCancel={() => setForm(null)}
               onConnected={(connection, may) => void run(async () => { if (may) await boardApi.agents(await needBoard(), connection.id, true); setForm(null); })}
             />
           ) : (

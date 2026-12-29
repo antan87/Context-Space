@@ -234,6 +234,8 @@ export interface SourceRequest {
   from?: 'file';
   /** What the agent filled in for the person to check. Never a key or the name of an environment variable. */
   filled?: SourceFilled;
+  /** Ready-made widgets of the vendor, by id, that are added as soon as the person connects. The card names them. */
+  readyMade?: string[];
   /** Why the person's last try did not work. Only the kind: the message could hold what they typed. */
   problem?: DashboardProblem;
 }

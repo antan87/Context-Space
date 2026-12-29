@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import type { Connection, ConnectionInput, SourceFilled, Vendor } from '../../../../src/shared/dashboard.js';
+import { Sparkles } from 'lucide-react';
+import type { Connection, ConnectionInput, SourceFilled, Vendor, Widget } from '../../../../src/shared/dashboard.js';
 import { Button, Input, Switch } from '../../design/index.js';
 import type { Connected } from './boardData.js';
 import { fieldClass, selectClass } from './widget.js';
@@ -20,12 +21,16 @@ interface Props {
   /** Whether the switch for agents starts on. */
   forAgents: boolean;
   connect: (input: ConnectionInput, agentsMayRead: boolean) => Promise<Connected>;
-  onConnected: (connection: Connection, agentsMayRead: boolean) => void;
+  /** The titles of the widgets that are added when it is connected. */
+  adds?: string[];
+  /** Opens a chat with an agent that helps. `failed`: the person tried already. */
+  onHelp?: (failed: boolean) => void;
+  onConnected: (connection: Connection, agentsMayRead: boolean, added?: Widget[]) => void;
   onCancel: () => void;
 }
 
 /** One small card with everything that only a person may give: the address, the key, and whether agents may read. */
-export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fromFile, hideAgentSwitch, problem, forAgents, connect, onConnected, onCancel }: Props) {
+export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fromFile, hideAgentSwitch, problem, forAgents, adds = [], connect, onHelp, onConnected, onCancel }: Props) {
   const { addresses, signIn } = vendor;
   const heading = useId(), agentsLabel = useId();
   const [origin, setOrigin] = useState(filled?.origin ?? addresses[0]?.origin ?? '');
@@ -42,13 +47,13 @@ export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fro
     setError('');
     try {
       const filled = Object.fromEntries(vendor.fields.map((field) => [field.id, read('field-' + field.id)]));
-      const { connection, test } = await connect({
+      const { connection, test, added } = await connect({
         vendor: vendor.id, origin, fields: filled, name: (Object.values(filled).join('/') || (typed ? origin.replace(/^https?:\/\//, '') : vendor.name)).slice(0, 80),
         key: !key ? { from: 'none' } : fromEnv ? { from: 'env', name: key } : { from: 'saved', value: key },
         ...(typed ? { test: read('test') || '/', allowPrivate: data.has('private') } : {}),
       }, agents);
       if (!connection) throw new Error(test.problem?.message ?? 'The connection could not be tested.');
-      onConnected(connection, agents);
+      onConnected(connection, agents, added);
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
@@ -133,7 +138,9 @@ export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fro
         )}
       </fieldset>
       {error && <p role="alert" className="break-words text-xs text-destructive">{error}</p>}
-      <div className="flex justify-end gap-1">
+      {adds.length > 0 && <p className="text-xs text-muted-foreground">Adds to this dashboard: <span className="text-foreground">{adds.join(', ')}</span></p>}
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {onHelp && <Button size="sm" variant="ghost" className="-ml-2 mr-auto" disabled={busy} onClick={() => onHelp(error !== '')}><Sparkles /> {error ? 'Ask an agent what went wrong' : 'Get help from an agent'}</Button>}
         <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
         <Button size="sm" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Connect'}</Button>
       </div>

@@ -10,7 +10,7 @@ import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
 import { floatingChatStore } from '../chat/floatingChatStore.js';
 import { workspaceTitle } from '../overview/workspaceTitle.js';
-import { boardApi, contentOf, createPointer, inPeriod, inWords, nextSize, PointerContext, withPast } from './boardData.js';
+import { boardApi, contentOf, createPointer, inPeriod, inWords, nextSize, PointerContext, withPast, helpText } from './boardData.js';
 import { BoardSources } from './BoardSources.js';
 import { BoardFiles, type FileAction } from './BoardFiles.js';
 import { BoardWidget, type WidgetAction } from './BoardWidget.js';
@@ -185,6 +185,13 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   function openInChat(workspace: Feature, text: string) {
     floatingChatStore.openDraft(workspace.branchName, text, true, workspaceDraftKeys(workspace).current);
   }
+  const getHelp = target && ((vendor: Vendor, failed: boolean) => void (async () => {
+    const id = await needBoard();
+    // The agent's own card comes in the place of this one.
+    setConnecting(null);
+    setSheet(false);
+    openInChat(target, helpText(vendor, failed, id));
+  })().catch((failure: Error) => setError(failure.message)));
   async function ask() {
     const text = wish.trim();
     if (!text) return;
@@ -338,18 +345,26 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
           <div className="pointer-events-auto mx-auto max-w-[620px] rounded-xl border border-border bg-card shadow-lg focus-within:border-primary">
             {connecting ? (
               <div className="p-4"><QuickConnect key={connecting.vendor.id} vendor={connecting.vendor} title={'Connect ' + connecting.vendor.name} fields={connecting.fields} problem={connecting.problem} forAgents={false}
+                onHelp={getHelp && ((failed) => getHelp(connecting.vendor, failed))}
                 connect={(input) => boardApi.connect(input)} onCancel={() => setConnecting(null)}
                 onConnected={(connection, may) => void (async () => { if (may) await boardApi.agents(await needBoard(), connection.id, true); connected(connection, connecting.addStarters !== false); })().catch((failure: Error) => setError(failure.message))} /></div>
             ) : request ? (
-              <div className="max-h-[65dvh] overflow-y-auto p-4"><QuickConnect key={request.id} vendor={request.vendor}
+              <div className="max-h-[65dvh] overflow-y-auto p-4">
+                {board!.requests.length > 1 && <p className="mb-1 text-xs text-muted-foreground">1 of {board!.requests.length} sources to connect</p>}
+                <QuickConnect key={request.id} vendor={request.vendor}
                 title={request.from === 'file' ? `Connect ${request.vendor.name} for “${request.why}”` : `To show “${request.why}”, an agent needs ${request.vendor.name}`}
                 filled={request.filled} proposed={request.proposed} fromFile={request.from === 'file'} forAgents={request.from !== 'file'}
+                adds={request.vendor.starters.filter((starter) => request.readyMade?.includes(starter.id)).map((starter) => starter.title)}
+                onHelp={getHelp && ((failed) => getHelp(request.vendor, failed))}
                 connect={({ name, origin, fields, key, test, allowPrivate }, may) => boardApi.answer(request.id, { name, origin, fields, key, test, allowPrivate }, may)}
                 onCancel={() => void run(async () => { await boardApi.decline(request.id); })}
-                onConnected={(_connection, may) => void run(async () => {
+                onConnected={(_connection, may, added = []) => void run(async () => {
                   if (request.from === 'file') return { text: `${request.vendor.name} is connected. Review each widget to allow its query.` };
                   const from = workspaces.find((workspace) => workspace.branchName === request.workspace) ?? target;
-                  return { text: `${request.vendor.name} is connected.`, tell: may && from ? () => openInChat(from, `${request.vendor.name} is connected now, and you may read it. Go on with “${request.why}” on dashboard "${request.board}".`) : undefined };
+                  const titles = added.map((widget) => widget.title).join(', ');
+                  return { text: `${request.vendor.name} is connected.${titles ? ` Added ${titles}.` : ''}`,
+                    ...(added.length ? { undo: () => Promise.all(added.map((widget) => boardApi.removeWidget(request.board, widget.id))) } : {}),
+                    tell: may && from ? () => openInChat(from, `${request.vendor.name} is connected now, and you may read it.${titles ? ` These are on the dashboard already: ${titles}.` : ''} Go on with “${request.why}” on dashboard "${request.board}".`) : undefined };
                 })} /></div>
             ) : (
               <>
@@ -396,7 +411,7 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
       {files && <BoardFiles action={files} vendors={vendors} connections={connections} onClose={() => setFiles(null)}
         onCreated={({ id }) => { setFiles(null); navigate('/dashboards/' + id); void reload(); }} />}
       <BoardSources open={sheet} onOpenChange={setSheet} board={board} vendors={vendors} connections={connections} onChanged={reload} needBoard={needBoard}
-        onAdd={(connection, starter) => { setSheet(false); add(connection, starter); }} onWrite={(vendor, connection) => { setSheet(false); setEditing({ vendor, connection, content: starterContent(vendor) }); }} />
+        onAdd={(connection, starter) => { setSheet(false); add(connection, starter); }} onWrite={(vendor, connection) => { setSheet(false); setEditing({ vendor, connection, content: starterContent(vendor) }); }} onHelp={getHelp} />
       <Dialog open={reviewed !== undefined} onOpenChange={(open) => { if (!open) setReviewing(null); }}>
         <DialogPopup className="gap-3 overflow-y-auto p-5">
           {reviewed && board && <Review key={reviewed.digest} view={reviewed} vendor={vendorOf(reviewed.widget.vendor)} connections={connections.filter((connection) => connection.vendor === reviewed.widget.vendor && !connection.outdated)}

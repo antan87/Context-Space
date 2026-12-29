@@ -153,6 +153,24 @@ describe('an agent that needs a source', () => {
     expect(await boards.view(id)).toMatchObject({ requests: [], agents: [expect.any(String)] });
   });
 
+  it('adds the ready-made widgets that the card named, once, and only after the person connected', async () => {
+    const { id } = await boards.create('Shop');
+    await dashboards.saveVendor(acme);
+    const [first] = (await dashboards.vendors()).vendors.find((vendor) => vendor.id === 'acme')!.starters;
+    await expect(boards.askForSource(id, null, { why: 'x', vendor: 'acme', readyMade: ['nothing'] })).rejects.toThrow('It has: ');
+    const ask = () => boards.askForSource(id, null, { why: 'x', vendor: 'acme', readyMade: [first!.id, first!.id] });
+    const asked = await ask();
+    expect((await boards.view(id)).requests[0]).toMatchObject({ readyMade: [first!.id] });
+    answer = { status: 401, headers: {}, text: '{}' };
+    expect((await boards.answerRequest(asked.id, input, false)).added).toBeUndefined();
+    expect((await boards.view(id)).widgets).toEqual([]);
+    answer = says({ open: 1 });
+    expect((await boards.answerRequest(asked.id, input, false)).added).toMatchObject([{ title: first!.title }]);
+    expect((await boards.view(id)).widgets).toMatchObject([{ allowed: true }]);
+    expect((await boards.answerRequest((await ask()).id, input, false)).added).toBeUndefined();
+    expect((await boards.view(id)).widgets).toHaveLength(1);
+  });
+
   it('leaves no proposed vendor file behind when declined after a failed test', async () => {
     const { id } = await boards.create('Shop');
     const asked = await boards.askForSource(id, 'alpha', { why: 'Refunds', description });

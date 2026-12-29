@@ -62,7 +62,7 @@ it('helps the person connect: says what is needed, fills in the card, and learns
   const all = (await call('dashboard_sources', {})).body.sources;
   expect(all.find((source: { vendor: string }) => source.vendor === 'cloudflare')).toMatchObject({ connections: [], foundInRepos: [{ where: 'wrangler.toml in site' }] });
   const needs = (await call('dashboard_sources', { vendor: 'cloudflare' })).body;
-  expect(needs).toMatchObject({ fields: [{ id: 'account' }], key: { name: 'API token', needed: true, makeOneAt: expect.stringContaining('dash.cloudflare.com') } });
+  expect(needs).toMatchObject({ fields: [{ id: 'account' }], readyMade: expect.arrayContaining([expect.objectContaining({ name: 'worker-errors' })]), key: { name: 'API token', needed: true, makeOneAt: expect.stringContaining('dash.cloudflare.com') } });
 
   // A mistake leaves no empty dashboard behind.
   expect((await call('dashboard_ask_source', { why: 'Errors', vendor: 'cloudflare', filled: { fields: { token: 'x' } } })).text).toContain('Never send a key');

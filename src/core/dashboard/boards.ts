@@ -38,6 +38,7 @@ const requestSchema = z.object({
   description: z.unknown().optional(),
   from: z.literal('file').optional(),
   filled: z.object({ origin: z.string().optional(), fields: z.record(z.string(), z.string()).optional() }).optional(),
+  readyMade: z.array(z.string()).optional(),
   problem: z.string().optional(),
 });
 type SavedRequest = z.infer<typeof requestSchema>;
@@ -277,7 +278,7 @@ export class Boards {
   // ---- What agents ask for
 
   /** An agent asks the person for a source. It saves only the question. */
-  async askForSource(board: string, workspace: string | null, ask: ({ why: string; vendor: string } | { why: string; description: unknown }) & { filled?: SourceFilled }): Promise<SourceRequest> {
+  async askForSource(board: string, workspace: string | null, ask: ({ why: string; vendor: string } | { why: string; description: unknown }) & { filled?: SourceFilled; readyMade?: string[] }): Promise<SourceRequest> {
     await this.need(board);
     const known = new Map((await this.dashboards.vendors()).vendors.map((vendor) => [vendor.id, vendor]));
     let saved: Omit<SavedRequest, 'id'>, vendor: Vendor;
@@ -292,17 +293,21 @@ export class Boards {
     }
     const filled = ask.filled && this.checkFilled(vendor, ask.filled);
     if (filled) saved.filled = filled;
+    const readyMade = [...new Set(ask.readyMade)];
+    const unknown = readyMade.find((name) => !vendor.starters.some((starter) => starter.id === name));
+    if (unknown !== undefined) throw new DashboardError(`${vendor.name} has no ready-made widget "${unknown}". It has: ${vendor.starters.map((starter) => starter.id).join(', ') || 'none'}.`);
+    if (readyMade.length) saved.readyMade = readyMade;
     const id = `r-${randomUUID()}`;
     await this.changeRequests((requests) => {
       const others = requests.filter((request) => !(request.board === board && request.vendor === saved.vendor));
       if (others.length >= MAX_REQUESTS) throw new DashboardError('The person has many open questions already. Wait for their answers.');
       return [...others, { ...saved, id }];
     });
-    return { id, board, workspace, why: ask.why, vendor, proposed: !('vendor' in ask), ...(filled ? { filled } : {}) };
+    return { id, board, workspace, why: ask.why, vendor, proposed: !('vendor' in ask), ...(filled ? { filled } : {}), ...(readyMade.length ? { readyMade } : {}) };
   }
 
   /** The person agrees: the vendor is saved only after the connection works, and agents may read with it if they said so. */
-  async answerRequest(id: string, input: Omit<ConnectionInput, 'id' | 'vendor'>, agentsMayRead: boolean): Promise<{ connection: Connection | null; test: QueryPreview }> {
+  async answerRequest(id: string, input: Omit<ConnectionInput, 'id' | 'vendor'>, agentsMayRead: boolean): Promise<{ connection: Connection | null; test: QueryPreview; added?: Widget[] }> {
     const request = (await this.readRequests()).find((entry) => entry.id === id);
     if (!request) throw new DashboardError('That question is gone.', 'missing');
     const candidate = request.description !== undefined ? plainDescription(request.description) : undefined;
@@ -314,7 +319,20 @@ export class Boards {
     }
     if (agentsMayRead) await this.dashboards.letAgentsRead(path.join(this.folder, request.board), saved.connection.id, true);
     await this.dropRequest(id);
-    return saved;
+    const added = await this.addAsked(request, saved.connection.id);
+    return added.length ? { ...saved, added } : saved;
+  }
+
+  /** The ready-made widgets that the card named, without those that are there already. The source stays connected when this fails. */
+  private async addAsked({ board, vendor: id, readyMade = [] }: SavedRequest, connection: string): Promise<Widget[]> {
+    if (!readyMade.length) return [];
+    try {
+      const root = path.join(this.folder, board);
+      const [{ vendors }, { widgets }] = await Promise.all([this.dashboards.vendors(), this.dashboards.view(root)]);
+      const wanted = (vendors.find((vendor) => vendor.id === id)?.starters ?? []).filter((starter) => readyMade.includes(starter.id)
+        && !widgets.some(({ widget }) => widget.vendor === id && widget.title === starter.title && widget.query === starter.query));
+      return wanted.length ? await this.dashboards.addStarters(root, connection, wanted.map((starter) => starter.id)) : [];
+    } catch { return []; }
   }
 
   async dropRequest(id: string): Promise<void> {
@@ -357,9 +375,9 @@ export class Boards {
 
   private async requests(board: string): Promise<SourceRequest[]> {
     const [requests, { vendors }] = await Promise.all([this.readRequests(), this.dashboards.vendors()]);
-    return requests.filter((request) => request.board === board).flatMap(({ id, workspace, why, vendor: wanted, description, from, filled, problem }) => {
+    return requests.filter((request) => request.board === board).flatMap(({ id, workspace, why, vendor: wanted, description, from, filled, readyMade, problem }) => {
       const known = vendors.find((vendor) => vendor.id === wanted);
-      try { return [{ id, board, workspace, why, vendor: known ?? this.proposal(description), proposed: !known, ...(from ? { from } : {}), ...(filled ? { filled } : {}), ...(problem ? { problem: problem as DashboardProblem } : {}) }]; } catch { return []; }
+      try { return [{ id, board, workspace, why, vendor: known ?? this.proposal(description), proposed: !known, ...(from ? { from } : {}), ...(filled ? { filled } : {}), ...(readyMade ? { readyMade } : {}), ...(problem ? { problem: problem as DashboardProblem } : {}) }]; } catch { return []; }
     });
   }
 
