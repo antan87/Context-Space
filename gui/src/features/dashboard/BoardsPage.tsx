@@ -463,7 +463,7 @@ function Start({ found, examples, connections, vendorOf, startWith, onConnected,
       <div className="space-y-1.5">
         <h2 id="board-start" className="text-xl/7 font-semibold tracking-tight">What do you want to keep an eye on?</h2>
         <p className="max-w-2xl text-[13px]/5 text-muted-foreground">
-          Monitor any API, build custom code charts, or ask an agent to create widgets — credentials stay local and every query waits for your approval.
+          Monitor any API, build custom code charts, or ask an agent to create widgets — credentials stay local, imported widgets start paused, and you choose which sources agents may read.
         </p>
       </div>
 
@@ -474,7 +474,7 @@ function Start({ found, examples, connections, vendorOf, startWith, onConnected,
         </li>
         <li className="flex gap-2.5">
           <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">2</span>
-          <span><span className="font-medium text-foreground">Review before running</span> — inspect every query before it fetches.</span>
+          <span><span className="font-medium text-foreground">Review imported widgets</span> — inspect imported and shared widgets before they run, and choose which sources agents may read.</span>
         </li>
         <li className="flex gap-2.5">
           <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">3</span>
