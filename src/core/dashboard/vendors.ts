@@ -100,13 +100,21 @@ export function whatIsWrong(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Changes when a request would go elsewhere or be made in another way, so that a key and a permission end then. A new ready-made widget,
+ * a better text or another way to find the vendor changes nothing about that, and an update of the app may bring those.
+ */
+function requestDigest({ id, addresses, fields, signIn, language, request, readsOnly, errorsAt }: VendorDescription): string {
+  return sha256([id, addresses.map((a) => a.origin), fields.map((f) => [f.id, f.as ?? 'text']), signIn.kind, signIn.header ?? null, language, request ?? null, readsOnly ?? false, errorsAt ?? null]);
+}
+
 export function readVendor(value: unknown, builtIn: boolean): LoadedVendor {
   const description = vendorSchema.parse(value);
   if (!builtIn && description.addresses.some((a) => a.origin.startsWith('http://'))) throw new Error('addresses: use https://');
   const problem = queryProblem(description, description.test);
   if (problem) throw new Error(`test: ${problem}`);
   const { id, name, description: about, addresses, fields, signIn, language, starters } = description;
-  return { description, view: { id, name, description: about, builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: sha256(description) } };
+  return { description, view: { id, name, description: about, builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: requestDigest(description) } };
 }
 
 export async function readJsonFile(file: string, limit = MAX_FILE): Promise<unknown> {

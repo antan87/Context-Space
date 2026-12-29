@@ -94,7 +94,7 @@ export interface Vendor {
   /** Its queries can only read, so the person may let agents write them. */
   agentsMayRead: boolean;
   starters: WidgetStarter[];
-  /** Changes whenever the description does. A connection only works with the description it was made for. */
+  /** Changes when requests are made in another way or go elsewhere. A connection only works with the digest it was made for. */
   digest: string;
 }
 
@@ -228,8 +228,59 @@ export interface SourceRequest {
   workspace: string | null;
   why: string;
   vendor: Vendor;
-  /** The agent wrote the vendor's description. Nothing of it is saved or used before the person agrees. */
+  /** Someone else wrote the vendor's description: the agent, or who made the file. Nothing of it is saved or used before the person agrees. */
   proposed: boolean;
+  /** No agent asked. The dashboard came from a file that needs this source. */
+  from?: 'file';
+}
+
+/** A dashboard as a file. It holds what the widgets ask and how they are drawn, never a connection, a key or a number that was read. */
+export interface BoardFile {
+  /** The version of the format. */
+  dashboard: 1;
+  name: string;
+  /** What it is for. */
+  about?: string;
+  /** In the order they are shown. */
+  widgets: (WidgetContent & { size: WidgetSize })[];
+  /** Descriptions of the vendors that do not come with the app. Not trusted: the person decides about each. */
+  vendors: unknown[];
+}
+
+export interface BoardExport {
+  file: BoardFile;
+  /** What the person should know before they give the file to someone, as sentences. */
+  notes: string[];
+}
+
+/** What is in a file, before anything of it is saved. */
+export interface BoardFilePreview {
+  name: string;
+  about?: string;
+  widgets: { title: string; about?: string; /** The vendor's id. */ vendor: string; query: string; kind: WidgetDrawing['kind'] }[];
+  sources: BoardFileSource[];
+}
+
+export interface BoardFileSource {
+  vendor: string;
+  name: string;
+  /** Where the key and the queries go. Empty: the person types it when they connect. */
+  origins: string[];
+  /** `connected`: ready. `known`: this computer knows the vendor, but it is not connected. `new`: only the file describes it. `missing`: nobody does. */
+  state: 'connected' | 'known' | 'new' | 'missing';
+  /** The file describes this vendor in another way than this computer, whose own description is used. */
+  differs?: true;
+}
+
+/** A dashboard to start from. It comes with the app. */
+export interface BoardExample {
+  id: string;
+  name: string;
+  about: string;
+  /** The ids of the vendors it reads from. */
+  vendors: string[];
+  /** The titles of its widgets. */
+  widgets: string[];
 }
 
 /** A service that the person's projects already use, found in files on this computer. */

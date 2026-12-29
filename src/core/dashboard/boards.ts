@@ -9,12 +9,13 @@ import * as path from 'node:path';
 import { z } from 'zod';
 import { chartValues, followsRange } from '../../shared/dashboard-reading.js';
 import {
-  WIDGET_SIZES, type Board, type BoardItem, type BoardView, type Connection, type ConnectionInput, type DashboardRange, type DayReading, type QueryPreview,
+  WIDGET_SIZES, type Board, type BoardExample, type BoardExport, type BoardFile, type BoardFilePreview, type BoardFileSource, type BoardItem, type BoardView, type Connection, type ConnectionInput, type DashboardRange, type DayReading, type QueryPreview,
   type SourceRequest, type Vendor, type Widget, type WidgetResult,
 } from '../../shared/dashboard.js';
 import { atomicWriteJson } from '../../utils/fs-safety.js';
 import { DashboardError, type Dashboards } from './index.js';
-import { idSchema, readJsonFile, readVendor, sha256, whatIsWrong } from './vendors.js';
+import { boardNameSchema as nameSchema, loadExamples, plainDescription, readBoardFile } from './share.js';
+import { idSchema, readJsonFile, readVendor, sha256, whatIsWrong, type LoadedVendor } from './vendors.js';
 
 /** About three years. */
 const MAX_DAYS = 1100;
@@ -25,7 +26,6 @@ const MAX_BOARDS = 100;
 /** The range a saved number is always read with, so that the days can be compared. */
 const DAILY_RANGE: DashboardRange = 24;
 
-const nameSchema = z.string().trim().min(1, 'give it a name').max(80);
 const layoutSchema = z.array(z.strictObject({ widget: idSchema, size: z.enum(WIDGET_SIZES) })).max(500);
 const boardFile = z.object({ version: z.literal(1), name: nameSchema, made: z.string(), layout: layoutSchema });
 const changeSchema = z.strictObject({ name: nameSchema.optional(), layout: layoutSchema.optional() });
@@ -36,6 +36,7 @@ const requestSchema = z.object({
   id: idSchema, board: idSchema, workspace: z.string().nullable(), why: z.string(), vendor: idSchema,
   /** The agent's own description of the vendor, when this computer has none. */
   description: z.unknown().optional(),
+  from: z.literal('file').optional(),
 });
 type SavedRequest = z.infer<typeof requestSchema>;
 const requestsFile = z.object({ version: z.literal(1), requests: z.array(requestSchema) });
@@ -110,6 +111,118 @@ export class Boards {
     };
   }
 
+  // ---- As a file
+
+  /** The dashboard for someone else. Refuses when one of the person's keys is written in a widget. */
+  async export(id: string): Promise<BoardExport> {
+    const { name, layout, widgets, broken } = await this.view(id);
+    if (!widgets.length) throw new DashboardError('There is nothing to share yet. Add a widget first.');
+    if (widgets.length > 100) throw new DashboardError('A file can hold 100 widgets. Remove some, or split the dashboard.');
+    const notes = broken.map(({ file }) => `${path.basename(file)} is damaged and was left out.`);
+    const vendors: unknown[] = [];
+    for (const { description, view } of await this.dashboards.ownDescriptions([...new Set(widgets.map(({ widget }) => widget.vendor))])) {
+      const plain = plainDescription(description);
+      try {
+        this.proposal(plain);
+        vendors.push(plain);
+        notes.push(`It tells how to reach ${view.name}: ${view.addresses.map((address) => address.origin).join(', ')}.`);
+      } catch { notes.push(`It does not tell how to reach ${view.name}, so the other person must add that source first.`); }
+    }
+    const file: BoardFile = {
+      dashboard: 1, name, vendors,
+      widgets: layout.map(({ widget: at, size }) => {
+        const { id: _id, ...content } = widgets.find(({ widget }) => widget.id === at)!.widget;
+        return { size, ...content };
+      }),
+    };
+    const { key, filledIn } = await this.dashboards.privateIn(JSON.stringify(file));
+    if (key) throw new DashboardError(`The key of “${key}” is written in one of the widgets, so this cannot be shared. Take it out of the query or the code.`);
+    return { file, notes: [...notes, ...filledIn.map(({ connection, value }) => `It mentions “${value}” from your connection “${connection}”.`)] };
+  }
+
+  /** What is in a file. Saves nothing and asks no vendor. */
+  async readFile(value: unknown): Promise<BoardFilePreview> {
+    const { file, sources } = await this.open(value);
+    return {
+      name: file.name, ...(file.about ? { about: file.about } : {}), sources,
+      widgets: file.widgets.map(({ title, about, vendor, query, draw }) => ({ title, ...(about ? { about } : {}), vendor, query, kind: draw.kind })),
+    };
+  }
+
+  /**
+   * Makes a new dashboard from a file. None of its queries runs before the person allows it, and a source that only the file describes
+   * becomes a question to the person, as when an agent asks for one.
+   */
+  async import(value: unknown): Promise<Board> {
+    const { file, described } = await this.open(value);
+    return this.fill(file, async (board) => {
+      if (!described.length) return;
+      await this.changeRequests((requests) => {
+        if (requests.length + described.length > MAX_REQUESTS) throw new DashboardError('You have many open questions about sources. Answer or decline some first.');
+        return [...requests, ...described.map((vendor): SavedRequest => ({
+          id: `r-${randomUUID()}`, board: board.id, workspace: null, why: file.name, vendor: vendor.view.id, description: vendor.description, from: 'file',
+        }))];
+      });
+    });
+  }
+
+  async examples(): Promise<BoardExample[]> {
+    return (await loadExamples()).map(({ file: _file, ...example }) => example);
+  }
+
+  /** Makes a dashboard from an example. Its queries come with the app, so they run with the connections that the person picks. */
+  async startExample(id: string, connections: string[]): Promise<Board> {
+    const example = (await loadExamples()).find((entry) => entry.id === id);
+    if (!example) throw new DashboardError('There is no such example.', 'missing');
+    const mine = (await this.dashboards.connections()).filter((connection) => connections.includes(connection.id) && !connection.outdated);
+    if (mine.length !== new Set(connections).size) throw new DashboardError('That connection is gone, or must be made again.', 'missing');
+    return this.fill(example.file, async (_board, root) => {
+      for (const { widget, digest } of (await this.dashboards.view(root)).widgets) {
+        const connection = mine.find((entry) => entry.vendor === widget.vendor);
+        if (connection) await this.dashboards.allow(root, widget.id, digest, connection.id);
+      }
+    });
+  }
+
+  private async open(value: unknown): Promise<{ file: BoardFile; described: LoadedVendor[]; sources: BoardFileSource[] }> {
+    const file = this.asked(() => readBoardFile(value));
+    const [{ vendors }, connections] = await Promise.all([this.dashboards.vendors(), this.dashboards.connections()]);
+    const given = new Map(file.vendors.map((entry) => {
+      const vendor = this.asked(() => readVendor(plainDescription(entry), false));
+      this.proposal(vendor.description);
+      return [vendor.view.id, vendor] as const;
+    }));
+    const wanted = [...new Set(file.widgets.map((widget) => widget.vendor))];
+    const own = new Map((await this.dashboards.ownDescriptions(wanted)).map((vendor) => [vendor.view.id, sha256(plainDescription(vendor.description))]));
+    const described = wanted.flatMap((id) => (given.has(id) && !vendors.some((vendor) => vendor.id === id) ? [given.get(id)!] : []));
+    await this.dashboards.checkShared(file.widgets.map(({ size: _size, ...widget }) => widget), described);
+    const sources = wanted.map((id): BoardFileSource => {
+      const known = vendors.find((vendor) => vendor.id === id), theirs = given.get(id), view = known ?? theirs?.view;
+      if (!view) return { vendor: id, name: id, origins: [], state: 'missing' };
+      const ready = connections.some((connection) => connection.vendor === id && !connection.outdated);
+      const differs = known && theirs && own.get(id) !== sha256(plainDescription(theirs.description));
+      return { vendor: id, name: view.name, origins: view.addresses.map((address) => address.origin), state: ready ? 'connected' : known ? 'known' : 'new', ...(differs ? { differs } : {}) };
+    });
+    return { file, described, sources };
+  }
+
+  /** Makes the dashboard with its widgets, or nothing at all when a step fails. */
+  private async fill(file: BoardFile, finish: (board: Board, root: string) => Promise<void>): Promise<Board> {
+    const board = await this.create(file.name), root = path.join(this.folder, board.id);
+    try {
+      // A folder of this name may have been deleted by hand, with its permissions still there.
+      await this.dashboards.forget(root);
+      const layout: BoardItem[] = [];
+      for (const { size, ...widget } of file.widgets) layout.push({ widget: (await this.dashboards.saveShared(root, widget)).id, size });
+      await this.change(board.id, { layout });
+      await finish(board, root);
+      return board;
+    } catch (error) {
+      await this.remove(board.id).catch(() => { /* The first error says more. */ });
+      throw error;
+    }
+  }
+
   // ---- One number a day
 
   /** Runs a widget and keeps today's number. */
@@ -172,7 +285,7 @@ export class Boards {
     } else {
       vendor = this.proposal(ask.description);
       if (known.has(vendor.id)) throw new DashboardError(`"${vendor.id}" is already known. Ask for it with "vendor".`);
-      saved = { board, workspace, why: ask.why, vendor: vendor.id, description: withoutLinks(ask.description) };
+      saved = { board, workspace, why: ask.why, vendor: vendor.id, description: plainDescription(ask.description) };
     }
     const id = `r-${randomUUID()}`;
     await this.changeRequests((requests) => {
@@ -187,7 +300,7 @@ export class Boards {
   async answerRequest(id: string, input: Omit<ConnectionInput, 'id' | 'vendor'>, agentsMayRead: boolean): Promise<{ connection: Connection | null; test: QueryPreview }> {
     const request = (await this.readRequests()).find((entry) => entry.id === id);
     if (!request) throw new DashboardError('That question is gone.', 'missing');
-    const candidate = request.description !== undefined ? withoutLinks(request.description) : undefined;
+    const candidate = request.description !== undefined ? plainDescription(request.description) : undefined;
     const saved = await this.dashboards.saveConnection({ ...input, vendor: request.vendor }, candidate);
     if (!saved.connection) return saved;
     if (agentsMayRead) await this.dashboards.letAgentsRead(path.join(this.folder, request.board), saved.connection.id, true);
@@ -201,7 +314,7 @@ export class Boards {
 
   /** The agent's description, checked. Its links and advice are left out: a person would trust them as the app's own. */
   private proposal(description: unknown): Vendor {
-    const { description: clean, view } = this.asked(() => readVendor(withoutLinks(description), false));
+    const { description: clean, view } = this.asked(() => readVendor(plainDescription(description), false));
     if (clean.language === 'text') throw new DashboardError('A new source needs the language "path" or "graphql", so that the app can check that every query only reads.');
     if (!clean.addresses.length) throw new DashboardError('Give the address in "addresses", so that the person sees where their key goes.');
     return view;
@@ -209,9 +322,9 @@ export class Boards {
 
   private async requests(board: string): Promise<SourceRequest[]> {
     const [requests, { vendors }] = await Promise.all([this.readRequests(), this.dashboards.vendors()]);
-    return requests.filter((request) => request.board === board).flatMap(({ id, workspace, why, vendor: wanted, description }) => {
+    return requests.filter((request) => request.board === board).flatMap(({ id, workspace, why, vendor: wanted, description, from }) => {
       const known = vendors.find((vendor) => vendor.id === wanted);
-      try { return [{ id, board, workspace, why, vendor: known ?? this.proposal(description), proposed: !known }]; } catch { return []; }
+      try { return [{ id, board, workspace, why, vendor: known ?? this.proposal(description), proposed: !known, ...(from ? { from } : {}) }]; } catch { return []; }
     });
   }
 
@@ -247,10 +360,3 @@ export class Boards {
 
 /** Only a single-number widget is saved once a day. Lines already bring their own history. */
 const isCounted = (widget: Widget): boolean => widget.draw.kind === 'number';
-
-function withoutLinks(description: unknown): unknown {
-  const signIn = (description as { signIn?: Record<string, unknown> } | null)?.signIn;
-  if (!signIn || typeof signIn !== 'object') return description;
-  const { createUrl: _createUrl, help: _help, ...rest } = signIn;
-  return { ...(description as object), signIn: rest };
-}

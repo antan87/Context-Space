@@ -277,7 +277,45 @@ export class Dashboards {
   }
 
   async saveWidget(workspace: string, value: unknown, id?: string): Promise<Widget> {
-    const content = await this.checkWidget(value);
+    return this.writeWidget(workspace, await this.checkWidget(value), id);
+  }
+
+  /** Checks the widgets of a file from someone else, also for vendors that only the file describes. A query for a vendor nobody describes cannot run. */
+  async checkShared(widgets: WidgetContent[], described: LoadedVendor[]): Promise<void> {
+    const { vendors } = await this.loadVendors();
+    for (const widget of widgets) {
+      try {
+        await this.readContent(widget);
+        const vendor = vendors.get(widget.vendor) ?? described.find((v) => v.view.id === widget.vendor);
+        const wrong = vendor && queryProblem(vendor.description, widget.query);
+        if (wrong) throw new DashboardError(wrong);
+      } catch (error) { throw new DashboardError(`${widget.title}: ${whatIsWrong(error)}`); }
+    }
+  }
+
+  /** Saves a widget that `checkShared` let through. Nobody has allowed its query, so it does not run before the person looks at it. */
+  async saveShared(root: string, widget: WidgetContent): Promise<Widget> {
+    return this.writeWidget(root, widget);
+  }
+
+  /** The descriptions of the person's own vendors, which someone else does not have. */
+  async ownDescriptions(ids: string[]): Promise<LoadedVendor[]> {
+    const { vendors } = await this.loadVendors();
+    return ids.flatMap((id) => { const vendor = vendors.get(id); return vendor && !vendor.view.builtIn ? [vendor] : []; });
+  }
+
+  /** Looks for what belongs to this person in a text that leaves this computer: one of their keys, or what they filled in to connect. */
+  async privateIn(text: string): Promise<{ key: string | null; filledIn: { connection: string; value: string }[] }> {
+    const holds = (value: string) => value.length >= 6 && [value, encodeURIComponent(value)].some((form) => text.includes(JSON.stringify(form).slice(1, -1)));
+    const saved = await this.readConnections();
+    const keyOf = ({ key }: SavedConnection) => (key.from === 'saved' ? key.value : key.from === 'env' ? this.env[key.name]?.trim() : undefined) ?? '';
+    return {
+      key: saved.find((c) => holds(keyOf(c)))?.name ?? null,
+      filledIn: saved.flatMap((c) => Object.values(c.fields).filter(holds).map((value) => ({ connection: c.name, value }))),
+    };
+  }
+
+  private async writeWidget(workspace: string, content: WidgetContent, id?: string): Promise<Widget> {
     return this.oneAtATime(async () => {
       const folder = await this.widgetFolder(workspace);
       const slug = content.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'widget';
@@ -561,15 +599,20 @@ export class Dashboards {
   }
 
   private async checkWidget(value: unknown): Promise<WidgetContent> {
+    const content = await this.readContent(value);
+    const vendor = (await this.loadVendors()).vendors.get(content.vendor);
+    if (!vendor) throw new DashboardError('There is no such vendor on this computer.', 'missing');
+    const wrong = queryProblem(vendor.description, content.query);
+    if (wrong) throw new DashboardError(wrong);
+    return content;
+  }
+
+  private async readContent(value: unknown): Promise<WidgetContent> {
     const content = await this.asked(() => widgetSchema.parse(value));
     const { draw, shape } = content;
     for (const name of [draw.label, draw.value]) if (name && !Object.hasOwn(shape.columns, name)) throw new DashboardError(`There is no column "${name}".`);
     if (draw.kind === 'code' && !draw.code) throw new DashboardError('Write the code that draws the widget.');
     if (draw.kind !== 'table' && draw.kind !== 'code' && !draw.value && !draw.formula) throw new DashboardError('Choose the column to show, or write a formula.');
-    const vendor = (await this.loadVendors()).vendors.get(content.vendor);
-    if (!vendor) throw new DashboardError('There is no such vendor on this computer.', 'missing');
-    const wrong = queryProblem(vendor.description, content.query);
-    if (wrong) throw new DashboardError(wrong);
     return content;
   }
 

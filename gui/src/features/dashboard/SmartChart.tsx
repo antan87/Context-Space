@@ -5,7 +5,7 @@ import { cn } from '../../lib/utils.js';
 import { PointerContext, pointAt, shortLabel, timeOf } from './boardData.js';
 
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 });
-const GUTTER = 40, AXIS = 18, TOP = 6;
+const GUTTER = 48, AXIS = 18, TOP = 6;
 
 export function useBox() {
   const ref = useRef<HTMLDivElement>(null);

@@ -56,7 +56,9 @@ const DAY = 86_400_000;
 const average = (list: number[]) => list.reduce((sum, value) => sum + value, 0) / list.length;
 const total = (list: number[]) => list.reduce((sum, value) => sum + value, 0);
 const number = new Intl.NumberFormat('en', { maximumSignificantDigits: 4 });
-export const sayNumber = (value: number, unit = ''): string => number.format(value) + (unit && (/^[%°]/.test(unit) ? unit : ` ${unit}`));
+const millions = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 4 });
+/** From a million on in short, such as 44.82M: written out it does not fit, and its last digits were rounded away anyway. */
+export const sayNumber = (value: number, unit = ''): string => (Math.abs(value) >= 1e6 ? millions : number).format(value) + (unit && (/^[%°]/.test(unit) ? unit : ` ${unit}`));
 
 /** A day that is not over yet is left out of comparisons: its number is still growing. */
 function wholeDays(labels: string[], values: number[], now: number): number[] | null {

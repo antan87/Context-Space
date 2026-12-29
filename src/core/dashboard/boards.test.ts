@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { finding, inTimeOrder, pastOf } from '../../shared/dashboard-reading.js';
+import { finding, inTimeOrder, pastOf, sayNumber } from '../../shared/dashboard-reading.js';
 import type { WidgetDrawing, WidgetRow } from '../../shared/dashboard.js';
 import { Boards } from './boards.js';
 import { findSources, readGitAddress } from './found.js';
@@ -251,6 +251,10 @@ describe('what a widget says', () => {
     const rows = days([...flat(100, 14), 5]);
     expect(finding(line, rows, until).text).toBe('About the same as the week before');
     expect(finding(line, rows, until + DAY).unusual).toBe(true);
+  });
+  it('writes millions in short', () => {
+    expect(['999999', '44820311', '-2500000'].map((value) => sayNumber(Number(value)))).toEqual(['1,000,000', '44.82M', '-2.5M']);
+    expect(sayNumber(1234.5, 'ms')).toBe('1,235 ms');
   });
   it('says little when there is little to say', () => {
     expect(say([5, 6]).text).toBe('Too early to see a pattern');

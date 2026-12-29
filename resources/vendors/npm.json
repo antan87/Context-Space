@@ -1,0 +1,66 @@
+{
+  "id": "npm",
+  "name": "npm",
+  "description": "How often a package is downloaded",
+  "addresses": [
+    {
+      "id": "main",
+      "label": "npm",
+      "origin": "https://api.npmjs.org"
+    }
+  ],
+  "fields": [
+    {
+      "id": "package",
+      "label": "Package",
+      "help": "As in npm install, such as react or @scope/name"
+    }
+  ],
+  "signIn": {
+    "kind": "none"
+  },
+  "language": "path",
+  "test": "/downloads/point/last-week/$package",
+  "starters": [
+    {
+      "id": "downloads",
+      "description": "A line of the last month",
+      "title": "Downloads per day",
+      "about": "Downloads by people and by build servers. Weekends are always lower.",
+      "query": "/downloads/range/last-month/$package",
+      "everyMinutes": 360,
+      "shape": {
+        "rows": "downloads",
+        "columns": {
+          "day": "day",
+          "downloads": "downloads"
+        }
+      },
+      "draw": {
+        "kind": "line",
+        "label": "day",
+        "value": "downloads",
+        "good": "high"
+      }
+    },
+    {
+      "id": "week",
+      "description": "One number, with a point for every day from now on",
+      "title": "Downloads in a week",
+      "about": "The last seven whole days.",
+      "query": "/downloads/point/last-week/$package",
+      "everyMinutes": 360,
+      "shape": {
+        "rows": "",
+        "columns": {
+          "downloads": "downloads"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "downloads",
+        "good": "high"
+      }
+    }
+  ]
+}
