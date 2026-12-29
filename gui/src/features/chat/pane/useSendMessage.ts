@@ -1,6 +1,6 @@
 import { useEffect, useRef, type FormEvent } from 'react';
 import type { ConversationFile } from '../../../../../src/agent/conversation-types.js';
-import { sentTargets, suggestionTargets, type MessageTargets, type draftTargets, type messageAvailability } from './messageTargets.js';
+import { sentTargets, suggestionTargets, type MessageTargets, type Recipients, type messageAvailability } from './messageTargets.js';
 import type { RoomView } from './roomView.js';
 import type { ConversationActions } from './useConversationActions.js';
 import type { MessageDraft } from './useMessageDraft.js';
@@ -16,12 +16,10 @@ const sameFiles = (a: readonly ConversationFile[], b: readonly ConversationFile[
   a.length === b.length && a.every((file, index) => file.id === b[index]?.id);
 
 /** Sends what is in the message box, or puts it in the queue while the agents it is for are busy. */
-export function useSendMessage({ conversationId, room, all, targets, availability, connected, draft, actions, onSent }: {
+export function useSendMessage({ conversationId, room, recipients, availability, connected, draft, actions, onSent }: {
   conversationId: string | null;
   room: RoomView;
-  /** The message box writes to all agents. */
-  all: boolean;
-  targets: ReturnType<typeof draftTargets>;
+  recipients: Recipients;
   availability: ReturnType<typeof messageAvailability>;
   connected: boolean;
   draft: MessageDraft;
@@ -39,7 +37,7 @@ export function useSendMessage({ conversationId, room, all, targets, availabilit
   function submit(event: FormEvent) {
     event.preventDefault();
     const { text, files } = draft;
-    const goesTo = sentTargets(text, room, all);
+    const goesTo = sentTargets(recipients, room);
     // A queued request whose answer was lost is retried as itself in the same conversation, even once the
     // turn ended, so the server can tell it already has it and it is never sent a second time.
     const last = queued.current;
@@ -72,7 +70,7 @@ export function useSendMessage({ conversationId, room, all, targets, availabilit
   /** Sends a question the app suggested. The message box keeps what is in it. */
   function ask(text: string, onAsked: () => void) {
     if (pending || !conversationId || room.ended || room.empty) return;
-    const goesTo = suggestionTargets(room, all, targets);
+    const goesTo = suggestionTargets(recipients.targets, room);
     if (!canSend && canQueue) {
       void act({ action: 'queue', queuedId: crypto.randomUUID(), text, ...goesTo }, onAsked);
       return;

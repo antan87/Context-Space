@@ -4,7 +4,7 @@ import { Gauge, X } from 'lucide-react';
 import type { AccountUsage } from '../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { usageHeadline } from '../features/chat/chatLimits.js';
-import { LimitRow } from '../features/chat/MemoryLimitsPopover.js';
+import { LimitRow } from '../features/chat/UsagePanel.js';
 import { agoText } from '../features/plan/whatsNew.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
