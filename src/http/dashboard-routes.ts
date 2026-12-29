@@ -18,6 +18,7 @@ import { HttpJsonError, formatZodIssue, parseJsonBody, workspaceRoute, type Work
 const VENDOR_BODY_LIMIT = 256 * 1024;
 const CONNECTION_BODY_LIMIT = 64 * 1024;
 const WIDGET_BODY_LIMIT = 128 * 1024;
+const BOARD_FILE_BODY_LIMIT = 1024 * 1024;
 
 const rangeSchema = z.union([z.literal(3), z.literal(24), z.literal(168), z.literal(672)]);
 
@@ -36,6 +37,9 @@ const previewSchema = z.strictObject({
 
 const startersSchema = z.strictObject({ connection: z.string().trim().min(1).max(128), only: z.array(z.string().max(64)).max(30).optional() });
 const nameSchema = z.strictObject({ name: z.string().max(200) });
+const startExampleSchema = z.strictObject({
+  connections: z.array(z.string().trim().min(1).max(128)).max(20).default([]),
+});
 const answerSchema = z.strictObject({
   agentsMayRead: z.boolean(),
   connection: z.strictObject({
@@ -163,6 +167,23 @@ export function registerDashboardRoutes(
   // What the person's projects already use. Looks at file names and Git addresses on this computer only.
   app.get('/api/dashboards/found', globalRoute(async () => ({ found: await dashboards.found(await projects()) })));
 
+  app.get('/api/dashboards/examples', globalRoute(async () => ({ examples: await boards.examples() })));
+
+  app.post('/api/dashboards/examples/:exampleId/start',
+    jsonLimit(WIDGET_BODY_LIMIT),
+    globalRoute(async (c) => {
+      const { connections } = await parseJsonBody(c, startExampleSchema);
+      return c.json(await boards.startExample(requiredParam(c, 'exampleId'), connections), 201);
+    }));
+
+  app.post('/api/dashboards/import/preview',
+    jsonLimit(BOARD_FILE_BODY_LIMIT),
+    globalRoute(async (c) => boards.readFile(await readRawJson(c))));
+
+  app.post('/api/dashboards/import',
+    jsonLimit(BOARD_FILE_BODY_LIMIT),
+    globalRoute(async (c) => c.json(await boards.import(await readRawJson(c)), 201)));
+
   app.post('/api/dashboards',
     jsonLimit(WIDGET_BODY_LIMIT),
     globalRoute(async (c) => c.json(await boards.create((await parseJsonBody(c, nameSchema)).name), 201)));
@@ -180,6 +201,8 @@ export function registerDashboardRoutes(
       await boards.dropRequest(requiredParam(c, 'requestId'));
       return { deleted: true };
     }));
+
+  app.get('/api/dashboards/:id/export', globalRoute(async (c) => boards.export(requiredParam(c, 'id'))));
 
   app.put('/api/dashboards/:id',
     jsonLimit(WIDGET_BODY_LIMIT),

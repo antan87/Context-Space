@@ -52,6 +52,14 @@ also when no dashboard is open, and keeps that one number in
 `<brand-home>/dashboard/boards/`. To suggest sources it looks at file names in the
 main folder of your projects and at their Git addresses. That stays on this computer.
 
+When you export a dashboard as a file (`dashboard: 1`), the file holds widget
+definitions, layout, and stripped descriptions of non-built-in vendors (never keys,
+connections, approvals, or saved readings). Export refuses if a known saved or
+environment-variable key appears in a widget, and warns if a value from a
+connection field appears. Previewing or importing a dashboard file makes no
+network requests and runs no query until you connect the source and allow each
+widget.
+
 For the CLI, capture a sanitized candidate, read the entire `content` in the JSON
 preview, and use its `digest` to confirm that exact captured report:
 

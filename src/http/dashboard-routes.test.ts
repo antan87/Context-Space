@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dashboards } from '../core/dashboard/index.js';
 import type { SendRequest } from '../core/dashboard/request.js';
 import { collectDiagnostics } from '../core/health/diagnostics.js';
-import type { Vendor, WidgetContent, WidgetView } from '../shared/dashboard.js';
+import type { BoardExample, BoardExport, BoardFilePreview, BoardView, Vendor, WidgetContent, WidgetView } from '../shared/dashboard.js';
 import { registerDashboardRoutes } from './dashboard-routes.js';
 import { archiveRefusedAction, registerGuards } from './guards.js';
 
@@ -344,5 +344,126 @@ describe('dashboard HTTP routes', () => {
     expect((await ask('DELETE', base)).body).toEqual({ deleted: true });
     expect((await ask('GET', base)).status).toBe(404);
     expect((await ask('GET', '/api/dashboards/..%2F..')).status).toBe(404);
+  });
+
+  it('exports a dashboard without secrets, previews on another computer, and imports unallowed widgets', async () => {
+    await dashboards.saveVendor(sampleVendor);
+    const { connection } = await dashboards.saveConnection({
+      vendor: sampleVendor.id,
+      name: 'Mine',
+      origin: 'https://metrics.example.test',
+      fields: { project: 'proj-alpha' },
+      key: { from: 'saved', value: 'super-secret-export-key' },
+    });
+    const emptyRes = await app.request('/api/dashboards', { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ name: 'Empty' }) });
+    const empty = await emptyRes.json() as { id: string };
+    expect((await app.request(`/api/dashboards/${empty.id}/export`)).status).toBe(400);
+    expect((await app.request('/api/dashboards/missing-board/export')).status).toBe(404);
+
+    const createdRes = await app.request('/api/dashboards', { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ name: 'Shared metrics' }) });
+    const created = await createdRes.json() as { id: string };
+    const { vendor: _vendor, ...starter } = sampleWidget;
+    await dashboards.saveVendor({ ...sampleVendor, starters: [{ ...starter, id: 'count', description: 'One' }] });
+    await app.request(`/api/dashboards/${created.id}/starters`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ connection: connection!.id }),
+    });
+
+    const exportRes = await app.request(`/api/dashboards/${created.id}/export`);
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get('cache-control')).toBe('no-store');
+    const exported = await exportRes.json() as BoardExport;
+    expect(exported.file).toMatchObject({ dashboard: 1, name: 'Shared metrics' });
+    expect(JSON.stringify(exported)).not.toContain('super-secret-export-key');
+
+    const otherHome = path.join(root, 'other-profile');
+    await fs.mkdir(otherHome, { recursive: true });
+    const otherApp = new Hono();
+    registerDashboardRoutes(otherApp, async () => null, new Dashboards({ home: otherHome, send }));
+
+    const malformed = await otherApp.request('/api/dashboards/import/preview', { method: 'POST', headers: jsonHeaders(), body: '{' });
+    expect(malformed.status).toBe(400);
+    const oversized = await otherApp.request('/api/dashboards/import/preview', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ pad: 'a'.repeat(1024 * 1024 + 10) }),
+    });
+    expect(oversized.status).toBe(413);
+
+    const previewRes = await otherApp.request('/api/dashboards/import/preview', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify(exported.file),
+    });
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers.get('cache-control')).toBe('no-store');
+    const preview = await previewRes.json() as BoardFilePreview;
+    expect(preview.sources).toMatchObject([{ vendor: sampleVendor.id, state: 'new' }]);
+    const noneYet = await (await otherApp.request('/api/dashboards')).json() as { boards: unknown[] };
+    expect(noneYet.boards).toEqual([]);
+
+    const importRes = await otherApp.request('/api/dashboards/import', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify(exported.file),
+    });
+    expect(importRes.status).toBe(201);
+    expect(importRes.headers.get('cache-control')).toBe('no-store');
+    const imported = await importRes.json() as { id: string; name: string };
+    const view = await (await otherApp.request(`/api/dashboards/${imported.id}`)).json() as BoardView;
+    expect(view.widgets.every((entry) => !entry.allowed)).toBe(true);
+    expect(view.requests).toMatchObject([{ from: 'file', proposed: true, vendor: { id: sampleVendor.id } }]);
+  });
+
+  it('lists bundled examples and starts one with only the selected connections', async () => {
+    const listRes = await app.request('/api/dashboards/examples');
+    expect(listRes.status).toBe(200);
+    expect(listRes.headers.get('cache-control')).toBe('no-store');
+    const { examples } = await listRes.json() as { examples: BoardExample[] };
+    expect(examples.length).toBeGreaterThan(0);
+    const first = examples[0]!;
+    expect(first).toMatchObject({ id: expect.any(String), name: expect.any(String), about: expect.any(String) });
+    expect(Array.isArray(first.vendors)).toBe(true);
+    expect(Array.isArray(first.widgets)).toBe(true);
+
+    const badBody = await app.request(`/api/dashboards/examples/${first.id}/start`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ connections: 'bad' }),
+    });
+    expect(badBody.status).toBe(400);
+
+    const missingExample = await app.request('/api/dashboards/examples/nonexistent/start', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ connections: [] }),
+    });
+    expect(missingExample.status).toBe(404);
+
+    const missingConn = await app.request(`/api/dashboards/examples/${first.id}/start`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ connections: ['c-missing'] }),
+    });
+    expect(missingConn.status).toBe(404);
+
+    const startRes = await app.request(`/api/dashboards/examples/${first.id}/start`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ connections: [] }),
+    });
+    expect(startRes.status).toBe(201);
+    expect(startRes.headers.get('cache-control')).toBe('no-store');
+    const started = await startRes.json() as { id: string; name: string };
+    const view = await (await app.request(`/api/dashboards/${started.id}`)).json() as BoardView;
+    expect(view.widgets.length).toBe(first.widgets.length);
+    expect(view.widgets.every((entry) => !entry.allowed)).toBe(true);
+  });
+
+  it('rejects cross-origin and opaque-origin mutations on import and example start routes', async () => {
+    const guarded = new Hono();
+    registerGuards(guarded);
+    registerDashboardRoutes(guarded, async () => null, dashboards);
+
+    expect((await guarded.request('/api/dashboards/import', {
+      method: 'POST', headers: jsonHeaders('null'), body: JSON.stringify({}),
+    })).status).toBe(403);
+    expect((await guarded.request('/api/dashboards/import', {
+      method: 'POST', headers: jsonHeaders('https://attacker.example'), body: JSON.stringify({}),
+    })).status).toBe(403);
+    expect((await guarded.request('/api/dashboards/import/preview', {
+      method: 'POST', headers: jsonHeaders('null'), body: JSON.stringify({}),
+    })).status).toBe(403);
+    expect((await guarded.request('/api/dashboards/import/preview', {
+      method: 'POST', headers: jsonHeaders('https://attacker.example'), body: JSON.stringify({}),
+    })).status).toBe(403);
+    expect((await guarded.request('/api/dashboards/examples/x/start', {
+      method: 'POST', headers: jsonHeaders('https://attacker.example'), body: JSON.stringify({ connections: [] }),
+    })).status).toBe(403);
   });
 });

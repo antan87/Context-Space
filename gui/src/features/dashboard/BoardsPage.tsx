@@ -78,7 +78,7 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   const target = workspaces.find((workspace) => workspace.branchName === chat) ?? workspaces[0];
   const titleOf = (workspace: Feature) => workspaceTitle(workspace, customTitles[workspace.branchName]?.title);
 
-  useEffect(() => { answers.current.clear(); setPicked([]); setSaid(null); setError(''); setEditing(null); setConnecting(null); setRenaming(false); }, [current]);
+  useEffect(() => { answers.current.clear(); setPicked([]); setSaid(null); setError(''); setEditing(null); setReviewing(null); setFiles(null); setConnecting(null); setRenaming(false); }, [current]);
   const onData = useCallback((id: string, result: WidgetResult | undefined) => { if (result === undefined) answers.current.delete(id); else answers.current.set(id, result); }, []);
 
   const reload = () => Promise.all([client.invalidateQueries({ queryKey: ['boards'] }), client.invalidateQueries({ queryKey: ['board'] }), client.invalidateQueries({ queryKey: ['board-sources'] })]);
