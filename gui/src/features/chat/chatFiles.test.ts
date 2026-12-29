@@ -70,6 +70,22 @@ it('reads every way a reply writes the address of a file', () => {
   }
 });
 
+it('shows a picture a command made, once the agent looked at it and names it', () => {
+  const made = [user, step('a', [], 'execute'), step('b', ['/ws/out/chart.png', '/ws/other.png', '/ws/icon.svg'], 'read')];
+  const reply = (text: string): ConversationEntry => ({ kind: 'agent', text });
+  expect([...madeFiles([...made, reply('I created `chart.png`. The image is above; icon.svg is as it was.')], '/ws')]).toEqual([
+    [3, [{ path: 'out/chart.png', name: 'chart.png', kind: 'picture', entry: 3 }]],
+  ]);
+  // Looked at for its own work, part of another name, from an earlier turn, shown by the reply, or gone again.
+  for (const entries of [
+    made,
+    [...made, reply('Both look right: see my-chart.png and chart.png2')],
+    [...made, user, reply('chart.png is done')],
+    [...made, reply('Here is chart.png: ![Chart](out/chart.png)')],
+    [...made, step('c', ['/ws/out/chart.png'], 'delete'), reply('I removed chart.png')],
+  ]) expect(madeFiles(entries, '/ws').size).toBe(0);
+});
+
 it('leaves out files that were read, failed, deleted again or are outside the workspace', () => {
   const entries = [step('a', ['/ws/a.html'], 'read'), step('b', ['/ws/b.html'], 'edit', 'failed'), step('c', ['/other/c.html', '/ws/../d.html']),
     step('d', ['/ws/e.html']), step('e', ['/ws/e.html'], 'delete')];

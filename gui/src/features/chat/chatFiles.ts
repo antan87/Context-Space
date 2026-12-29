@@ -78,12 +78,22 @@ export function useFileUploads(workspaceId: string, onSaved: (draftKey: string, 
 }
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+/** A picture an agent looks at. An SVG is read as code. */
+const PHOTO = /\.(?:png|jpe?g|gif|webp)$/i;
 const PAGE = /\.html?$/i;
 const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Fenced and inline code: a picture written there is shown as code. */
 const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
 const LINKED = /(!?)\[[^\]]*\]\((?:<([^<>\n]+)>|((?:[^()<>\s]|\([^()\s]*\))+))/g;
 const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|html?|pdf|csv|docx|xlsx|pptx)$/i;
+
+/** Whether a text has this file name, and not only as a part of a longer one. */
+function names(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    if (!/[\w-]/.test(text[at - 1] ?? '') && !/[\w-]/.test(text[at + name.length] ?? '')) return true;
+  }
+  return false;
+}
 
 export interface MadeFile {
   path: string;
@@ -102,7 +112,8 @@ export interface MadeFile {
 /**
  * The pages, pictures and documents an agent wrote, under the last step of the turn that touched them. Code stays in the
  * step list, and so does Markdown in a repository or for the AI: a coding turn writes many. A picture or page that the reply
- * only links to (a screenshot a command saved) goes under the reply. Files outside the workspace cannot be opened, so they
+ * only links to (a screenshot a command saved) goes under the reply, and so does one the agent looked at and then names: a
+ * command made it, so no step says it was written. Files outside the workspace cannot be opened, so they
  * are left out, and so is a picture the reply shows itself.
  */
 export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: string, repos: readonly string[] = []): Map<number, MadeFile[]> {
@@ -117,6 +128,8 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
   const newestPage = new Map<string, MadeFile>();
   let turn = new Map<string, { entry: number; named?: true }>();
   let embedded = new Set<string>();
+  /** The pictures the agent looked at in this turn. */
+  let seen = new Set<string>();
   const finish = () => {
     for (const [path, { entry, named }] of turn) {
       if (embedded.has(path)) continue;
@@ -130,6 +143,7 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
     }
     turn = new Map();
     embedded = new Set();
+    seen = new Set();
   };
   entries.forEach((entry, index) => {
     if (entry.kind === 'user') finish();
@@ -145,9 +159,21 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
         }
       }
     }
+    if (entry.kind === 'agent') {
+      for (const path of seen) if (!turn.has(path) && names(entry.text, path.split('/').pop()!)) turn.set(path, { entry: index });
+    }
     if (entry.kind !== 'activity' || entry.status !== 'completed') return;
     if (entry.tool === 'delete' || entry.tool === 'move') {
-      for (const path of entry.paths) turn.delete(toWorkspaceRelative(path, workspaceRoot) ?? '');
+      for (const path of entry.paths) {
+        const relative = toWorkspaceRelative(path, workspaceRoot) ?? '';
+        turn.delete(relative);
+        seen.delete(relative);
+      }
+    } else if (entry.tool === 'read') {
+      for (const path of entry.paths) {
+        const relative = toWorkspaceRelative(path, workspaceRoot);
+        if (relative && PHOTO.test(relative)) seen.add(relative);
+      }
     } else if (entry.tool === 'edit') {
       for (const path of entry.paths) {
         const relative = toWorkspaceRelative(path, workspaceRoot);
