@@ -429,7 +429,7 @@ export async function dbPollToken(workspaceRoot: string, last: string | null | u
   const state = await read().catch(() => null);
   if (!state) return last ?? null;
   try {
-    const signature = `${state.revision}/${await exportDiskSignature(workspaceRoot)}`;
+    const signature = `${state.revision}/${await manifestSignature(workspaceRoot)}/${await exportDiskSignature(workspaceRoot)}`;
     if (lastExportScan.get(workspaceRoot) === signature) return state.token;
     const refreshed = await runDbWrite(workspaceRoot, { type: 'draft-refresh' });
     // Cache the pre-scan inputs even when draft-refresh returns false (archived workspaces),
