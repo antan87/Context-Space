@@ -89,7 +89,7 @@ export function WorkspaceHeader({ workspaceId, className, title, titleMark, bran
   return (
     <header className={cn("h-11 shrink-0 border-b border-border/40 bg-card/60 px-4 backdrop-blur-xs sm:px-6", className)}>
       <div className="flex h-full items-center gap-x-3">
-        <div className={cn("flex min-w-0 items-center gap-x-2.5 overflow-hidden", middle ? "max-w-[44%] shrink" : "flex-1")}>
+        <div className="flex min-w-0 flex-1 items-center gap-x-2.5 overflow-hidden">
           <h1 className="min-w-0 max-w-[40ch] shrink truncate text-base font-semibold tracking-tight text-foreground" title={title}>{title}</h1>
           {titleMark}
           {branchName && <button

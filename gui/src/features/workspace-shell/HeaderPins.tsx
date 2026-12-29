@@ -64,6 +64,7 @@ export function HeaderPins({
   onCiteInChat,
 }: HeaderPinsProps) {
   const pins = useWorkspacePins(workspaceId);
+  const hasPins = pins.length > 0;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [availableWidth, setAvailableWidth] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
@@ -80,7 +81,7 @@ export function HeaderPins({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [hasPins]);
 
   const servicesQuery = useWorkspaceServices(workspaceId);
   const services = useMemo(
@@ -171,7 +172,10 @@ export function HeaderPins({
       role="toolbar"
       aria-label="Pinned sessions and artifacts"
       data-header-pins=""
-      className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+      className={cn(
+        'hidden items-center gap-1 overflow-hidden sm:flex',
+        hasPins ? 'min-w-0 flex-1 justify-end' : 'shrink-0',
+      )}
     >
       {visiblePins.map((pin) => {
         const running = pin.kind === 'session' && runningUrls.has(pin.url);
