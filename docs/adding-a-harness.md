@@ -53,6 +53,24 @@ history harness without a reader fails the build. Return `AISession` records wit
 
 The Antigravity, Claude, Codex, Copilot and workspace readers still live in `session-finder.ts`.
 
+### Token counts on the Usage page
+
+The page at `/usage` has a row for every id in `HARNESS_IDS`. What a tool does not tell reads "Not reported", so a new one
+needs nothing there. To fill the row in:
+
+- **Tokens, sessions and models**: add one entry to `TOKEN_LOGS` in `src/core/sessions/token-logs.ts`. It says where the tool
+  keeps its logs and how one line counts. Fresh input never includes cached tokens, one request counts once however often the
+  log repeats it, and a number the log does not have is `null`, not 0.
+- **Plan**: nothing to do for a tool that answers `auth/status` over ACP. Only the active account's label is kept.
+- **Limits**: `accountQuota` in the tool's entry under `src/agent/acp/harnesses/`.
+
+- **Global skills**: `skills.globalRoots` in the registry. If the tool also has plugins, add how to find the ones that are
+  installed and on to `PLUGIN_SKILL_ROOTS` in `src/harnesses/plugin-skill-roots.ts`. Go by the tool's own records: its plugin
+  folder also holds caches and old versions.
+
+Its colour in the chart is `--series-<place in HARNESS_IDS>` in `gui/src/design/tokens.css`. A seventh tool is grey until it
+gets one.
+
 ## 3. MCP registration (only if `mcp: true`)
 
 Add one target to `TARGETS` in `src/core/app/agent-mcp.ts`: the config file, how to read the servers in it, and how to

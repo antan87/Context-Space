@@ -1,31 +1,20 @@
 import { useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Gauge, X } from 'lucide-react';
+import { ChevronRight, Gauge, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { AccountUsage } from '../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { usageHeadline } from '../features/chat/chatLimits.js';
 import { LimitRow } from '../features/chat/MemoryLimitsPopover.js';
 import { agoText } from '../features/plan/whatsNew.js';
-import { dashboardSessionFetch } from '../features/terminal/client.js';
-import { useClockTick } from '../lib/useClockTick.js';
+import { useAccountUsage } from '../features/usage/accountUsage.js';
 import { cn } from '../lib/utils.js';
 import { usageButton } from './usageButton.js';
 
-const usageKey = ['account-usage'];
-/** Opening the popup again this soon after a check shows those numbers instead of asking the agents once more. */
-const FRESH_MS = 30_000;
-
-async function request(path: string, method: 'GET' | 'POST', signal?: AbortSignal): Promise<AccountUsage[]> {
-  const response = await dashboardSessionFetch(path, { method, signal });
-  if (!response.ok) throw new Error('Could not check usage.');
-  return response.json();
-}
-
 function Account({ account, now }: { account: AccountUsage; now: number }) {
-  const { name, reported, limits, problem } = account;
+  const { name, plan, reported, limits, problem } = account;
   return (
     <section aria-label={`${name} usage`} className="space-y-2 border-t border-border pt-3">
-      <h3 className="text-xs font-semibold">{name}</h3>
+      <h3 className="text-xs font-semibold">{name}{plan && <span className="ml-2 font-normal text-muted-foreground">{plan}</span>}</h3>
       {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
       {limits?.windows.map((window, index) => (
         <LimitRow key={`${window.label}-${index}`} window={window} now={now} resetNote="Check again for new numbers." />
@@ -42,30 +31,17 @@ function Account({ account, now }: { account: AccountUsage; now: number }) {
 }
 
 /** Usage without a chat, in the top bar. The agents are asked for their limits only when this is opened. */
-export function UsageMenu() {
-  const client = useQueryClient();
+export function UsageMenu({ onNavigate }: { onNavigate: () => void }) {
   const headingRef = useRef<HTMLDivElement>(null);
-  const [checkedAt, setCheckedAt] = useState<number>();
-  const tick = useClockTick();
-  // Every minute, what is already known: the last check and the reports of open chats. This starts no agent.
-  const usage = useQuery({ queryKey: usageKey, queryFn: ({ signal }) => request('/api/usage', 'GET', signal), refetchInterval: 60_000, retry: false });
-  const check = useMutation({
-    mutationFn: () => request('/api/usage/check', 'POST'),
-    onSuccess: async (accounts) => {
-      // A read still on its way is older than this answer and must not replace it.
-      await client.cancelQueries({ queryKey: usageKey });
-      client.setQueryData(usageKey, accounts);
-      setCheckedAt(Date.now());
-    },
-  });
-  const accounts = usage.data ?? [];
-  const now = accounts.reduce((latest, account) => Math.max(latest, account.limits?.reportedAt ?? 0), Math.max(tick, checkedAt ?? 0));
+  const [open, setOpen] = useState(false);
+  const { accounts, now, checkedAt, checking, failed, check, checkIfOld } = useAccountUsage();
   const button = usageButton(accounts, now);
   const headline = usageHeadline(accounts, now);
 
   return (
-    <Popover onOpenChange={(open) => {
-      if (open && !check.isPending && (checkedAt === undefined || Date.now() - checkedAt > FRESH_MS)) check.mutate();
+    <Popover open={open} onOpenChange={(next) => {
+      setOpen(next);
+      if (next) checkIfOld();
     }}>
       <PopoverTrigger
         data-usage-button={button.tone}
@@ -92,17 +68,20 @@ export function UsageMenu() {
             </div>
           )}
           {accounts.map((account) => <Account key={account.agent} account={account} now={now} />)}
-          {!accounts.length && !check.isPending && !check.isError && (
+          {!accounts.length && !checking && !failed && (
             <p className="text-xs text-muted-foreground">No AI tools were found on this computer.</p>
           )}
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
             <p role="status">
-              {check.isPending ? 'Checking your limits…'
-                : check.isError ? 'Could not check usage.'
+              {checking ? 'Checking your limits…'
+                : failed ? 'Could not check usage.'
                   : checkedAt ? `Checked ${agoText(new Date(checkedAt).toISOString(), new Date(now))}` : ''}
             </p>
-            <Button size="sm" variant="ghost" disabled={check.isPending} onClick={() => check.mutate()}>Check again</Button>
+            <Button size="sm" variant="ghost" disabled={checking} onClick={check}>Check again</Button>
           </div>
+          <Link to="/usage" className="flex min-h-8 items-center justify-between rounded-md px-1 text-sm hover:bg-accent" onClick={() => { setOpen(false); onNavigate(); }}>
+            All accounts & usage <ChevronRight size={15} aria-hidden="true" className="text-muted-foreground" />
+          </Link>
         </div>
       </PopoverPopup>
     </Popover>

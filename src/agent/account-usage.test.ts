@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { AccountUsageReader, mergeLimits, type AccountUsageDeps } from './account-usage.js';
+import { AccountUsageReader, mergeLimits, planName, type AccountUsageDeps } from './account-usage.js';
 import { readClaudeQuota } from './acp/harnesses/claude.js';
 import type { ChatHarness } from './acp/types.js';
 import type { ConversationLimits } from './conversation-types.js';
@@ -14,7 +14,7 @@ const window = (label: string, usedPercent: number) => ({ label, usedPercent, re
 const limits = (reportedAt: number, ...windows: ReturnType<typeof window>[]): ConversationLimits =>
   ({ status: 'ok', resetsAt: null, windows, reportedAt });
 
-function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; needsSession?: boolean; answer?: () => Promise<unknown> } = {}) {
+function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; needsSession?: boolean; answer?: () => Promise<unknown>; authStatus?: () => Promise<unknown>; timeoutMs?: number } = {}) {
   const newSession = vi.fn(async () => ({ sessionId: 's' }));
   const prompt = vi.fn();
   const end = vi.fn();
@@ -27,14 +27,14 @@ function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; need
   const transport = vi.fn(() => ({
     process: { stdin: { end }, exitCode: 0 },
     connection: {
-      initialize: async () => ({ agentCapabilities: { quota: {} } }),
-      newSession, prompt, quotaStatus: answer,
+      initialize: async () => ({ agentCapabilities: { quota: {}, ...(options.authStatus ? { auth: { status: {} } } : {}) } }),
+      newSession, prompt, quotaStatus: answer, authStatus: options.authStatus,
       closed: new Promise<void>(() => {}),
     },
   })) as unknown as NonNullable<AccountUsageDeps['transport']>;
   const reports: { agent: string; limits: ConversationLimits }[] = [];
   const reader = new AccountUsageReader({
-    cwd: () => join(root, 'usage'), chatReports: () => reports, harnesses: { claude: harness }, transport, timeoutMs: 50, now: () => 1_000,
+    cwd: () => join(root, 'usage'), chatReports: () => reports, harnesses: { claude: harness }, transport, timeoutMs: options.timeoutMs ?? 50, now: () => 1_000,
   });
   return { reader, reports, transport, newSession, prompt, end, answer };
 }
@@ -46,7 +46,7 @@ describe('AccountUsageReader', () => {
     expect(transport).not.toHaveBeenCalled();
 
     const [claude] = await reader.refresh();
-    expect(claude).toEqual({ agent: 'claude', name: 'Claude', reported: true, limits: limits(1_000, window('Weekly limit', 40)) });
+    expect(claude).toEqual({ agent: 'claude', name: 'Claude', reported: true, checkedAt: 1_000, limits: limits(1_000, window('Weekly limit', 40)) });
     expect(newSession).toHaveBeenCalledWith({ cwd: join(root, 'usage'), mcpServers: [] });
     expect(prompt).not.toHaveBeenCalled();
     expect(end).toHaveBeenCalled();
@@ -125,6 +125,7 @@ describe('AccountUsageReader', () => {
       agent: 'antigravity',
       name: 'Antigravity',
       reported: true,
+      checkedAt: 2_000,
       limits: { status: 'ok', resetsAt: null, windows: [window('Five-hour Gemini limit', 12)], reportedAt: 2_000 },
     });
 
@@ -137,6 +138,40 @@ describe('AccountUsageReader', () => {
     const [third] = await reader.refresh();
     expect(third?.problem).toBeUndefined();
     expect(third?.limits).toEqual({ status: 'ok', resetsAt: null, windows: [] });
+  });
+});
+
+describe('the plan', () => {
+  const account = { label: 'ChatGPT Plus', active: true, email: 'someone@example.com', organization: 'Secret Org' };
+
+  it('is what the tool calls it, waits for a tool that has just started, and carries nothing else of the account', async () => {
+    const authStatus = vi.fn().mockResolvedValueOnce({ state: 'unknown' }).mockResolvedValue({ state: 'authenticated', accounts: [account] });
+    const got = await setup({ authStatus, timeoutMs: 5_000 }).reader.refresh();
+    expect(got[0]!.plan).toBe('ChatGPT Plus');
+    expect(authStatus).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(got)).not.toMatch(/example\.com|Secret Org/);
+  });
+
+  it('is left out when the tool cannot tell, and never costs the limits', async () => {
+    for (const authStatus of [undefined, async () => { throw new Error('no'); }, () => new Promise<never>(() => {})]) {
+      const [claude] = await setup({ authStatus, timeoutMs: 5_000 }).reader.refresh();
+      expect(claude).not.toHaveProperty('plan');
+      expect(claude!.limits?.windows).toHaveLength(1);
+    }
+  });
+
+  it('stays, with the time it was read, when a later check fails', async () => {
+    let fail = false;
+    const { reader } = setup({ authStatus: async () => ({ state: 'authenticated', accounts: [account] }), answer: async () => { if (fail) throw new Error('no'); return { pools: [] }; } });
+    await reader.refresh();
+    fail = true;
+    expect((await reader.refresh())[0]).toMatchObject({ plan: 'ChatGPT Plus', checkedAt: 1_000, problem: expect.any(String) });
+  });
+
+  it('is never an email address', () => {
+    expect(planName({ state: 'authenticated', accounts: [{ label: 'someone@example.com' }] })).toBeUndefined();
+    expect(planName({ state: 'unauthenticated' })).toBeUndefined();
+    expect(planName({ state: 'authenticated', accounts: [{ label: 'Old' }, { label: 'Claude Pro', active: true }] })).toBe('Claude Pro');
   });
 });
 

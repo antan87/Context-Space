@@ -59,6 +59,8 @@ import { registerServiceRoutes } from './http/service-routes.js';
 import { registerSessionRoutes } from './http/session-routes.js';
 import { registerStreamRoutes } from './http/stream-routes.js';
 import { registerUpdateRoutes } from './http/update-routes.js';
+import { TokenUsageReader } from './core/sessions/token-usage.js';
+import { readGlobalSkills } from './core/skills/global-skills.js';
 import { registerUsageRoutes } from './http/usage-routes.js';
 import { registerViewRoutes } from './http/view-routes.js';
 import { registerWorkGuidanceRoutes } from './http/work-guidance-routes.js';
@@ -145,7 +147,7 @@ registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
 registerUsageRoutes(app, new AccountUsageReader({
   cwd: () => path.join(getConfigDir(), 'usage'),
   chatReports: () => conversations.reportedLimits(),
-}));
+}), { tokens: new TokenUsageReader(), skills: () => readGlobalSkills() });
 registerLifecycleRoutes(app);
 registerScreenRoutes(app);
 registerStreamRoutes(app);

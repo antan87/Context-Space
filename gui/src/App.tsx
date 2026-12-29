@@ -50,6 +50,7 @@ const SettingsPage = page(() => import('./pages/SettingsPage.js').then((m) => m.
 const SkillsPage = page(() => import('./pages/SkillsPage.js').then((m) => m.SkillsPage));
 const AgentsPage = page(() => import('./pages/AgentsPage.js').then((m) => m.AgentsPage));
 const WorkroomsPage = page(() => import('./pages/WorkroomsPage.js').then((m) => m.WorkroomsPage));
+const UsagePage = page(() => import('./pages/UsagePage.js').then((m) => m.UsagePage));
 const StartWorkPage = page(() => import('./pages/StartWorkPage.js').then((m) => m.StartWorkPage));
 // The design page: every piece and card in each state. Hidden: nothing links to it.
 const DesignPage = page(() => import('./pages/DesignPage.js').then((m) => m.DesignPage));
@@ -81,7 +82,7 @@ function AppInner() {
   const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
   const title = namedWorkspace
     ? `${workspaceTitle(namedWorkspace, customTitles[namedWorkspace.branchName]?.title)} · ${BRAND_NAME}`
-    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
+    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname === '/usage' ? `AI accounts & usage · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspaces);
@@ -257,6 +258,7 @@ function AppInner() {
             <Route path="/agents" element={agentsPage} />
             <Route path="/workrooms" element={workroomsPage} />
             <Route path="/settings" element={settingsPage} />
+            <Route path="/usage" element={<UsagePage />} />
             <Route path="/design" element={<DesignPage />} />
             <Route path="/workflows" element={strategiesPage} />
             <Route path="/strategies" element={strategiesPage} />

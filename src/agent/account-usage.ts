@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
-import type { AcpTransportFactory } from './acp/connection.js';
+import type { AuthStatusResponse, InitializeResponse } from '@agentclientprotocol/sdk/unstable';
+import { withTimeout, type AcpConnection, type AcpTransportFactory } from './acp/connection.js';
 import { inspectAgent } from './acp/inspect.js';
 import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import type { ChatHarness } from './acp/types.js';
@@ -24,7 +25,33 @@ export interface AccountUsageDeps {
   now?: () => number;
 }
 
-type Read = { limits?: ConversationLimits; problem?: string; installed: boolean };
+type Read = { limits?: ConversationLimits; plan?: string; checkedAt?: number; problem?: string; installed: boolean };
+
+/** An agent that has just started may not know its account yet. It gets this long, and the limits wait no longer for it. */
+const PLAN_TIMEOUT_MS = 3_000;
+const PLAN_WAIT_MS = 250;
+
+/** The active account's own label, such as "ChatGPT Plus". The answer also holds an email and an organisation: they stay here. */
+export function planName(status: AuthStatusResponse): string | undefined {
+  const accounts = Array.isArray(status?.accounts) ? status.accounts : [];
+  const label = (accounts.find((account) => account.active) ?? accounts[0])?.label;
+  const name = typeof label === 'string' ? label.trim() : '';
+  return name && name.length <= 60 && !name.includes('@') ? name : undefined;
+}
+
+/** Undefined when the agent cannot tell. A plan that cannot be read never costs the limits. */
+async function readPlan(connection: AcpConnection, initialized: InitializeResponse): Promise<string | undefined> {
+  if (!initialized.agentCapabilities?.auth?.status || !connection.authStatus) return undefined;
+  const deadline = Date.now() + PLAN_TIMEOUT_MS;
+  try {
+    while (Date.now() < deadline) {
+      const status = await withTimeout(connection.authStatus(), deadline - Date.now(), 'Reading the plan');
+      if (status.state !== 'unknown') return planName(status);
+      await new Promise((resolve) => setTimeout(resolve, PLAN_WAIT_MS));
+    }
+  } catch { /* It could not tell. */ }
+  return undefined;
+}
 
 /**
  * One account's windows from every report of it, oldest first, so that a newer report of a window wins. A chat's
@@ -66,6 +93,8 @@ export class AccountUsageReader {
         agent, name: harness.name,
         reported: harness.accountQuota !== undefined || reportsLimits(agent),
         limits,
+        ...(read?.plan ? { plan: read.plan } : {}),
+        ...(read?.checkedAt === undefined ? {} : { checkedAt: read.checkedAt }),
         ...(read?.problem ? { problem: read.problem } : {}),
       }];
     });
@@ -76,8 +105,8 @@ export class AccountUsageReader {
     this.running ??= Promise.all(this.harnesses.map(async ([agent, harness]) => {
       const read = await this.read(agent, harness);
       // A failed check keeps the numbers of the last good one, beside the reason.
-      const kept = this.last.get(agent)?.limits;
-      this.last.set(agent, !read.limits && read.problem && kept ? { ...read, limits: kept } : read);
+      const kept = this.last.get(agent);
+      this.last.set(agent, read.problem && kept ? { ...read, limits: read.limits ?? kept.limits, plan: kept.plan, checkedAt: kept.checkedAt } : read);
     })).then(() => this.snapshot()).finally(() => { this.running = null; });
     return this.running;
   }
@@ -96,21 +125,31 @@ export class AccountUsageReader {
         mkdirSync(cwd, { recursive: true });
         const result = await quota.read(found.launch, { cwd, timeoutMs: this.deps.timeoutMs ?? READ_TIMEOUT_MS });
         if (!result.ok) return { installed: true, problem: result.problem };
-        return {
-          installed: true,
-          limits: result.limits
-            ? { ...result.limits, reportedAt: (this.deps.now ?? Date.now)() }
-            : { status: 'ok', resetsAt: null, windows: [] },
-        };
+        return this.answered(result.limits);
       }
-      const limits = await inspectAgent(agent, found.launch, cwd, async (connection, initialized) => {
-        if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return undefined;
-        if (quota.needsSession) await connection.newSession({ cwd, mcpServers: [] });
-        return quota.read(await connection.quotaStatus());
+      const { limits, plan } = await inspectAgent(agent, found.launch, cwd, async (connection, initialized) => {
+        // The plan is asked for beside the limits, so that waiting for it takes no extra time.
+        const [limits, plan] = await Promise.all([
+          (async () => {
+            if (!initialized.agentCapabilities?.quota || !connection.quotaStatus) return undefined;
+            if (quota.needsSession) await connection.newSession({ cwd, mcpServers: [] });
+            return quota.read(await connection.quotaStatus());
+          })(),
+          readPlan(connection, initialized),
+        ]);
+        return { limits, plan };
       }, this.deps);
-      return { installed: true, limits: limits ? { ...limits, reportedAt: (this.deps.now ?? Date.now)() } : { status: 'ok', resetsAt: null, windows: [] } };
+      return this.answered(limits, plan);
     } catch {
       return { installed: true, problem: `Could not read ${harness.name}'s usage. Check again in a moment.` };
     }
+  }
+
+  private answered(limits: ConversationLimits | undefined, plan?: string): Read {
+    const checkedAt = (this.deps.now ?? Date.now)();
+    return {
+      installed: true, checkedAt, ...(plan ? { plan } : {}),
+      limits: limits ? { ...limits, reportedAt: checkedAt } : { status: 'ok', resetsAt: null, windows: [] },
+    };
   }
 }
