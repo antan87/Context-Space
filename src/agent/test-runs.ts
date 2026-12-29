@@ -4,6 +4,7 @@
  *
  * Both are read from what is there already, the command and what it wrote. When that is not clear, nothing is said.
  */
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestCounts } from './conversation-types.js';
@@ -14,9 +15,9 @@ const SAME_TESTS = /^(?:--(?:max-?workers|workers|reporter|output|silent|color|n
 const TAKES_VALUE = /^(?:--(?:max-?workers|workers|reporter|output)|-j)$/i;
 /** What only moves around or looks at the output, and takes no time worth telling. */
 const QUICK = new Set([
-  'cd', 'echo', 'printf', 'tail', 'head', 'grep', 'rg', 'cat', 'ls', 'sed', 'awk', 'tee', 'wc', 'sort', 'uniq', 'cut', 'tr', 'jq', 'find', 'diff',
+  'echo', 'printf', 'tail', 'head', 'grep', 'rg', 'cat', 'ls', 'sed', 'awk', 'tee', 'wc', 'sort', 'uniq', 'cut', 'tr', 'jq', 'find', 'diff',
   'mkdir', 'rm', 'cp', 'mv', 'ln', 'touch', 'chmod', 'mktemp', 'date', 'pwd', 'git', 'gh', 'python', 'python3', 'ps', 'pgrep', 'pkill', 'ss', 'free', 'uptime', 'nproc',
-  'true', 'false', 'export', 'set', 'unset', 'local', 'trap', 'test', '[', '[[', 'for', 'while', 'until', 'if', 'elif', 'case', 'esac', 'done', 'fi', '}', 'wait', 'exit', 'return', 'break', 'continue', 'function',
+  'true', 'false', 'set', 'unset', 'local', 'trap', 'test', '[', '[[', 'for', 'while', 'until', 'if', 'elif', 'case', 'esac', 'done', 'fi', '}', 'wait', 'exit', 'return', 'break', 'continue', 'function',
 ]);
 const SCRIPT_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 
@@ -32,15 +33,19 @@ function commandParts(command: string): string[][] {
   return parts;
 }
 
-/** Without what stands before the program itself: `CI=1 timeout 60 npx vitest` runs vitest. */
-function program(words: string[]): string[] {
-  let rest = words;
+/** The program with its words, without what stands before it: `CI=1 timeout 60 npx vitest` runs vitest. The variables it sets are apart. */
+function program(words: string[]): { variables: string[]; run: string[] } {
+  const variables: string[] = [];
+  let run = words;
   for (;;) {
-    const [first = '', second = ''] = rest;
-    if (/^\w+=/.test(first) || ['do', 'then', 'else', '{', '!', 'time', 'command', 'env', 'npx', 'bunx', 'exec', 'nohup'].includes(first)) rest = rest.slice(1);
-    else if (first === '-u' || first === 'timeout') rest = rest.slice(2);
-    else if (/^python3?$/.test(first) && second === '-m') rest = rest.slice(2);
-    else return rest;
+    const [first = '', second = ''] = run;
+    if (/^\w+=/.test(first)) {
+      variables.push(first);
+      run = run.slice(1);
+    } else if (['do', 'then', 'else', '{', '!', 'time', 'command', 'env', 'export', 'npx', 'bunx', 'exec', 'nohup'].includes(first)) run = run.slice(1);
+    else if (first === '-u' || first === 'timeout') run = run.slice(2);
+    else if (/^python3?$/.test(first) && second === '-m') run = run.slice(2);
+    else return { variables, run };
   }
 }
 
@@ -54,80 +59,108 @@ function runsTests([name = '', ...words]: string[]): boolean {
   switch (name) {
     case 'vitest': return !words.some((word) => ['--version', '--help', 'list'].includes(word));
     case 'playwright': return first === 'test' && !words.includes('--list');
-    case 'jest': case 'pytest': return !words.some((word) => ['--version', '--help'].includes(word));
+    case 'jest': case 'pytest': return !words.some((word) => ['--version', '--help', '--listTests', '--collect-only', '--co'].includes(word));
     case 'node': return words.includes('--test');
-    case 'cargo': case 'go': return first === 'test';
+    case 'cargo': return first === 'test' && !words.some((word) => ['--no-run', '--list', '--help'].includes(word));
+    case 'go': return first === 'test' && !words.some((word) => /^--?(?:c|list)(?:=|$)/.test(word));
     default: return false;
   }
 }
 
 /** Says which tests a command runs, the same for every run of them; undefined when it runs none. */
 export function testCommand(command: string): string | undefined {
-  const parts = commandParts(command).map(program).filter((words) => words.length > 0);
-  if (!parts.some(runsTests)) return undefined;
-  const folder = parts.filter(([name]) => name === 'cd').at(-1)?.[1]?.split(/[\\/]/).filter(Boolean).at(-1);
-  // What else it does takes its time too, so a build before the tests makes it another run.
-  const work = parts.filter(([name]) => !QUICK.has(name!)).map((words) => words
-    .filter((word, index) => !SAME_TESTS.test(word) && !TAKES_VALUE.test(words[index - 1] ?? '')).join(' '));
-  return [...(folder ? [`in ${folder}`] : []), ...work].join(' && ').slice(0, 500);
+  const parts = commandParts(command).map(program);
+  const lastTests = parts.map(({ run }) => runsTests(run)).lastIndexOf(true);
+  if (lastTests < 0) return undefined;
+  return parts.flatMap(({ variables, run }, index) => {
+    const [name = ''] = run;
+    // Where it goes and what it sets can make them other tests, but not once they have run.
+    if (name === 'cd' || !name) return index < lastTests ? [[...variables, ...run].join(' ')] : [];
+    // What else it does takes its time too, so a build before the tests makes it another run.
+    if (QUICK.has(name)) return [];
+    return [[...variables, ...run.filter((word, at) => !SAME_TESTS.test(word) && !TAKES_VALUE.test(run[at - 1] ?? ''))].join(' ')];
+  }).filter(Boolean).join(' && ');
 }
 
 const WORDS = '(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?)';
+const PYTEST = new RegExp(`^(?:=+ )?(?:\\d+ ${WORDS}(?:, )?)+ in [\\d.]+s`);
 const count = (text: string, word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(text)?.[1] ?? 0);
 
 /** How the tests came out, by the summaries their programs write; several are added up. */
 export function testCounts(output: string): TestCounts | undefined {
   let passed = 0;
   let failed = 0;
+  let unclear = false;
   const seen = new Set<string>();
+  // The same summary again is the same run told twice, or run twice. Adding it up would say too much.
+  const add = (summary: string, ok: number, bad: number, canRepeat = false) => {
+    if (!ok && !bad) return;
+    if (seen.has(summary) && !canRepeat) unclear = true;
+    seen.add(summary);
+    passed += ok;
+    failed += bad;
+  };
+  // Node tells a run over several lines, which only together say whether it is another one.
+  let node = new Map<string, string>();
+  const endNode = () => {
+    add([...node].join('\n'), Number(node.get('pass') ?? 0), Number(node.get('fail') ?? 0));
+    node = new Map();
+  };
+  // Playwright tells what failed on a line without a time, before the line with what passed, if anything did.
+  let failedAlone = '';
   for (const line of output.split('\n')) {
-    const vitestOrJest = /^\s*Tests:?\s+(?:\d+ \w+(?:,| \|)? ?)+/.test(line);
-    const playwright = /^\s{2,}\d+ (?:passed|failed)(?: \([\d.]+(?:ms|s|m|h)\))?\s*$/.test(line);
-    const pytest = new RegExp(`^(?:=+ )?(?:\\d+ ${WORDS}(?:, )?)+ in [\\d.]+s`).test(line);
-    const node = /^(?:#|ℹ) (pass|fail) (\d+)\s*$/.exec(line);
-    const cargo = /^test result: \w+\. \d+ passed; \d+ failed;/.test(line);
-    if (node) {
-      if (node[1] === 'pass') passed += Number(node[2]);
-      else failed += Number(node[2]);
+    const [, nodeName, nodeCount] = /^(?:#|ℹ) (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) ([\d.]+)\s*$/.exec(line) ?? [];
+    if (!nodeName || node.has(nodeName)) endNode();
+    if (nodeName) {
+      node.set(nodeName, nodeCount!);
       continue;
     }
-    if (!vitestOrJest && !playwright && !pytest && !cargo) continue;
-    // The same summary again is the same run told twice, or run twice. Adding it up would say too much.
-    if (!cargo && count(line, 'passed')) {
-      if (seen.has(line)) return undefined;
-      seen.add(line);
-    }
-    passed += count(line, 'passed');
-    failed += count(line, 'failed') + (pytest ? count(line, 'errors?') : 0);
+    const ok = count(line, 'passed');
+    const bad = count(line, 'failed');
+    if (/^\s{2,}\d+ (?:passed|failed)(?: \([\d.]+(?:ms|s|m|h)\))?\s*$/.test(line)) {
+      add(line, ok, bad, bad > 0 && line !== failedAlone);
+      failedAlone = bad ? line : '';
+    } else if (/^\s*Tests:?\s+(?:\d+ \w+(?:,| \|)? ?)+/.test(line)) add(line, ok, bad);
+    else if (PYTEST.test(line)) add(line, ok, bad + count(line, 'errors?'));
+    // Cargo tells every part of one run on its own, and small ones look the same.
+    else if (/^test result: \w+\. \d+ passed; \d+ failed;/.test(line)) add(line, ok, bad, true);
   }
-  return passed || failed ? { passed, failed } : undefined;
+  endNode();
+  return !unclear && (passed || failed) ? { passed, failed } : undefined;
 }
 
 const MAX_TIMES = 200;
+/** A command can be long and can have a password in it, so only its hash is kept. */
+const keyOf = (command: string) => createHash('sha256').update(command).digest('hex');
+
+interface Time { seconds: number; endedAt: number }
 
 /** How long each run of tests took the last time, per workspace. Kept with the output of its chats, and gone with it. */
 export class TestTimes {
-  private readonly known = new Map<string, Map<string, number>>();
+  private readonly known = new Map<string, Map<string, Time>>();
 
   constructor(private readonly folder: (cwd: string) => string | undefined) {}
 
   last(cwd: string, command: string): number | undefined {
-    return this.of(cwd).get(command);
+    return this.of(cwd).get(keyOf(command))?.seconds;
   }
 
-  took(cwd: string, command: string, seconds: number): void {
+  /** A run ended. What it wrote can come late, so one that ended before the last known one changes nothing. */
+  took(cwd: string, command: string, seconds: number, endedAt: number): void {
     const times = this.of(cwd);
-    if (times.get(command) === seconds) return;
+    const key = keyOf(command);
+    const known = times.get(key);
+    if (known && (known.endedAt > endedAt || (known.endedAt === endedAt && known.seconds === seconds))) return;
     // The newest are at the end, so the oldest go first.
-    times.delete(command);
-    times.set(command, seconds);
+    times.delete(key);
+    times.set(key, { seconds, endedAt });
     for (const oldest of [...times.keys()].slice(0, Math.max(0, times.size - MAX_TIMES))) times.delete(oldest);
     const folder = this.folder(cwd);
     if (!folder) return;
     try {
       const file = join(folder, 'test-times.json');
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      writeFileSync(`${file}.tmp`, JSON.stringify([...times]), { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, JSON.stringify([...times].map(([hash, time]) => [hash, time.seconds, time.endedAt])), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch {
       // Only the next start does not know it: a full disk must not stop the agent.
@@ -138,7 +171,7 @@ export class TestTimes {
     this.known.delete(cwd);
   }
 
-  private of(cwd: string): Map<string, number> {
+  private of(cwd: string): Map<string, Time> {
     let times = this.known.get(cwd);
     if (!times) {
       times = new Map(this.saved(cwd));
@@ -147,13 +180,17 @@ export class TestTimes {
     return times;
   }
 
-  private saved(cwd: string): [string, number][] {
+  private saved(cwd: string): [string, Time][] {
     const folder = this.folder(cwd);
     if (!folder) return [];
     try {
       const saved: unknown = JSON.parse(readFileSync(join(folder, 'test-times.json'), 'utf8'));
-      return Array.isArray(saved) ? saved.filter((item): item is [string, number] =>
-        Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'number' && Number.isFinite(item[1])) : [];
+      if (!Array.isArray(saved)) return [];
+      return saved.flatMap((item: unknown): [string, Time][] => {
+        const [hash, seconds, endedAt] = Array.isArray(item) ? item as unknown[] : [];
+        return typeof hash === 'string' && Number.isFinite(seconds) && Number.isFinite(endedAt)
+          ? [[hash, { seconds: seconds as number, endedAt: endedAt as number }]] : [];
+      });
     } catch {
       return [];
     }

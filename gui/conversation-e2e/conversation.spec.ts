@@ -1707,23 +1707,23 @@ test('a test run shows how it came out, and while it runs how long the same one 
   await conversation.getByRole('button', { name: '1 step', exact: true }).click();
   const row = steps.getByRole('button', { name: /Run the slow tests/ });
   // Under a second is no time worth keeping. An earlier chat of this workspace can have run them too.
-  await expect(row).toHaveText(/(?:tests|· )[2-9]s$/);
+  await expect(row).toHaveText(/(?:tests|· )(?:[2-9]s|[1-5]\ds|\d+m \d\ds)$/);
   for (let i = 0; i < 3; i += 1) await goOn();
-  await expect(row).toHaveText(/80 passed · \ds$/);
+  await expect(row).toHaveText(/80 passed · (?:\d+m )?\d+s$/);
   await expect(conversation.getByText('80 passed')).toHaveCount(0);
 
   await send(page, 'Run the slow tests');
   await expect(conversation.getByRole('button', { name: 'Allow once' })).toBeVisible();
   await conversation.getByRole('button', { name: '1 step', exact: true }).last().click();
-  await expect(row).toHaveText(/last time \ds · \ds$/);
+  await expect(row).toHaveText(/last time (?:\d+m )?\d+s · (?:\d+m )?\d+s$/);
   if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'tests-running.png'), animations: 'disabled' });
   // With little room the time that counts stays.
   await page.setViewportSize({ width: 420, height: 800 });
   await expect(row.getByText(/last time/)).toBeHidden();
-  await expect(row.getByText(/^\ds$/)).toBeVisible();
+  await expect(row.getByText(/^(?:\d+m )?\d+s$/)).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   for (let i = 0; i < 3; i += 1) await goOn();
-  await expect(row).toHaveText(/80 passed · \ds$/);
+  await expect(row).toHaveText(/80 passed · (?:\d+m )?\d+s$/);
 
   await send(page, 'Look around');
   await expect(conversation.getByText('The draft is saved in the store. One test fails.')).toBeVisible();

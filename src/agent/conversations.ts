@@ -943,7 +943,7 @@ export class Conversations {
         cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
         save: () => this.tryWriteRoomRecord(cwd, room),
         writeOutput: (entryId, text, replaces) => this.outputs.write(cwd, entryId, text, replaces),
-        readOutput: (entryId) => this.outputs.read(cwd, entryId)?.text,
+        readOutput: (entryId) => this.outputs.read(cwd, entryId),
         testTimes: this.testTimes,
         learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });
