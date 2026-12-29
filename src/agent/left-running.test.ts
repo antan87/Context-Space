@@ -194,6 +194,8 @@ describe('commands an agent leaves running', () => {
       fail();
       await expect(changed).rejects.toThrow();
       expect(conversations.get(cwd, room)!.status).toBe('ready');
+      // Only the chat was told that the connection broke: the process still runs, and Windows keeps its folder until it ends.
+      await adapter.stop();
     });
 
     it('a mode chosen during the turn is set after both are over', async () => {
