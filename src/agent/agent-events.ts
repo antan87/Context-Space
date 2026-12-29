@@ -17,7 +17,7 @@ import { classifyConversationCommands } from './conversation-commands.js';
 import { formatAuthorLabel, stripContextSpaceEnvelopes } from './conversation-room-relay.js';
 import { isLeftRunning, joinFiles } from './conversation-types.js';
 import type {
-  ConversationEntry, ConversationFile, ConversationLimits, ConversationMcpProblem, ConversationModel,
+  ConversationActivity, ConversationEntry, ConversationFile, ConversationLimits, ConversationMcpProblem, ConversationModel,
   ConversationPermission, ConversationQuestion, ConversationSignIn, RoomEntryMeta,
 } from './conversation-types.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
@@ -26,6 +26,7 @@ import {
 } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession } from './conversation-room.js';
 import { stepTimes } from './step-clock.js';
+import { testCommand, testCounts, type TestTimes } from './test-runs.js';
 import { TRY_AGAIN_MS } from './usage-limits.js';
 
 const TELL_OUTPUT_EVERY_MS = 500;
@@ -47,6 +48,9 @@ export interface AgentInRoom {
   save: () => void;
   /** Keeps what a step wrote. */
   writeOutput: (entryId: string, text: string, replaces: boolean) => void;
+  /** What a step wrote so far, as text to read. */
+  readOutput: (entryId: string) => string | undefined;
+  testTimes: TestTimes;
   /** The agent named its models and efforts. */
   learnedConfig: () => void;
 }
@@ -55,16 +59,42 @@ function filesOf(entry: ConversationEntry | undefined): ConversationFile[] | und
   return entry?.kind === 'activity' ? entry.files : undefined;
 }
 
-function outputOf(entry: ConversationEntry | undefined): { output?: number } {
-  return entry?.kind === 'activity' && entry.output ? { output: entry.output } : {};
+function outputOf(entry: ConversationEntry | undefined): Pick<ConversationActivity, 'output' | 'tests' | 'lastSeconds'> {
+  if (entry?.kind !== 'activity') return {};
+  const { output, tests, lastSeconds } = entry;
+  return { ...(output ? { output } : {}), ...(tests ? { tests } : {}), ...(lastSeconds ? { lastSeconds } : {}) };
+}
+
+/** Says of a command that runs tests how long they took before, and once it is over how they came out. Output can come after the end. */
+function noteTests({ cwd, room, readOutput, testTimes }: AgentInRoom, entryId: string): void {
+  const entry = room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)];
+  if (entry?.kind !== 'activity' || entry.tool !== 'execute') return;
+  const command = testCommand(entry.title);
+  if (!command) return;
+  if (entry.status === 'pending' || entry.status === 'in_progress') {
+    const last = testTimes.last(cwd, command);
+    if (last) entry.lastSeconds = last;
+    return;
+  }
+  delete entry.lastSeconds;
+  if (entry.status === 'stopped') return;
+  const tests = entry.output ? testCounts(readOutput(entryId) ?? '') : undefined;
+  if (tests) entry.tests = tests;
+  else delete entry.tests;
+  // One that broke before any test ran says nothing about how long they take.
+  if (entry.startedAt === undefined || entry.endedAt === undefined || (entry.status === 'failed' && !tests)) return;
+  const seconds = Math.round((entry.endedAt - entry.startedAt) / 1000);
+  if (seconds > 0) testTimes.took(cwd, command, seconds);
 }
 
 /** Keeps what a step wrote, and marks the step as having more to read. False when the chat has no such step. */
-function takeOutput({ room, writeOutput }: AgentInRoom, entryId: string | undefined, { text, replaces }: AcpStepOutput): boolean {
+function takeOutput(agent: AgentInRoom, entryId: string | undefined, { text, replaces }: AcpStepOutput): boolean {
+  const { room, writeOutput } = agent;
   const entry = entryId ? room.entries[room.entryMeta.findIndex((meta) => meta.entryId === entryId)] : undefined;
   if (entry?.kind !== 'activity') return false;
   writeOutput(entryId!, text, replaces);
   entry.output = (entry.output ?? 0) + 1;
+  if (entry.status === 'completed' || entry.status === 'failed') noteTests(agent, entryId!);
   return true;
 }
 
@@ -407,6 +437,7 @@ function listenForReplies(agent: AgentInRoom): void {
       activities.set(id, meta.entryId);
       steps.set(id, meta.entryId);
     }
+    noteTests(agent, activities.get(id)!);
     if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) noteChangedFiles(cwd, room, participant, paths);
     changed();
   });
@@ -432,6 +463,7 @@ function listenForReplies(agent: AgentInRoom): void {
     if (!participant.canReceive || !entry || !isLeftRunning(entry)) return;
     entry.status = status;
     entry.endedAt = Date.now();
+    noteTests(agent, entryId!);
     agent.save();
     changed();
   });
@@ -497,6 +529,7 @@ function listenForHistory(agent: AgentInRoom): void {
         );
         replayed.set(id, meta.entryId);
       }
+      noteTests(agent, replayed.get(id)!);
     } else {
       const text = 'text' in entry ? entry.text : '';
       const pictures = 'picture' in entry ? savePictures(agent, [entry.picture]) : [];

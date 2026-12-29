@@ -1057,6 +1057,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await write(41, 60);
         await goOn();
         await write(61, 80);
+        await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'slow-test', _meta: { terminal_output_delta: { terminal_id: 'slow-test', data: '\nTests  80 passed (80)\n' } } });
         await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'slow-test', status: 'completed' });
         await reply(client, 'All 80 tests pass.');
         return { stopReason: 'end_turn' };

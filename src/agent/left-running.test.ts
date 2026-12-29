@@ -240,6 +240,52 @@ describe('commands an agent leaves running', () => {
     await vi.waitFor(() => expect(ended()).toBe(1), { timeout: 10_000 });
   }, 30_000);
 
+  it('say how their tests came out and how long the same ones took before, also when the output comes last', async () => {
+    const room = conversations.start(cwd, 'claude', null);
+    await ready();
+    const adapter = adapters[0]!;
+    const now = vi.spyOn(Date, 'now');
+    const at = (seconds: number) => now.mockReturnValue(1_800_000_000_000 + seconds * 1000);
+    const run = { title: 'npx vitest run a 2>&1 | tail -5', paths: [], kind: 'execute' as const };
+    const results = 'Tests  1 failed | 11 passed (12)';
+    at(0);
+    adapter.emit('own_turn_started');
+    adapter.emit('activity', { ...run, id: 'first', status: 'in_progress' });
+    expect(command('first').lastSeconds).toBeUndefined();
+    at(75);
+    // Handed on to another program, a failed run ends well.
+    adapter.emit('activity', { ...run, id: 'first', status: 'completed' });
+    adapter.emit('step_output', { id: 'first', text: results, replaces: true });
+    expect(command('first')).toMatchObject({ status: 'completed', tests: { passed: 11, failed: 1 } });
+
+    adapter.emit('activity', { ...run, id: 'second', title: 'npx vitest run a', status: 'in_progress', background: true });
+    expect(command('second').lastSeconds).toBe(75);
+    at(85);
+    adapter.emit('own_turn_ended');
+    adapter.emit('step_output', { id: 'second', text: 'Tests  12 passed (12)', replaces: true });
+    expect(command('second').tests).toBeUndefined();
+    adapter.emit('background_ended', { id: 'second', status: 'completed' });
+    expect(command('second')).toMatchObject({ tests: { passed: 12, failed: 0 } });
+    expect(command('second').lastSeconds).toBeUndefined();
+
+    adapter.emit('own_turn_started');
+    // One that broke before any test ran is not how long they take.
+    adapter.emit('activity', { ...run, id: 'broken', status: 'in_progress' });
+    at(87);
+    adapter.emit('activity', { ...run, id: 'broken', status: 'failed' });
+    adapter.emit('activity', { ...run, id: 'third', status: 'in_progress' });
+    expect(command('third').lastSeconds).toBe(10);
+    adapter.emit('activity', { ...run, id: 'other', title: 'npm run build', status: 'in_progress' });
+    expect(command('other').lastSeconds).toBeUndefined();
+    adapter.emit('own_turn_ended');
+    now.mockRestore();
+    expect(command('third')).toMatchObject({ status: 'stopped' });
+    expect(command('third').lastSeconds).toBeUndefined();
+    await conversations.dispose();
+    conversations = open();
+    expect(command('first', room).tests).toEqual({ passed: 11, failed: 1 });
+  });
+
   it('are stopped with their agent', async () => {
     await startAndLeave();
     await conversations.dispose();
