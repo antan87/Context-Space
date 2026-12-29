@@ -1731,6 +1731,8 @@ test('what the agent does by itself when its command ends is a turn of its own, 
   await send(page, 'Build and go on');
   await expect(conversation.getByText('The build is started.')).toBeVisible();
   await expect(conversation.getByText('The build is done.')).toBeVisible();
+  // It can ask in a turn of its own too, and goes on with the answer.
+  await conversation.getByRole('button', { name: 'Allow once' }).click();
   await expect(conversation.getByText('It looks right.')).toBeVisible();
   await expect(conversation.getByText('a notice')).toHaveCount(0);
   await expect(conversation.getByRole('button', { name: '1 step', exact: true })).toHaveCount(2);

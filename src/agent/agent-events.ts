@@ -256,10 +256,12 @@ function listenForState(agent: AgentInRoom): void {
     const model = optionChoices(config);
     const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
     const effort = effortConfig?.type === 'select' ? optionChoices(effortConfig) : null;
-    if (participant.status === 'changing-model' && lateModelValue === undefined) {
+    if (participant.settingChange && lateModelValue === undefined) {
       participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
       return;
     }
+    // This report is newer than one that still waits for a change to finish.
+    delete participant.pendingModel;
     participant.modelConfigId = config.id;
     participant.effortConfigId = effortConfig?.id;
     participant.model = model;

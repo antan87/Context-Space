@@ -80,6 +80,8 @@ export interface ParticipantSession {
   modelConfigId?: string;
   effortConfigId?: string;
   pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']>; effortConfigId?: string; effort: ConversationSnapshot['effort'] };
+  /** A new model, effort or mode the agent has not confirmed yet. The agent can begin a turn of its own meanwhile. */
+  settingChange?: symbol;
   failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
   remindedQuestions?: Set<string>;
   deliveredIds: Set<string>;
@@ -238,6 +240,10 @@ export function seedDeliveredIds(room: ConversationRoom, contextScope: RoomConte
   }
   return delivered;
 }
+
+/** What an agent is when its turn ends: a setting it has not confirmed yet still keeps it busy. */
+export const statusAfterTurn = (participant: ParticipantSession): 'ready' | 'changing-model' =>
+  participant.settingChange ? 'changing-model' : 'ready';
 
 export function appendEntry(
   room: ConversationRoom,

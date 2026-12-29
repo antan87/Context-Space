@@ -949,6 +949,8 @@ describe('AcpCliAdapter', () => {
       let close!: () => void;
       const closed = new Promise<void>((resolve) => { close = resolve; });
       const { harness, getClient } = makeHarness(makeConnection({ closed }));
+      const errors: string[] = [];
+      harness.on('error', (error: Error) => errors.push(error.message));
       await harness.start('C:\\workspace');
       const ids: string[] = [];
       harness.on('approval_request', (req) => ids.push(req.requestId));
@@ -970,6 +972,8 @@ describe('AcpCliAdapter', () => {
         toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
       })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
       expect(ids).toHaveLength(1);
+      // The person hears that the agent is gone.
+      await vi.waitFor(() => expect(errors).toEqual(['GitHub Copilot CLI failed: ACP connection closed']), { timeout: 5_000 });
     });
 
     it('ignores a failure from an old connection after a restart', async () => {
@@ -2489,8 +2493,8 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   });
 
   describe('a turn the agent begins by itself', () => {
-    const open = async (harness: 'claude' | 'codex' = 'claude') => {
-      const fixture = makeHarness(makeConnection(), { harness });
+    const open = async (harness: 'claude' | 'codex' = 'claude', connection = makeConnection()) => {
+      const fixture = makeHarness(connection, { harness });
       const seen: string[] = [];
       fixture.harness.on('own_turn_started', () => seen.push('started'));
       fixture.harness.on('message', (text: string) => seen.push(text));
@@ -2501,7 +2505,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
       const says = (text: string, messageId: string | undefined = 'msg_1') => send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
       const cost = () => send({ sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 1, currency: 'USD' } });
-      return { seen, send, says, cost, adapter: fixture.harness };
+      return { seen, send, says, cost, adapter: fixture.harness, child: fixture.child };
     };
 
     it('lasts from its first words to its cost, and a notice begins none', async () => {
@@ -2519,6 +2523,40 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       const codex = await open('codex');
       await codex.says('late');
       expect(codex.seen).toEqual(['late']);
+    });
+
+    it('is over when the agent closes the connection and its process goes on', async () => {
+      const closed = Promise.withResolvers<void>();
+      const { send, adapter } = await open('claude', makeConnection({ closed: closed.promise }));
+      adapter.on('error', () => undefined);
+      const broken = vi.fn();
+      adapter.on('connection_error', broken);
+      vi.useFakeTimers();
+      try {
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        closed.resolve();
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(broken).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves no timer behind when the connection breaks in the middle of a step', async () => {
+      vi.useFakeTimers();
+      try {
+        const { send, adapter, child } = await open();
+        adapter.on('error', () => undefined);
+        const before = vi.getTimerCount();
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'npm test', kind: 'execute', status: 'in_progress' });
+        expect(vi.getTimerCount()).toBe(before + 1);
+        child.emit('error', new Error('broken'));
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('is over after a long silence, but not while a step runs', async () => {
