@@ -38,3 +38,8 @@ export function shouldApplyNavigationError(
   }
   return true;
 }
+
+/** Hides the loaded page from a state snapshot, keeping its history and sequence number. */
+export function toStartPageState(state: ContextSpaceDesktopBrowserState): ContextSpaceDesktopBrowserState {
+  return { ...state, url: '', title: '', loading: false, error: null };
+}

@@ -18,7 +18,7 @@ import {
   type BrowserViewport,
   type RecentBrowserUrl,
 } from './browserUrl.js';
-import { mergeDesktopBrowserState, shouldApplyNavigationError } from './desktopBrowserState.js';
+import { mergeDesktopBrowserState, shouldApplyNavigationError, toStartPageState } from './desktopBrowserState.js';
 import { useDesktopBrowserBounds } from './useDesktopBrowserBounds.js';
 
 export interface BrowserViewProps {
@@ -63,10 +63,12 @@ export function BrowserView({
   // Desktop Electron native state
   const [desktopState, setDesktopState] = useState<ContextSpaceDesktopBrowserState | null>(null);
   const desktopStateRef = useRef<ContextSpaceDesktopBrowserState | null>(null);
+  // The page behind the start page keeps sending its URL and title until the user opens one again.
+  const onStartPageRef = useRef(false);
 
   const applyDesktopState = useCallback((incoming: ContextSpaceDesktopBrowserState) => {
     const prev = desktopStateRef.current;
-    const next = mergeDesktopBrowserState(prev, incoming);
+    const next = mergeDesktopBrowserState(prev, onStartPageRef.current ? toStartPageState(incoming) : incoming);
     if (next === prev) return false;
     desktopStateRef.current = next;
     setDesktopState(next);
@@ -88,6 +90,7 @@ export function BrowserView({
   useEffect(() => {
     if (!desktopBrowser) return undefined;
     desktopStateRef.current = null;
+    onStartPageRef.current = false;
     setDesktopState(null);
     let mounted = true;
     void desktopBrowser.getState(workspaceId).then((state) => {
@@ -95,7 +98,7 @@ export function BrowserView({
     });
     const unsubscribe = desktopBrowser.onState((state) => {
       if (state.workspaceId !== workspaceId) return;
-      if (!applyDesktopState(state)) return;
+      if (!applyDesktopState(state) || onStartPageRef.current) return;
       if (state.error) setError(state.error);
       if (state.url && !state.loading) {
         setRecentUrls(recordRecentBrowserUrl(workspaceId, { url: state.url, title: state.title || state.url }));
@@ -118,8 +121,10 @@ export function BrowserView({
     setRecentUrls(recordRecentBrowserUrl(workspaceId, { url: normalized, title: title ?? normalized }));
 
     if (desktopBrowser) {
+      onStartPageRef.current = false;
       void desktopBrowser.navigate(workspaceId, normalized).then((result) => {
         if (result.state) applyDesktopState(result.state);
+        if (onStartPageRef.current) return;
         if (shouldApplyNavigationError(desktopStateRef.current, result) && result.error) {
           setError(result.error);
         }
@@ -147,10 +152,11 @@ export function BrowserView({
   const handleHome = useCallback(() => {
     setError(null);
     if (desktopBrowser) {
+      onStartPageRef.current = true;
       void desktopBrowser.stop(workspaceId);
       void desktopBrowser.setBounds(workspaceId, { x: 0, y: 0, width: 0, height: 0, viewportWidth: null }, false);
       const prev = desktopStateRef.current;
-      const next = prev ? { ...prev, url: '', title: '', loading: false, error: null } : null;
+      const next = prev ? toStartPageState(prev) : null;
       desktopStateRef.current = next;
       setDesktopState(next);
       return;
@@ -162,6 +168,7 @@ export function BrowserView({
 
   const handleBack = useCallback(() => {
     if (desktopBrowser) {
+      onStartPageRef.current = false;
       void desktopBrowser.back(workspaceId);
       return;
     }
@@ -170,6 +177,7 @@ export function BrowserView({
 
   const handleForward = useCallback(() => {
     if (desktopBrowser) {
+      onStartPageRef.current = false;
       void desktopBrowser.forward(workspaceId);
       return;
     }
