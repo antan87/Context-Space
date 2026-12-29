@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -303,7 +303,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const tool = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
+  const tool = (entry: 'goal' | 'plan' | 'documents' | 'overview' | 'skills' | 'pulls' | 'insights', label: string, icon: ReactNode, count?: ReactNode) =>
     <MenuTool to={workspaceMenuPath(branch!, entry)} label={label} icon={icon} count={count}
       current={!codeOpen && section === (entry === 'plan' ? 'board' : entry)} onClick={closeSheet} />;
 
@@ -372,6 +372,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
         {!archived && <MenuTool label="Review" icon={<FileDiff size={16} />} current={codeOpen} onClick={review} />}
         {!archived && tool('pulls', 'Pull requests', <GitPullRequest size={16} />)}
+        {!archived && tool('insights', 'Insights', <ChartSpline size={16} />)}
         {tool('overview', archived ? 'Record' : 'Overview', <House size={16} />)}
         {!archived && tool('skills', 'Skills', <Zap size={16} />)}
         {!archived && <MenuTool label="Connections" icon={<Cable size={16} />} count={connected} current={false} onClick={showConnections} />}

@@ -25,6 +25,7 @@ const loadingNotice = (text: string) => (
   </div>
 );
 const BoardSection = loadWhenShown(() => import('../../features/board/BoardSection.js').then((module) => module.BoardSection), { loading: loadingNotice('Loading the board') });
+const Insights = loadWhenShown(() => import('../../features/dashboard/DashboardPage.js').then((module) => module.default), { loading: loadingNotice('Loading insights') });
 const DocumentsPage = loadWhenShown(() => import('../../features/documents/DocumentsPage.js').then((module) => module.DocumentsPage), { loading: loadingNotice('Loading artifacts') });
 
 // Per workspace, the sections already opened. Module scope keeps them across route changes in a session.
@@ -101,6 +102,7 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
             {section === 'skills' && <WorkspaceSkillsTab ws={workspace} showToast={showToast} />}
             {section === 'goal' && <GoalPage key={id} workspaceId={id} />}
             {section === 'steps' && <StepsView key={id} workspaceId={id} turnKey={new URLSearchParams(search).get('turn')} helperId={new URLSearchParams(search).get('helper')} />}
+            {section === 'insights' && !archived && <Insights key={id} workspaceId={id} onAsk={(text) => void ask.askInChat(text)} />}
             {section === 'pulls' && (
               <PullRequestsView
                 key={id}

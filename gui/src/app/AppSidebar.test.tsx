@@ -121,20 +121,21 @@ function renderSidebar(
 describe('workspace menu', () => {
   it('shows the workspace, its live destinations, and its repository count', () => {
     const html = renderSidebar();
-    for (const label of ['All work', 'Conversation', 'New conversation', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
+    for (const label of ['All work', 'Conversation', 'New conversation', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Insights', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
       expect(html).toContain(label);
     }
     expect(html).toContain('href="/workspaces/feat%2Falpha/goal"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/board"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/documents"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/pulls"');
+    expect(html).toContain('href="/workspaces/feat%2Falpha/insights"');
     expect(html).toContain('1 repo');
   });
 
   it('keeps archive destinations and removes actions that require a live workspace', () => {
     const html = renderSidebar({ workspaces: [{ ...mockWorkspaces[0]!, archivedAt: '2026-10-10' }] });
     for (const label of ['Record', 'Plan', 'Artifacts']) expect(html).toContain(label);
-    for (const label of ['New conversation', 'Connections', 'Pull requests']) expect(html).not.toContain(label);
+    for (const label of ['New conversation', 'Connections', 'Pull requests', 'Insights']) expect(html).not.toContain(label);
     expect(html).not.toContain('href="/workspaces/feat%2Falpha/goal"');
   });
 
@@ -142,7 +143,7 @@ describe('workspace menu', () => {
     const html = renderSidebar();
     const tools = /<div role="group" aria-label="Tools".*?<\/div>/.exec(html)![0];
     expect([...tools.matchAll(/aria-label="([^"]+)"/g)].map(match => match[1])).toEqual(
-      ['Tools', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Connections']);
+      ['Tools', 'Goal', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Insights', 'Overview', 'Skills', 'Connections']);
     expect(tools).not.toMatch(/>[^<]+</);
   });
 
