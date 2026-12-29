@@ -33,6 +33,7 @@ import { registerCommitNotesRoutes } from './http/commit-notes-routes.js';
 import { registerCommitRoutes } from './http/commit-routes.js';
 import { registerConfigRoutes } from './http/config-routes.js';
 import { registerConversationRoutes } from './http/conversation-routes.js';
+import { registerDashboardRoutes } from './http/dashboard-routes.js';
 import { registerDeliveryRoutes } from './http/delivery-routes.js';
 import { registerDomainPackRoutes } from './http/domain-pack-routes.js';
 import { registerGoToFileRoutes } from './http/go-to-file-routes.js';
@@ -136,6 +137,7 @@ registerViewRoutes(app, workspaceById);
 registerWorkspaceReferenceRoutes(app, workspaceById);
 registerWorkspaceFileRoutes(app, workspaceById);
 registerBoardRoutes(app, workspaceById);
+registerDashboardRoutes(app, workspaceById);
 registerNeedsYouRoute(app, workspaceById);
 registerMcpRoutes(app);
 registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
