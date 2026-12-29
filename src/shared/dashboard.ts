@@ -79,11 +79,16 @@ export interface WidgetStarter extends Omit<WidgetContent, 'vendor'> {
   description: string;
 }
 
+/** The pictures a vendor can choose from. */
+export const VENDOR_ICONS = ['activity', 'chart', 'cloud', 'code', 'database', 'globe', 'mail', 'money', 'package', 'repository', 'shop', 'sun', 'users'] as const;
+export type VendorIcon = (typeof VENDOR_ICONS)[number];
+
 /** A vendor as the screens see it. */
 export interface Vendor {
   id: string;
   name: string;
   description: string;
+  icon?: VendorIcon;
   /** Came with the app. Others were added on this computer. */
   builtIn: boolean;
   /** Where its API is. More than one: the person picks, such as a region. None: the person types it. */

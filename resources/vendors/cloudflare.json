@@ -2,6 +2,7 @@
   "id": "cloudflare",
   "name": "Cloudflare",
   "description": "Requests to your Workers, and their errors",
+  "icon": "cloud",
   "addresses": [
     {
       "id": "main",

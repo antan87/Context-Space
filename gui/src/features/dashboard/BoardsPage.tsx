@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { flushSync } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowUp, Check, ChevronDown, ChevronRight, Database, Download, FileUp, GripVertical, LayoutTemplate, PanelsTopLeft, Pencil, Plus, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, CircleCheck, CirclePause, Clock, Database, Download, FileUp, GripVertical, KeyRound, LayoutTemplate, MessageSquare, PanelsTopLeft, Pencil, Plus, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import type { BoardExample, BoardItem, BoardView, Connection, DashboardRange, FoundSource, Vendor, WidgetContent, WidgetResult, WidgetStarter, WidgetView } from '../../../../src/shared/dashboard.js';
-import { Button, Dialog, DialogPopup, DialogTitle, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Pill, questionSurface } from '../../design/index.js';
+import { Button, Dialog, DialogPopup, DialogTitle, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, questionSurface } from '../../design/index.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
@@ -15,10 +15,11 @@ import { BoardSources } from './BoardSources.js';
 import { BoardFiles, type FileAction } from './BoardFiles.js';
 import { BoardWidget, type WidgetAction } from './BoardWidget.js';
 import { QuickConnect } from './QuickConnect.js';
+import { VendorMark } from './VendorMark.js';
 import { followsRange, starterContent } from './widget.js';
 import { WidgetEditor } from './WidgetEditor.js';
 
-const PERIODS: [DashboardRange, string][] = [[24, '24 hours'], [168, '7 days'], [672, '28 days']];
+const PERIODS: [DashboardRange, string, string][] = [[24, '24h', '24 hours'], [168, '7d', '7 days'], [672, '28d', '28 days']];
 const FIRST_CODE = `// One bar per row. Change anything: the picture must be one <svg>.
 const max = Math.max(...rows.map((row) => Number(Object.values(row).at(-1)) || 0), 1);
 const step = width / rows.length;
@@ -274,19 +275,13 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
                   }}><Trash2 /> Delete</MenuItem>}
                 </MenuPopup>
               </Menu>
-              {board && board.widgets.length > 0 && (
-                <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden">
-                  {board.widgets.length} {board.widgets.length === 1 ? 'widget' : 'widgets'}
-                  {paused.length > 0 && ` · ${paused.length} paused`}
-                </span>
-              )}
             </div>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {hasPeriods && (
               <div role="group" aria-label="Period" className="flex gap-0.5 rounded-md border border-border bg-card p-0.5">
-                {PERIODS.map(([hours, label]) => (
-                  <button key={hours} type="button" aria-pressed={range === hours} onClick={() => setRange(hours)}
+                {PERIODS.map(([hours, label, name]) => (
+                  <button key={hours} type="button" aria-label={name} title={name} aria-pressed={range === hours} onClick={() => setRange(hours)}
                     className="h-6 rounded-sm px-2 text-xs whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-foreground max-sm:px-1.5">{label}</button>
                 ))}
               </div>
@@ -304,25 +299,14 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
         {[...(boards.data?.broken ?? []), ...(board?.broken ?? [])].map((file) => <p key={file.file} role="alert" className="mb-3 break-all text-xs text-destructive">{file.file}: {file.message}</p>)}
 
         {!empty && board && paused.length > 0 && (
-          <div role="region" aria-label="Setup next steps" className={cn(questionSurface(), 'mb-4 flex flex-wrap items-center justify-between gap-3 p-3.5')}>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="text-[13px] font-medium text-foreground">
-                {missingVendors.length > 0
-                  ? `${paused.length} ${paused.length === 1 ? 'widget is' : 'widgets are'} paused — connect ${missingVendors.map((vendor) => vendor.name).join(' and ')} to load live data`
-                  : `${paused.length} ${paused.length === 1 ? 'widget is' : 'widgets are'} waiting for your approval`}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {missingVendors.length > 0
-                  ? 'Keys stay on this computer. After connecting, review and allow each widget query.'
-                  : 'Shared and imported queries stay paused until you inspect what they read.'}
-              </p>
-            </div>
+          <div role="region" aria-label="Setup next steps" className={cn(questionSurface(), 'mb-4 flex flex-wrap items-center justify-between gap-3 px-3.5 py-2')}>
+            <p className="flex items-center gap-2 text-[13px] font-medium"><CirclePause aria-hidden="true" className="size-4 text-primary" /> {paused.length} paused</p>
             <div className="flex flex-wrap items-center gap-2">
               {missingVendors.length > 0
                 ? missingVendors.map((vendor) => (
                   <Button key={vendor.id} size="sm" onClick={() => setConnecting({ vendor, addStarters: false })}>Connect {vendor.name}</Button>
                 ))
-                : <Button size="sm" onClick={() => setReviewing(paused[0].widget.id)}><ShieldCheck /> Review next widget</Button>}
+                : <Button size="sm" onClick={() => setReviewing(paused[0].widget.id)}><ShieldCheck /> Review next</Button>}
             </div>
           </div>
         )}
@@ -428,6 +412,8 @@ function Chip({ label, onClick, children }: { label: string; onClick: () => void
   return <button type="button" aria-label={label} onClick={onClick} className="flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-xs hover:border-primary focus-visible:outline-2 focus-visible:outline-ring [&_svg]:size-3 [&_svg]:text-muted-foreground">{children}</button>;
 }
 
+const START_ROW = 'flex min-h-14 w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
+
 function StartGlyph({ index }: { index: number }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 40 24" className="h-6 w-10 shrink-0 text-primary">
@@ -461,98 +447,68 @@ function Start({ found, examples, connections, vendorOf, startWith, onConnected,
   const known = connections.filter((connection) => !connection.outdated);
   const more = found.filter((source) => vendorOf(source.vendor) && !known.some((connection) => connection.vendor === source.vendor && JSON.stringify(connection.fields) === JSON.stringify(source.fields)));
   const rows = [
-    ...known.map((connection) => ({ key: connection.id, name: vendorOf(connection.vendor)?.name ?? connection.vendor, where: connection.name, state: 'Connected', tone: 'done' as const, go: () => onConnected(connection) })),
+    ...known.map((connection) => ({ key: connection.id, vendor: vendorOf(connection.vendor), name: vendorOf(connection.vendor)?.name ?? connection.vendor, where: connection.name, state: 'Connected', Icon: CircleCheck, go: () => onConnected(connection) })),
     ...more.map((source) => {
       const vendor = vendorOf(source.vendor)!;
       const keyless = vendor.signIn.kind === 'none' || vendor.signIn.optional;
-      return { key: source.vendor + source.where, name: vendor.name, where: source.where, state: keyless ? 'No key needed' : 'Needs a key', tone: keyless ? 'done' as const : 'neutral' as const, go: () => startWith(source) };
+      return { key: source.vendor + source.where, vendor, name: vendor.name, where: source.where, state: keyless ? 'No key needed' : 'Needs a key', Icon: keyless ? Plus : KeyRound, go: () => startWith(source) };
     }),
   ].slice(0, 6);
-  const exampleBadge = (vendorIds: string[]) => {
-    const matched = vendorIds.map((id) => vendorOf(id));
-    if (matched.every((vendor) => vendor && vendor.signIn.kind === 'none')) return { label: 'No key needed', tone: 'done' as const };
-    return { label: 'Connect later', tone: 'neutral' as const };
-  };
   return (
     <section aria-labelledby="board-start" className="mx-auto mt-6 w-full max-w-4xl space-y-5">
-      <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="board-start" className="text-xl/7 font-semibold tracking-tight">What do you want to keep an eye on?</h2>
-        <p className="max-w-2xl text-[13px]/5 text-muted-foreground">
-          Monitor any API, build custom code charts, or ask an agent to create widgets — credentials stay local, imported widgets start paused, and you choose which sources agents may read.
-        </p>
+        <ol aria-label="How dashboards work" className="flex items-center gap-2 text-xs text-muted-foreground">
+          {([[Database, 'Connect'], [ShieldCheck, 'Review'], [MessageSquare, 'Ask']] as const).map(([Icon, word], index) => (
+            <li key={word} className="flex items-center gap-1.5">
+              {index > 0 && <ArrowRight aria-hidden="true" className="mr-0.5 size-3" />}
+              <Icon aria-hidden="true" className="size-4 text-primary" /> {word}
+            </li>
+          ))}
+        </ol>
       </div>
 
-      <ol aria-label="How dashboards work" className="grid gap-3 rounded-card border bg-card px-4 py-3 text-xs text-muted-foreground sm:grid-cols-3">
-        <li className="flex gap-2.5">
-          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">1</span>
-          <span><span className="font-medium text-foreground">Pick a source or example</span> — start without a key or connect your own.</span>
-        </li>
-        <li className="flex gap-2.5">
-          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">2</span>
-          <span><span className="font-medium text-foreground">Review imported widgets</span> — inspect imported and shared widgets before they run, and choose which sources agents may read.</span>
-        </li>
-        <li className="flex gap-2.5">
-          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-primary">3</span>
-          <span><span className="font-medium text-foreground">Ask an agent</span> — select any widgets below to investigate in chat.</span>
-        </li>
-      </ol>
-
       <div className="grid min-w-0 gap-4 @3xl:grid-cols-2">
-        <div className="flex min-w-0 flex-col rounded-card border bg-card p-4">
-          <div className="mb-3 space-y-0.5">
-            <h3 className="text-sm font-semibold">Your data sources</h3>
-            <p className="text-xs text-muted-foreground">
-              {rows.length ? 'Detected from your projects or already connected.' : 'Connect GitHub, Cloudflare, New Relic, Open-Meteo, npm, or any JSON URL.'}
-            </p>
-          </div>
+        <div className="min-w-0 rounded-card border bg-card p-4">
+          <h3 className="mb-3 flex min-h-6 items-center text-sm font-semibold">Sources</h3>
           <div className="min-w-0 divide-y overflow-hidden rounded-md border">
-            {rows.map(({ key, name, where, state, tone, go }) => (
-              <button key={key} type="button" onClick={go} className="flex min-h-14 w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+            {rows.map(({ key, vendor, name, where, state, Icon, go }) => (
+              <button key={key} type="button" title={state} onClick={go} className={START_ROW}>
+                <VendorMark vendor={vendor} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium">{name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{where}</span>
                 </span>
-                <Pill tone={tone} className="shrink-0">{state}</Pill>
-                <Plus aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                <span className="sr-only">{state}</span>
+                <Icon aria-hidden="true" className={cn('size-4 shrink-0', state === 'Connected' ? 'text-state-done' : 'text-muted-foreground')} />
               </button>
             ))}
-            <button type="button" onClick={onOther} className={cn('flex min-h-12 w-full min-w-0 items-center gap-3 px-3.5 text-left text-[13px] transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring', rows.length && 'text-muted-foreground')}>
-              <span className="min-w-0 flex-1 truncate">{rows.length ? 'Another source' : 'Connect a source'}</span>
-              <Database aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <button type="button" onClick={onOther} className={START_ROW}>
+              <VendorMark />
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{rows.length ? 'Another source' : 'Connect a source'}</span>
+              <Plus aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             </button>
           </div>
         </div>
 
-        <div className="flex min-w-0 flex-col rounded-card border bg-card p-4">
-          <div className="mb-3 space-y-0.5">
-            <h3 className="text-sm font-semibold">Start from a ready-made layout</h3>
-            <p className="text-xs text-muted-foreground">Try a complete dashboard layout first — connect data now or later.</p>
+        <div className="min-w-0 rounded-card border bg-card p-4">
+          <div className="mb-3 flex min-h-6 items-center gap-1">
+            <h3 className="flex-1 text-sm font-semibold">Examples</h3>
+            <IconButton label="Start from an example" icon={<LayoutTemplate />} onClick={() => onFile({ kind: 'examples' })} />
+            <IconButton label="Import from file" icon={<FileUp />} onClick={() => onFile({ kind: 'import' })} />
           </div>
           {examples.length > 0 && (
             <div className="min-w-0 divide-y overflow-hidden rounded-md border">
-              {examples.slice(0, 3).map((entry, index) => {
-                const badge = exampleBadge(entry.vendors);
-                return (
-                  <button key={entry.id} type="button" onClick={() => onFile({ kind: 'examples', initialId: entry.id })} className="flex w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
-                    <StartGlyph index={index} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="truncate text-[13px] font-medium">{entry.name}</span>
-                        <Pill tone={badge.tone} className="shrink-0">{badge.label}</Pill>
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">{entry.about}</span>
-                      <span className="mt-0.5 block truncate text-xs text-primary">{entry.widgets.length} widgets · {entry.vendors.map((id) => vendorOf(id)?.name ?? id).join(' + ')}</span>
-                    </span>
-                    <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                  </button>
-                );
-              })}
+              {examples.slice(0, 3).map((entry, index) => (
+                <button key={entry.id} type="button" title={entry.about} onClick={() => onFile({ kind: 'examples', initialId: entry.id })} className={START_ROW}>
+                  <StartGlyph index={index} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{entry.name}</span>
+                  <span className="sr-only">{entry.vendors.map((id) => vendorOf(id)?.name ?? id).join(', ')}</span>
+                  <span className="flex shrink-0 gap-1">{entry.vendors.map((id) => <VendorMark key={id} small vendor={vendorOf(id) ?? { name: id }} />)}</span>
+                </button>
+              ))}
             </div>
           )}
-          <div className="-ml-2 mt-auto flex flex-wrap gap-1 pt-3">
-            <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'examples' })}><LayoutTemplate /> Start from an example</Button>
-            <Button size="sm" variant="ghost" className="text-primary" onClick={() => onFile({ kind: 'import' })}><FileUp /> Import from file</Button>
-          </div>
         </div>
       </div>
     </section>
@@ -569,14 +525,13 @@ function Review({ view, vendor, connections, onAllow, onConnectVendor, onSources
   return (
     <>
       <DialogTitle className="pr-7 text-base break-words">{widget.title}</DialogTitle>
-      {!allowed && <p className="text-[13px] font-medium">
-        Query paused. {connection ? 'Only this widget will run if you allow it.' : 'Connecting a source leaves this query paused. Return to Review to allow it.'}
-      </p>}
-      {widget.about && <p className="text-[13px] break-words">{widget.about}</p>}
-      <p className="text-[13px] break-words text-muted-foreground">
-        {allowed ? 'Reads' : 'If allowed, reads'} from {vendor?.name ?? widget.vendor} every {interval} while this dashboard is open.
-        {widget.draw.kind === 'number' && ' The app can also save one reading a day while the dashboard is closed.'}
-      </p>
+      {widget.about && <p className="text-[13px] break-words text-muted-foreground">{widget.about}</p>}
+      <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs [&_li]:flex [&_li]:items-center [&_li]:gap-1.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-primary">
+        {!allowed && <li className="font-medium"><CirclePause aria-hidden="true" /> Query paused</li>}
+        <li><Database aria-hidden="true" /> {vendor?.name ?? widget.vendor}</li>
+        <li><Clock aria-hidden="true" /> Every {interval} while open</li>
+        {widget.draw.kind === 'number' && <li><CalendarDays aria-hidden="true" /> Once a day when closed</li>}
+      </ul>
       <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">{widget.query}</pre>
       {widget.draw.kind === 'code' && <details>
         <summary className="cursor-pointer text-xs text-primary">View drawing code</summary>
@@ -587,7 +542,7 @@ function Review({ view, vendor, connections, onAllow, onConnectVendor, onSources
           <select className="rounded-md border bg-card p-2 font-normal" value={chosen} onChange={(event) => setChosen(event.target.value)}>{connections.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
         </label>
       )}
-      {connection && <p className="text-xs break-all text-muted-foreground">With {connection.name}, at {connection.origin}</p>}
+      {connection && <p className="text-xs break-all text-muted-foreground">{connection.name} · {connection.origin}</p>}
       <div className="flex justify-end">
         {!connection ? <Button size="sm" onClick={() => (vendor ? onConnectVendor(vendor) : onSources())}>Connect {vendor?.name ?? 'a source'}</Button>
           : !allowed || connection.id !== view.connection ? <Button size="sm" onClick={() => onAllow(connection.id)}>Allow this query</Button>

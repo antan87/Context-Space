@@ -2,13 +2,14 @@ import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, ChartColumn, ChartLine, Check, CodeXml, Ellipsis, Hash, MessageSquare, Pencil, RefreshCw, Scaling, ShieldCheck, Table2, Trash2 } from 'lucide-react';
 import type { DashboardRange, DayReading, Vendor, WidgetDrawing, WidgetResult, WidgetSize, WidgetView } from '../../../../src/shared/dashboard.js';
-import { Button, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Pill } from '../../design/index.js';
+import { Button, IconButton, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { cn } from '../../lib/utils.js';
 import { boardApi, inPeriod, timeOf, withPast } from './boardData.js';
 import { CodeChart } from './CodeChart.js';
 import { Finding, Ranking, SmartChart, useBox } from './SmartChart.js';
 import { readable } from './widget.js';
+import { VendorMark } from './VendorMark.js';
 import { WidgetChart } from './WidgetChart.js';
 
 const SPAN: Record<WidgetSize, string> = { S: 'row-span-2', M: 'col-span-2 row-span-2', L: 'col-span-full row-span-3' };
@@ -77,19 +78,15 @@ export function BoardWidget({ board, view, size, range, readings, vendor, picked
         <h2 className="min-w-0 flex-1 truncate text-[13px]/5 font-semibold text-foreground" title={[title, widget.about].filter(Boolean).join('\n')}>{title}</h2>
         {vendor?.name && (
           <span className={cn('shrink-0 truncate text-xs text-muted-foreground transition-opacity duration-100 group-focus-within:opacity-0 group-hover:opacity-0 max-sm:hidden', picked && 'opacity-0')}>
-            {vendor.name}
+            <VendorMark small vendor={vendor} /><span className="sr-only">{vendor.name}</span>
           </span>
         )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         {!allowed ? (
-          <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center">
-            <div className="flex items-center gap-2">
-              <SchematicPlaceholder kind={widget.draw.kind} />
-              <Pill tone="neutral">Paused</Pill>
-            </div>
-            {widget.about && <p className="line-clamp-2 text-xs text-muted-foreground">{widget.about}</p>}
-            <p className="text-xs text-muted-foreground">{connection || !vendor ? 'Look at what this widget reads first.' : `Connect ${vendor.name} to see this.`}</p>
+          <div className="m-auto flex flex-col items-center gap-3">
+            <SchematicPlaceholder kind={widget.draw.kind} />
+            <span className="sr-only">Paused</span>
             <Button size="sm" variant="outline" onClick={() => onAction('review')}><ShieldCheck /> Review</Button>
           </div>
         ) : result?.rows ? <Body {...{ id, title, size, readings, range, result }} draw={widget.draw} />

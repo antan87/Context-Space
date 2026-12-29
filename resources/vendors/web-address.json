@@ -2,6 +2,7 @@
   "id": "web-address",
   "name": "Any web address",
   "description": "Your own service, or a vendor that is not listed, if it answers with JSON",
+  "icon": "globe",
   "addresses": [],
   "fields": [],
   "signIn": {

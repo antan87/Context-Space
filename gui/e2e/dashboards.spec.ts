@@ -147,7 +147,7 @@ test('an agent asks for a source, and the person sees the address and decides', 
   const { boards, dashboards } = await openDashboards(page, info, true);
   await boards.askForSource('shop', 'alpha', { why: 'Parcels per day', description: { ...shop, id: 'parcels', name: 'Parcels', starters: [], addresses: [{ id: 'main', label: 'Main', origin: 'https://parcels.example.test' }] } });
   const card = page.getByRole('form', { name: 'To show “Parcels per day”, an agent needs Parcels' });
-  await expect(card).toContainText('Check that it is right, because your key goes there: parcels.example.test');
+  await expect(card).toContainText('Address from an agent. Check it, your key goes there: parcels.example.test');
   await card.getByLabel('Token').fill('right');
   await card.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByText('Parcels is connected.')).toBeVisible();
@@ -162,8 +162,8 @@ test('an agent fills in what it knows, and the person checks it and gives the ke
   await boards.askForSource('shop', 'alpha', { why: 'Open issues', vendor: 'github', filled: { fields: { owner: 'acme', repo: 'site' } }, readyMade: ['stars'] });
   await boards.askForSource('shop', 'alpha', { why: 'Rain', vendor: 'open-meteo' });
   const card = page.getByRole('form', { name: 'To show “Open issues”, an agent needs GitHub' });
-  await expect(card).toContainText('An agent filled in what it knew. Check it before you connect.');
-  await expect(card).toContainText('Adds to this dashboard: Stars');
+  await expect(card).toContainText('Filled in by an agent. Check it.');
+  await expect(card).toContainText('+ Stars');
   await expect(page.getByText('1 of 2 sources to connect')).toBeVisible();
   await expect(card.locator('input[name="field-owner"]')).toHaveValue('acme');
   await card.locator('input[name="field-repo"]').fill('shop');
@@ -301,7 +301,7 @@ test('a bundled example can start without credentials or a dashboard on a narrow
   await expect(page.getByRole('heading', { level: 1, name: 'Weather at home' })).toBeVisible();
   await expect(widgets.locator('h2')).toHaveText(expected);
   await page.getByRole('article', { name: 'The coming week' }).getByRole('button', { name: 'Review' }).click();
-  await expect(dialog).toContainText('Connecting a source leaves this query paused');
+  await expect(dialog).toContainText('Query paused');
   await dialog.getByText('View drawing code').click();
   await expect(dialog.locator('details pre')).toContainText('<svg');
   const { boards: [board] } = await boards.list();
@@ -342,7 +342,7 @@ test('a bad file can be replaced, and a source supplied by a file never asks for
   await expect(dialog).toContainText('Address supplied by the file');
   await dialog.getByRole('button', { name: 'Import copy' }).click();
   const form = page.getByRole('form', { name: /Connect Shipping/ });
-  await expect(form).toContainText('The file suggested this address');
+  await expect(form).toContainText('Address from the file. Check it, your key goes there');
   await expect(form.getByRole('switch')).toHaveCount(0);
   await form.getByLabel('Token').fill('right');
   await form.getByRole('button', { name: 'Connect', exact: true }).click();

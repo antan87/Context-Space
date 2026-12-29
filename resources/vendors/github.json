@@ -2,6 +2,7 @@
   "id": "github",
   "name": "GitHub",
   "description": "Workflow runs, issues and releases of a repository",
+  "icon": "repository",
   "addresses": [
     {
       "id": "main",

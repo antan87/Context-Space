@@ -2,6 +2,7 @@
   "id": "npm",
   "name": "npm",
   "description": "How often a package is downloaded",
+  "icon": "package",
   "addresses": [
     {
       "id": "main",

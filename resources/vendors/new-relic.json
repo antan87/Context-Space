@@ -2,6 +2,7 @@
   "id": "new-relic",
   "name": "New Relic",
   "description": "Anything you can ask with NRQL",
+  "icon": "activity",
   "addresses": [
     {
       "id": "us",

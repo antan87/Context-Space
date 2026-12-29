@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChartColumn, ChartLine, ChevronDown, ChevronRight, CodeXml, Download, FileUp, Hash, ShieldCheck, Table2 } from 'lucide-react';
+import { ChartColumn, ChartLine, ChevronDown, CirclePause, CodeXml, Download, FileUp, Hash, LayoutTemplate, Lock, Table2, TriangleAlert } from 'lucide-react';
 import type { Board, BoardExample, BoardFilePreview, Connection, Vendor } from '../../../../src/shared/dashboard.js';
-import { Button, Dialog, DialogPopup, DialogTitle, Pill } from '../../design/index.js';
+import { Button, Dialog, DialogPopup, DialogTitle } from '../../design/index.js';
 import { boardApi } from './boardData.js';
 import { QuickConnect } from './QuickConnect.js';
+import { VendorMark } from './VendorMark.js';
 import { fieldClass, selectClass } from './widget.js';
 
 export type FileAction = { kind: 'examples'; initialId?: string } | { kind: 'import' } | { kind: 'export'; id: string };
@@ -19,13 +20,6 @@ interface Props {
 const FILE_LIMIT = 1024 * 1024;
 const count = (n: number) => n === 1 ? '1 widget' : n + ' widgets';
 const drawing = { line: ChartLine, bars: ChartColumn, number: Hash, table: Table2, code: CodeXml };
-
-function exampleKeyBadge(vendorIds: string[], vendors: Vendor[]) {
-  const matched = vendorIds.map((id) => vendors.find((vendor) => vendor.id === id));
-  if (matched.every((vendor) => vendor && vendor.signIn.kind === 'none')) return { label: 'No key needed', tone: 'done' as const };
-  if (matched.every((vendor) => vendor && (vendor.signIn.kind === 'none' || vendor.signIn.optional))) return { label: 'Optional key', tone: 'neutral' as const };
-  return { label: 'Needs key', tone: 'neutral' as const };
-}
 
 function Queries({ widgets, sources }: Pick<BoardFilePreview, 'widgets' | 'sources'>) {
   return (
@@ -110,25 +104,16 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
           {(examples.isLoading || outgoing.isLoading) && <p role="status">Opening…</p>}
           {action.kind === 'examples' && !picked && examples.data && (
             <>
-              <p className="text-muted-foreground">Choose a layout. You can connect your data later.</p>
               {!examples.data.examples.length && <p>No examples are available.</p>}
               <div className="divide-y overflow-hidden rounded-card border">
-                {examples.data.examples.map((entry) => {
-                  const badge = exampleKeyBadge(entry.vendors, vendors);
-                  return (
-                    <button type="button" className="flex w-full items-center gap-3 p-3 text-left hover:bg-accent focus-visible:-outline-offset-2" key={entry.id} onClick={() => setPicked(entry)}>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{entry.name}</span>
-                          <Pill tone={badge.tone} className="shrink-0">{badge.label}</Pill>
-                        </span>
-                        <span className="block text-xs text-muted-foreground">{entry.about}</span>
-                        <span className="mt-1 block text-xs text-primary">{count(entry.widgets.length)} · {entry.vendors.map(vendorName).join(' + ')}</span>
-                      </span>
-                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                    </button>
-                  );
-                })}
+                {examples.data.examples.map((entry) => (
+                  <button type="button" title={entry.about} className="flex w-full items-center gap-3 p-3 text-left hover:bg-accent focus-visible:-outline-offset-2" key={entry.id} onClick={() => setPicked(entry)}>
+                    <LayoutTemplate aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                    <span className="min-w-0 flex-1 font-medium">{entry.name}</span>
+                    <span className="sr-only">{entry.vendors.map(vendorName).join(', ')}</span>
+                    <span className="flex shrink-0 gap-1">{entry.vendors.map((id) => <VendorMark key={id} small vendor={vendors.find((vendor) => vendor.id === id) ?? { name: id }} />)}</span>
+                  </button>
+                ))}
               </div>
             </>
           )}
@@ -145,10 +130,6 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
           )}
           {picked && !connecting && (
             <>
-              <p>{picked.about}</p>
-              <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-                Connect a source now to load live widgets right away, or create the layout first and connect later.
-              </p>
               <ul className="divide-y rounded-card border">
                 {picked.widgets.map((name, i) => (
                   <li className="flex items-center gap-2.5 px-3 py-2" key={i}>
@@ -169,14 +150,12 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
                   </label>
                 ) : vendor ? (
                   <div className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2" key={id}>
-                    <span className="min-w-0 truncate">{vendor.name}</span>
+                    <span className="flex min-w-0 items-center gap-2"><VendorMark small vendor={vendor} /><span className="truncate">{vendor.name}</span></span>
                     <Button size="sm" variant="outline" aria-label={'Connect ' + vendor.name} disabled={busy} onClick={() => setConnecting(vendor)}>Connect</Button>
                   </div>
                 ) : <p key={id}>{id} · Source unavailable</p>;
               })}
-              <p className="text-xs text-muted-foreground">{[...selected.values()].some(Boolean)
-                ? 'Widgets can read from the selected connections. The others stay paused.'
-                : 'You can create the layout now and connect later. All widgets will stay paused.'}</p>
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CirclePause aria-hidden="true" className="size-4 shrink-0" /> Paused until connected</p>
             </>
           )}
           {action.kind === 'import' && (
@@ -196,20 +175,23 @@ export function BoardFiles({ action, vendors, connections, onClose, onCreated }:
                     <div className="text-xs break-all" key={source.vendor}>
                       <p className="font-medium">{source.name} · {{ connected: 'Connected', known: 'Connect later', new: 'Address supplied by the file', missing: 'Add this source separately' }[source.state]}</p>
                       {source.origins.map((origin) => <p key={origin} className="text-muted-foreground">{origin}</p>)}
-                      {source.differs && <p className="text-warning-foreground">This source differs here. Your local settings will be used.</p>}
+                      {source.differs && <p className="text-warning-foreground">Differs here. Yours is used.</p>}
                     </div>
                   ))}
                   <Queries {...preview} />
                 </>
               )}
-              <p className="flex gap-2 text-muted-foreground"><ShieldCheck className="size-4 shrink-0 text-primary" />A new copy opens with every query paused. Review each widget before allowing it to read.</p>
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CirclePause aria-hidden="true" className="size-4 shrink-0" /> Opens with every query paused</p>
             </>
           )}
           {transfer && (
             <>
               <p className="font-medium break-words">{transfer.file.name} · {count(transfer.file.widgets.length)}</p>
-              <p>Includes the layout, queries and custom code. Saved connections, keys, permissions and readings stay on this computer.</p>
-              <p className="text-muted-foreground">Check for private details you typed into widgets before sharing.</p>
+              <ul className="space-y-1.5 text-xs [&_li]:flex [&_li]:items-center [&_li]:gap-1.5 [&_svg]:size-4 [&_svg]:shrink-0">
+                <li><LayoutTemplate aria-hidden="true" /> Layout, queries and code</li>
+                <li><Lock aria-hidden="true" /> Keys, connections and numbers stay here</li>
+                <li className="text-warning-foreground"><TriangleAlert aria-hidden="true" /> Check for private text in your widgets</li>
+              </ul>
               {transfer.notes.map((note, i) => <p key={i} className="break-words text-warning-foreground">{note}</p>)}
               <details><summary className="cursor-pointer font-medium text-primary">View file contents</summary>
                 <pre className="mt-2 max-h-60 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">{transfer.text}</pre>

@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Bot, CircleHelp, KeyRound, ShieldAlert, ShieldCheck, Sparkles, Variable } from 'lucide-react';
 import type { Connection, ConnectionInput, SourceFilled, Vendor, Widget } from '../../../../src/shared/dashboard.js';
 import { Button, Input, Switch } from '../../design/index.js';
 import type { Connected } from './boardData.js';
+import { VendorMark } from './VendorMark.js';
 import { fieldClass, selectClass } from './widget.js';
 
 interface Props {
@@ -66,20 +67,20 @@ export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fro
       onSubmit={(event) => { event.preventDefault(); void submit(new FormData(event.currentTarget)); }}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onCancel(); } }}
     >
-      <div>
-        <h2 id={heading} className="text-sm font-semibold text-balance">{title}</h2>
-        {!typed && (
-          <p className="break-all text-xs text-muted-foreground">
-            {fromFile ? 'The file suggested this address. Check it before sending a key to ' : proposed ? 'An agent suggested this address. Check that it is right, because your key goes there: ' : 'Reads from '}
-            <span className={proposed ? 'font-medium text-foreground' : undefined}>{origin.replace(/^https:\/\//, '')}</span>
-            {proposed ? '' : '. It cannot change anything there.'}
-          </p>
-        )}
-        {!proposed && (filled?.origin || Object.keys(filled?.fields ?? {}).length > 0) && (
-          <p className="text-xs text-muted-foreground">
-            {typed && filled?.origin ? 'An agent filled in the address and what it knew. Check that it is right, because your key goes there.' : 'An agent filled in what it knew. Check it before you connect.'}
-          </p>
-        )}
+      <div className="flex items-start gap-3">
+        <VendorMark vendor={vendor} />
+        <div className="min-w-0 flex-1 space-y-1 text-xs text-muted-foreground [&_svg]:mt-px [&_svg]:size-3.5 [&_svg]:shrink-0">
+          <h2 id={heading} className="text-sm font-semibold text-balance text-foreground">{title}</h2>
+          {!typed && (proposed ? (
+            <p className="flex gap-1.5 break-all text-warning-foreground">
+              <ShieldAlert aria-hidden="true" />
+              <span>{fromFile ? 'Address from the file.' : 'Address from an agent.'} Check it, your key goes there: <span className="font-medium text-foreground">{origin.replace(/^https:\/\//, '')}</span></span>
+            </p>
+          ) : <p className="flex gap-1.5 break-all"><ShieldCheck aria-hidden="true" /> {origin.replace(/^https:\/\//, '')} · Read only</p>)}
+          {!proposed && (filled?.origin || Object.keys(filled?.fields ?? {}).length > 0) && (
+            <p className="flex gap-1.5"><Sparkles aria-hidden="true" /> {typed && filled?.origin ? 'Address from an agent. Check it, your key goes there.' : 'Filled in by an agent. Check it.'}</p>
+          )}
+        </div>
       </div>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         {addresses.length > 1 && (
@@ -118,29 +119,37 @@ export function QuickConnect({ vendor, title, fields = {}, filled, proposed, fro
                 placeholder={fromEnv ? 'METRICS_TOKEN' : 'Paste it here, never in a chat'} pattern={fromEnv ? '[A-Za-z_][A-Za-z0-9_]*' : undefined}
               />
             </label>
-            <p className="text-xs text-muted-foreground">
-              {signIn.help ? signIn.help + ' ' : ''}
-              {fromEnv ? '' : 'It is saved in a file on this computer, without encryption. '}
-              {vendor.builtIn && signIn.createUrl?.startsWith('https://') && <><a className="text-primary underline" href={signIn.createUrl} target="_blank" rel="noopener noreferrer">Make a key</a>. </>}
-              <button type="button" className="text-primary underline" onClick={() => setFromEnv(!fromEnv)}>{fromEnv ? 'Paste a key instead' : 'Use an environment variable instead'}</button>
-            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs [&_a]:flex [&_a]:items-center [&_a]:gap-1 [&_button]:flex [&_button]:items-center [&_button]:gap-1 [&_svg]:size-3.5">
+              {vendor.builtIn && signIn.createUrl?.startsWith('https://') && <a className="min-h-6 text-primary hover:underline" href={signIn.createUrl} target="_blank" rel="noopener noreferrer"><KeyRound aria-hidden="true" /> Make a key</a>}
+              <button type="button" className="min-h-6 text-primary hover:underline" onClick={() => setFromEnv(!fromEnv)}>
+                {fromEnv ? <><KeyRound aria-hidden="true" /> Paste a key</> : <><Variable aria-hidden="true" /> Use a variable</>}
+              </button>
+              {!fromEnv && <span className="text-muted-foreground">Saved on this computer, not encrypted</span>}
+            </div>
+            {signIn.help && (
+              <details className="text-xs text-muted-foreground">
+                <summary className="flex min-h-6 w-fit cursor-pointer items-center gap-1 hover:text-foreground"><CircleHelp aria-hidden="true" className="size-3.5" /> How to get it</summary>
+                <p className="pt-1">{signIn.help}</p>
+              </details>
+            )}
           </div>
         )}
         {typed && <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="private" /> It is on my own computer or network</label>}
         {!fromFile && !hideAgentSwitch && vendor.agentsMayRead && (
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-2">
+            <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
               <span id={agentsLabel} className="text-[13px] font-medium">Agents may read it</span>
-              <p className="text-xs text-muted-foreground">They never see the key. What they read goes to the AI company behind them.</p>
+              <p className="text-xs text-muted-foreground">Never the key. What they read goes to their AI company.</p>
             </div>
             <Switch aria-labelledby={agentsLabel} checked={agents} onCheckedChange={setAgents} />
           </div>
         )}
       </fieldset>
       {error && <p role="alert" className="break-words text-xs text-destructive">{error}</p>}
-      {adds.length > 0 && <p className="text-xs text-muted-foreground">Adds to this dashboard: <span className="text-foreground">{adds.join(', ')}</span></p>}
+      {adds.length > 0 && <p className="text-xs text-muted-foreground"><span className="sr-only">Adds </span><span aria-hidden="true">+ </span><span className="text-foreground">{adds.join(', ')}</span></p>}
       <div className="flex flex-wrap items-center justify-end gap-1">
-        {onHelp && <Button size="sm" variant="ghost" className="-ml-2 mr-auto" disabled={busy} onClick={() => onHelp(error !== '')}><Sparkles /> {error ? 'Ask an agent what went wrong' : 'Get help from an agent'}</Button>}
+        {onHelp && <Button size="sm" variant="ghost" className="-ml-2 mr-auto" disabled={busy} aria-label={error ? 'Ask an agent what went wrong' : 'Get help from an agent'} onClick={() => onHelp(error !== '')}><Sparkles /> {error ? 'What went wrong' : 'Get help'}</Button>}
         <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
         <Button size="sm" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Connect'}</Button>
       </div>

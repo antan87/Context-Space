@@ -8,7 +8,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { Vendor } from '../../shared/dashboard.js';
+import { VENDOR_ICONS, type Vendor } from '../../shared/dashboard.js';
 import { atomicWriteJson, readRegularFile } from '../../utils/fs-safety.js';
 import { resolveResourcePath } from '../../utils/resources.js';
 
@@ -46,6 +46,7 @@ const vendorSchema = z.strictObject({
   id: idSchema,
   name: words(60),
   description: words(200),
+  icon: z.enum(VENDOR_ICONS).optional(),
   addresses: z.array(z.strictObject({ id: idSchema, label: words(60), origin })).max(20),
   fields: z.array(z.strictObject({
     id: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).refine((id) => !RANGE_WORDS.includes(id), 'that name is taken'),
@@ -113,8 +114,8 @@ export function readVendor(value: unknown, builtIn: boolean): LoadedVendor {
   if (!builtIn && description.addresses.some((a) => a.origin.startsWith('http://'))) throw new Error('addresses: use https://');
   const problem = queryProblem(description, description.test);
   if (problem) throw new Error(`test: ${problem}`);
-  const { id, name, description: about, addresses, fields, signIn, language, starters } = description;
-  return { description, view: { id, name, description: about, builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: requestDigest(description) } };
+  const { id, name, description: about, icon, addresses, fields, signIn, language, starters } = description;
+  return { description, view: { id, name, description: about, ...(icon ? { icon } : {}), builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: requestDigest(description) } };
 }
 
 export async function readJsonFile(file: string, limit = MAX_FILE): Promise<unknown> {
