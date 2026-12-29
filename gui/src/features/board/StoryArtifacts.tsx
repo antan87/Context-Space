@@ -5,7 +5,7 @@ import { classifyMarkdownLink } from '../../components/markdownLinks.js';
 import { Button, CARD_FOCUS, chipClass, foldSurface, FreshDot, KIND_ICON } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
-import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
+import type { DocumentPreviewData } from '../documents/DocumentPreview.js';
 import { boardCardId } from '../../lib/content/askText.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, pictureSrc, type ReaderTarget } from './boardActions.js';
 import type { WorkspaceFileEntry } from './boardData.js';

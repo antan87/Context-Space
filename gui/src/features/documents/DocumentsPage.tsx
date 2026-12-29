@@ -10,7 +10,7 @@ import { workspaceMenuPath } from '../workspace-shell/destinations.js';
 import { artifactOpenRequests, openInAppBrowser, useArtifactOpenRequest } from '../workspace-shell/openRequests.js';
 import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
 import { Pin } from 'lucide-react';
-import type { DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
+import type { DocumentViewerNavigation } from './DocumentViewer.js';
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
 import { groupArtifacts, searchArtifactGroups } from './artifactGroups.js';
 import { ArtifactList } from './ArtifactList.js';

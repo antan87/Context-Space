@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../design/index.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
-import { requestDocumentViewLink, type DocumentViewLinkResult } from './boardActions.js';
+import { requestDocumentViewLink, type DocumentViewLinkResult } from '../../lib/requests/documentLinks.js';
 import {
   buildWireframeFrameSrc,
   formatWireframeAnnotation,

@@ -4,7 +4,7 @@ import { Globe } from 'lucide-react';
 import { API_BASE } from '../lib/apiBase.js';
 import { lockedFrame } from '../lib/lockedFrame.js';
 import { cn } from '../lib/utils.js';
-import { requestDocumentViewLink } from '../features/board/boardActions.js';
+import { requestDocumentViewLink } from '../lib/requests/documentLinks.js';
 
 /** The server keeps a link for 24 hours. */
 const LINK_AGE = 23 * 60 * 60_000;

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
+import type { DocumentPreviewData } from './DocumentPreview.js';
 import { isEditableKind, withCatalogFolder, withCatalogItem, type CatalogEntry } from './catalogCache.js';
 import type { DocumentMoveResult, DocumentSaveResult, DocumentUploadResult } from './documentMutations.js';
 import { documentCatalogKey, documentPreviewKey, type DocumentCatalog, type DocumentCatalogItem } from './documentsCatalog.js';

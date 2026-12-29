@@ -543,8 +543,8 @@ const FOLDER_ROWS = [
     safety: 'Independent reader drawer, fullscreen/docked views, Knowledge view, and line-notes integration; verified by all specs opening the Board Reader.',
   },
   {
-    folder: 'src/features/board/ReaderPage',
-    path: 'gui/src/features/board/ReaderPage.tsx',
+    folder: 'src/features/documents/ReaderPage',
+    path: 'gui/src/features/documents/ReaderPage.tsx',
     bareNames: ['ReaderPage', 'ReaderPage.tsx'],
     specs: [
       'e2e/board-reader.spec.ts',

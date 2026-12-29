@@ -5,7 +5,7 @@ import { Button, Input } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { cn } from '../../lib/utils.js';
-import { requestDocumentViewLink } from '../board/boardActions.js';
+import { requestDocumentViewLink } from '../../lib/requests/documentLinks.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { useWorkspaceServices } from '../services/serviceRequests.js';
 import {
