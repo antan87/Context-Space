@@ -81,6 +81,20 @@ export function blocksWork(limits: ConversationLimits | null | undefined, now = 
   return attention.resetsAt !== null || limits?.reportedAt === undefined || now - limits.reportedAt < TRY_AGAIN_MS;
 }
 
+/**
+ * When a message to these agents can be answered again, or null when nothing is known to keep them from it now. A limit
+ * for one model does not count: another model may still work.
+ */
+export function answersAgainAt<T extends { agent: string; limits?: ConversationLimits | null }>(
+  participants: readonly T[], targets: readonly { agent: string }[], now = Date.now(),
+): number | null {
+  const resets = targets.flatMap(({ agent }) => {
+    const attention = limitAttention(newestLimits(participants, agent), now);
+    return attention?.reached && attention.resetsAt !== null && !(attention.window && isModelLimit(attention.window)) ? [attention.resetsAt] : [];
+  });
+  return resets.length ? Math.max(...resets) : null;
+}
+
 /** The newest report among agents of one kind: they share one account, so an older report is out of date. */
 export function newestLimits<T extends { agent: string; limits?: ConversationLimits | null }>(
   participants: Iterable<T>,

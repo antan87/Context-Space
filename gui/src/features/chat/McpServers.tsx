@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Plug } from 'lucide-react';
 import type { ConversationCommand, ConversationMcpProblem } from '../../../../src/agent/conversation-types.js';
-import { Button, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
+import { Button, IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 
 /** The agent's own `/mcp` command, when it lists one (Claude's and Codex's bridges do). */
@@ -58,13 +58,14 @@ export function McpServers({ name, commands, problems, canRun, busyReason, onRun
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button type="button" size="sm" variant="ghost" className="shrink-0" aria-label={label} />}>
-        <span className="relative">
-          <Plug className="size-4" aria-hidden="true" />
-          {bad > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-warning" />}
-        </span>
-        MCP
-      </PopoverTrigger>
+      <PopoverTrigger render={
+        <IconButton type="button" size="sm" className="shrink-0" label={label} icon={
+          <span className="relative">
+            <Plug className="size-4" aria-hidden="true" />
+            {bad > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-warning" />}
+          </span>
+        } />
+      } />
       <PopoverPopup side="top" initialFocus={heading} className="max-h-96 w-80 max-w-[calc(100vw-32px)] overflow-auto p-3">
         <h3 ref={heading} tabIndex={-1} className="text-sm font-semibold outline-none">MCP servers for {name}</h3>
         <p className="mt-1 text-xs text-muted-foreground">

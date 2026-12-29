@@ -171,6 +171,8 @@ export interface ConversationRoom {
   /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
   queueTargets: Map<string, string[]>;
   settledQueueIds: Set<string>;
+  /** Looks again whether the limit that queued messages wait for has reset. */
+  queueResetTimer?: ReturnType<typeof setTimeout>;
   queueAfterStopTurnIds: Set<string>;
   pendingSequence: PendingTurnSequence | null;
   /** One warning per file and pair of turns, not one per edit. */

@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { conversationFilesNote, readPromptPictures, resolveConversationFiles } from './conversation-files.js';
 import { NOTE_END, NOTE_START, buildRoomDeltaNote, buildRoomRosterNote } from './conversation-room-relay.js';
-import type { ConversationFile, ConversationLimits, RoomEntryMeta } from './conversation-types.js';
+import { hasNextInQueue, type ConversationFile, type ConversationLimits, type RoomEntryMeta } from './conversation-types.js';
 import { CHAT_HARNESSES, reportsLimits } from './acp/catalogue.js';
 import {
   ConversationError, appendEntry, buildRoomSnapshot, clearLimitResume, finishEntries, isMultiAgentRoom,
@@ -303,7 +303,7 @@ export class ConversationTurns {
       if (participant.status === 'working') {
         finishEntries(room, participant.id);
         participant.status = 'ready';
-        if (failed && room.queue.length && !room.queuePaused) {
+        if (failed && hasNextInQueue(room.queue) && !room.queuePaused) {
           room.queuePaused = true;
           room.queuePausedByTurn = turnId;
         }
