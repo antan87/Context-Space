@@ -2,7 +2,7 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import type { FinishRecord, ProgressionDecision, WorkspaceRepository } from '../../types.js';
-import { workingIn } from '../chat/liveSessions.js';
+import { workingIn } from '../../components/sessions/liveSessions.js';
 import { RUNNING_TERMINALS_KEY } from '../../lib/requests/useRunningTerminals.js';
 import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';
 import type { RunningTerminal } from '../../lib/requests/terminals.js';

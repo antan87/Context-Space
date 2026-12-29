@@ -8,7 +8,7 @@ import type { WaitsFor } from './waitingWork.js';
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import type { GoalReached } from '../../../src/shared/plan.js';
 import type { RunningTerminal } from '../lib/requests/terminals.js';
-import { workingIn } from '../features/chat/liveSessions.js';
+import { workingIn } from '../components/sessions/liveSessions.js';
 
 export type WorkGroup = 'needs' | 'working' | 'done' | 'stopped';
 export interface WorkState {

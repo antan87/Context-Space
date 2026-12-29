@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from '../../design/index.js';
 import { accessLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { memoryShare, memoryTone, usageLine } from './chatLimits.js';
 import { ModeOption } from './ModeOption.js';
 import { Bar } from './UsagePanel.js';

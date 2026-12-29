@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { RoomParticipantSnapshot } from '../../../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../../design/index.js';
-import { AgentSign } from '../AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 
 /** Who answers first when the agents take turns. */
 export function TurnOrder({ agents, disabled, onChange }: {

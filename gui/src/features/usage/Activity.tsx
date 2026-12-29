@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { allTokens, cacheShare, type TokenUsageReport } from '../../../../src/shared/token-usage.js';
-import { AgentSign } from '../chat/AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { cn } from '../../lib/utils.js';
 import { Choice, Meter, panel } from './parts.js';
 import { TokenChart, type ChartView } from './TokenChart.js';

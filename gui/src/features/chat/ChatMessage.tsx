@@ -2,7 +2,7 @@ import { memo, type ReactNode } from 'react';
 import type { ConversationFile } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Card } from '../../design/index.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { MessageHandoffIcons } from './AgentMessageHandoffs.js';
 import { harnessLook, PLAIN_SIGN } from '../../harnesses/catalogue.js';
 import { MessageFiles } from './MessageFiles.js';

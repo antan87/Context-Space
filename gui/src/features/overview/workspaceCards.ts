@@ -1,6 +1,6 @@
 import { harnessName } from '../../components/icons/harnessNames.js';
 import { harnessLook } from '../../harnesses/catalogue.js';
-import type { LiveSessions } from '../chat/liveSessions.js';
+import type { LiveSessions } from '../../components/sessions/liveSessions.js';
 import type { Feature, WorkspaceStatus } from '../../types.js';
 import { focusOf } from '../plan/focus.js';
 import { PLAN_READ_ERROR, planFocusLine, workspacePlanProgress, type PlanFocusLine, type PlanProgressInput } from '../plan/planLabels.js';

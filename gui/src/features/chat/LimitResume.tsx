@@ -6,7 +6,7 @@ import { Button, Checkbox, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger } 
 import { apiFetch } from '../../lib/api/client.js';
 import { useConfig } from '../../lib/api/config.js';
 import { accessLook, chosenMode } from './agentLook.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { formatIn, formatReset, type HandoverOptions } from './chatLimits.js';
 import { planName, resetWords } from './resetNotification.js';
 

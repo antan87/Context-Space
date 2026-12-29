@@ -6,7 +6,7 @@
 import { memo, useMemo, type CSSProperties } from 'react';
 import type { RoadGoal, RoadHeld, RoadNext, RoadSurprise } from '../../../../../src/shared/roads.js';
 import { cn } from '../../../lib/utils.js';
-import { AgentSign } from '../../chat/AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 import { heldQuestion } from '../../plan/heldChange.js';
 import { whoName } from '../../plan/planView.js';
 import { goalArea, opens } from './goalArea.js';

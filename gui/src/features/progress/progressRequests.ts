@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
 import type { ProgressFacts, WorkGuidance, WorkspaceLifecycle } from '../../types.js';
-import { workingIn } from '../chat/liveSessions.js';
+import { workingIn } from '../../components/sessions/liveSessions.js';
 import { RUNNING_TERMINALS_KEY } from '../../lib/requests/useRunningTerminals.js';
 import { planFileKey } from '../plan/planFile.js';
 import type { RunningTerminal } from '../../lib/requests/terminals.js';
