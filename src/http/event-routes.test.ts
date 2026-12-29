@@ -108,4 +108,21 @@ describe('GET /api/events', () => {
     expect(after.done).toBe(true);
     expect(bus.listenerCount()).toBe(0);
   });
+
+  it('closes a stalled SSE connection when pending writes exceed maxPendingWrites', async () => {
+    const bus = createServerEventBus();
+    buses.push(bus);
+    const app = new Hono();
+    registerEventRoutes(app, { bus, heartbeatMs: 60_000, maxPendingWrites: 2 });
+
+    const res = await app.request('/api/events');
+    // Intentionally never read from res.body so writes back up, then emit a burst synchronously.
+    expect(bus.listenerCount()).toBe(1);
+    for (let i = 0; i < 10; i++) {
+      bus.emitAppEvent('conversations', `ws-${i}`);
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bus.listenerCount()).toBe(0);
+    await res.body?.cancel().catch(() => {});
+  });
 });

@@ -1,8 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { conversationSummaryQuery } from '../../app/useConversationMenuState.js';
+import { workSummariesRefetchInterval } from '../../app/useWorkSummaries.js';
 import { conversationListQuery } from '../../features/chat/conversationList.js';
 import { runningTerminalsRefetchInterval } from '../../features/chat/useRunningTerminals.js';
+import { workspaceServicesRefetchInterval } from '../../features/services/serviceRequests.js';
 import {
   createAppEventBus,
   parseAppEvent,
@@ -119,6 +121,7 @@ describe('queryKeysForAppEvent and reactive fallback intervals', () => {
   it('maps workspace-scoped and global events to expected query keys', () => {
     expect(queryKeysForAppEvent({ type: 'terminals', workspace: 'demo', seq: 1, timestamp: 't' })).toEqual([
       ['running-terminals'],
+      ['workspace-summaries'],
       ['terminal-status', 'demo'],
     ]);
     expect(queryKeysForAppEvent({ type: 'line-notes', workspace: 'demo', seq: 2, timestamp: 't' })).toEqual([
@@ -130,7 +133,7 @@ describe('queryKeysForAppEvent and reactive fallback intervals', () => {
     ]);
   });
 
-  it('restarts fallback polling reactively when EventBus disconnects and polls running terminals while active', () => {
+  it('restarts fallback polling reactively when EventBus disconnects and keeps safety polls for CLI summaries and services', () => {
     expect(conversationSummaryQuery('demo', true).refetchInterval).toBe(false);
     expect(conversationSummaryQuery('demo', false).refetchInterval).toBe(20_000);
     expect(conversationListQuery('demo', true).refetchInterval).toBe(false);
@@ -138,6 +141,14 @@ describe('queryKeysForAppEvent and reactive fallback intervals', () => {
     expect(runningTerminalsRefetchInterval(true, 0)).toBe(false);
     expect(runningTerminalsRefetchInterval(true, 2)).toBe(4000);
     expect(runningTerminalsRefetchInterval(false, 0)).toBe(4000);
+    // CLI work/prompt timestamps keep a 30 s safety poll while connected.
+    expect(workSummariesRefetchInterval(true)).toBe(30_000);
+    expect(workSummariesRefetchInterval(false)).toBe(10_000);
+    // Services keep an idle safety poll while connected so CLI-started services appear.
+    expect(workspaceServicesRefetchInterval(true, undefined)).toBe(20_000);
+    expect(workspaceServicesRefetchInterval(true, { runningState: [], runningOrchestrators: [] })).toBe(20_000);
+    expect(workspaceServicesRefetchInterval(true, { runningState: [{} as never], runningOrchestrators: [] })).toBe(15_000);
+    expect(workspaceServicesRefetchInterval(false, { runningState: [], runningOrchestrators: [] })).toBe(3000);
   });
 
   it('includes plan, waiting questions, agent messages, and workspace rows in RECONNECT_KEYS', () => {
@@ -206,6 +217,7 @@ describe('createAppEventBus', () => {
     vi.advanceTimersByTime(100);
     expect(invalidated).toEqual([
       { queryKey: ['running-terminals'], refetchType: 'active' },
+      { queryKey: ['workspace-summaries'], refetchType: 'active' },
       { queryKey: ['terminal-status', 'alpha'], refetchType: 'active' },
     ]);
     expect(workroomEvents).toEqual([6]);
@@ -274,9 +286,11 @@ describe('createAppEventBus', () => {
     expect(tab2Client.invalidated).toContainEqual({ queryKey: ['running-terminals'], refetchType: 'active' });
 
     // Closing tab 1 releases the lock and tab 2 seamlessly takes over as leader.
+    // While the replacement leader's stream is still connecting, connected flips false until ready arrives.
     stop1();
     await Promise.resolve();
     expect(sources).toHaveLength(2);
+    expect(tab2.connected).toBe(false);
     tab2Client.invalidated.length = 0;
     sources[1]!.emit('ready', { seq: 1, timestamp: '2026-12-29T00:00:02.000Z' });
     expect(tab2.connected).toBe(true);
@@ -284,6 +298,48 @@ describe('createAppEventBus', () => {
 
     stop2();
     expect(sources[1]!.closed).toBe(true);
+  });
+
+  it('cancels cold in-flight fetches before invalidating so event-driven refreshes are not discarded', async () => {
+    vi.useFakeTimers();
+    const sources: FakeEventSource[] = [];
+    const callOrder: string[] = [];
+    const queryClient = {
+      getQueryCache: () => ({
+        findAll: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+          queryKey[0] === 'plan-file'
+            ? [{ state: { fetchStatus: 'fetching', data: undefined } }]
+            : [],
+      }),
+      cancelQueries: vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => {
+        callOrder.push(`cancel:${String(queryKey[0])}`);
+      }),
+      invalidateQueries: vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => {
+        callOrder.push(`invalidate:${String(queryKey[0])}`);
+      }),
+    } as unknown as QueryClient;
+
+    const bus = createAppEventBus({
+      url: '/api/events',
+      coalesceMs: 50,
+      isHidden: () => false,
+      createChannel: null,
+      createSource: () => {
+        const s = new FakeEventSource();
+        sources.push(s);
+        return s;
+      },
+    });
+
+    const stop = bus.start(queryClient);
+    sources[0]!.emit('ready', { seq: 0, timestamp: '2026-12-29T00:00:00.000Z' });
+    sources[0]!.emit('plan', { type: 'plan', workspace: 'alpha', seq: 1, timestamp: '2026-12-29T00:00:01.000Z' });
+    vi.advanceTimersByTime(50);
+    await Promise.resolve();
+
+    expect(callOrder).toContain('cancel:plan-file');
+    expect(callOrder.indexOf('cancel:plan-file')).toBeLessThan(callOrder.indexOf('invalidate:plan-file'));
+    stop();
   });
 
   it('defers non-attention refetches while hidden so background tabs make zero non-alert requests (R1)', () => {

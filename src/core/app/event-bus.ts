@@ -8,8 +8,40 @@
  * publish without introducing dependency cycles.
  */
 
+import { readFileSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 import type { AppEvent, AppEventKind, WorkspaceWakeKind } from '../../shared/events.js';
+
+const workspaceIdCache = new Map<string, { mtimeMs: number; id: string | undefined }>();
+
+/**
+ * Resolves the full workspace ID (including hierarchical IDs such as `user/alice/work`)
+ * from the workspace's manifest, mtime-cached to avoid repeated reads. Returns `undefined`
+ * when no manifest is present so callers fall back to unscoped invalidation rather than a
+ * truncated `path.basename` that would miss hierarchical keys.
+ */
+export function resolveWorkspaceId(workspaceRoot: string): string | undefined {
+  const key = path.resolve(workspaceRoot);
+  for (const manifestName of ['contextspace.json', '.nexusflow.json']) {
+    const manifestPath = path.join(key, manifestName);
+    try {
+      const stat = statSync(manifestPath);
+      const cached = workspaceIdCache.get(key);
+      if (cached && cached.mtimeMs === stat.mtimeMs) return cached.id;
+      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { branchName?: unknown; id?: unknown };
+      const id = typeof parsed.branchName === 'string' && parsed.branchName.length > 0
+        ? parsed.branchName
+        : (typeof parsed.id === 'string' && parsed.id.length > 0 ? parsed.id : undefined);
+      if (workspaceIdCache.size >= 512) workspaceIdCache.delete(workspaceIdCache.keys().next().value!);
+      workspaceIdCache.set(key, { mtimeMs: stat.mtimeMs, id });
+      return id;
+    } catch {
+      // Manifest missing or unreadable; try the next candidate.
+    }
+  }
+  workspaceIdCache.delete(key);
+  return undefined;
+}
 
 export type AppEventListener = (event: AppEvent) => void;
 export type WorkspaceWakeListener = (kind?: WorkspaceWakeKind) => void;
@@ -123,7 +155,7 @@ export function createServerEventBus(): ServerEventBus {
       }
     }
     if (kind) {
-      const wsId = workspaceId ?? path.basename(key);
+      const wsId = workspaceId ?? resolveWorkspaceId(key);
       if (kind === 'db') {
         emitAppEventCoalesced('plan', wsId, 75);
         emitAppEventCoalesced('board', wsId, 75);

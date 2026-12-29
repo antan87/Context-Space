@@ -1,6 +1,8 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createServerEventBus } from './event-bus.js';
+import { createServerEventBus, resolveWorkspaceId } from './event-bus.js';
 import type { AppEvent } from '../../shared/events.js';
 
 describe('ServerEventBus', () => {
@@ -95,5 +97,40 @@ describe('ServerEventBus', () => {
     bus.dispose();
     vi.advanceTimersByTime(500);
     expect(received).toEqual([]);
+  });
+
+  it('resolves full hierarchical workspace IDs from contextspace.json instead of truncating with path.basename', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'evbus-hier-'));
+    const deepDir = path.join(tmp, 'user', 'alice', 'work');
+    const bareDir = path.join(tmp, 'bare');
+    await fs.mkdir(deepDir, { recursive: true });
+    await fs.mkdir(bareDir, { recursive: true });
+    await fs.writeFile(path.join(deepDir, 'contextspace.json'), JSON.stringify({
+      id: 'user/alice/work',
+      branchName: 'user/alice/work',
+    }));
+
+    vi.useFakeTimers();
+    try {
+      expect(resolveWorkspaceId(deepDir)).toBe('user/alice/work');
+      expect(resolveWorkspaceId(bareDir)).toBeUndefined();
+
+      const bus = makeBus();
+      const events: AppEvent[] = [];
+      bus.subscribeAppEvents((ev) => events.push(ev));
+
+      bus.notifyWorkspace(deepDir, 'db');
+      bus.notifyWorkspace(bareDir, 'line-notes');
+      vi.advanceTimersByTime(100);
+
+      expect(events.map((e) => `${e.type}:${e.workspace ?? '*'}`)).toEqual([
+        'plan:user/alice/work',
+        'board:user/alice/work',
+        'line-notes:*',
+      ]);
+    } finally {
+      vi.useRealTimers();
+      await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    }
   });
 });

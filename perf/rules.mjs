@@ -377,8 +377,14 @@ const RULES = {
         await ctx.backend.counters(true);
         await sleep(15_000); // idle window (SSE-driven when connected, or 10 s fallback poll)
         const c = await ctx.backend.counters();
-        const whole = Object.entries({ ...onLoad.requests, ...c.requests })
-          .filter(([request]) => /\/conversation(\?|$)/.test(request) && !request.includes(`/${WS[0]}/`)).map(([request, r]) => `${request} ×${r.count}`);
+        const combined = new Map();
+        for (const source of [onLoad.requests, c.requests]) {
+          for (const [request, r] of Object.entries(source)) {
+            combined.set(request, (combined.get(request) ?? 0) + r.count);
+          }
+        }
+        const whole = [...combined.entries()]
+          .filter(([request]) => /\/conversation(\?|$)/.test(request) && !request.includes(`/${WS[0]}/`)).map(([request, count]) => `${request} ×${count}`);
         const summaries = requestsMatching(onLoad, /\/conversations\/summaries(\?|$)/) + requestsMatching(c, /\/conversations\/summaries(\?|$)/);
         return {
           verdict: whole.length ? 'fail' : summaries ? 'pass' : 'inconclusive',

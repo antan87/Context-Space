@@ -349,7 +349,7 @@ describe('backend-owned terminals', () => {
     expect(() => f.manager.control('alice', 'workspace', id, f.client, { type: 'input', data: 'lost' })).toThrow('exited');
     f.manager.dispose(); expect(f.terminate).not.toHaveBeenCalled();
   });
-  it('emits a coalesced terminals event when a running terminal produces output', async () => {
+  it('does not let stdout output delay a terminal exit event on the server EventBus', async () => {
     serverEventBus.dispose();
     vi.useFakeTimers();
     const f = fixture();
@@ -362,9 +362,12 @@ describe('backend-owned terminals', () => {
     try {
       f.output('chunk 1');
       f.output('chunk 2');
-      f.output('chunk 3');
+      // Stdout alone does not schedule a 2 s EventBus timer (running terminals poll every 4 s).
+      vi.advanceTimersByTime(100);
       expect(events).toEqual([]);
-      vi.advanceTimersByTime(2_000);
+      // An exit right after output still emits promptly at 150 ms instead of waiting 2 s.
+      f.exit(0);
+      vi.advanceTimersByTime(150);
       expect(events).toEqual(['terminals']);
     } finally {
       unsub();

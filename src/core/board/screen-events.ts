@@ -36,7 +36,7 @@ import { getWorkspaceRepoPaths } from '../../utils/multi-git.js';
 import { resolveFeatureRepoPath } from '../../utils/feature.js';
 import { createCommitWatcher } from '../workspace/repo-watch.js';
 import { workspaceFileScope, workspaceFilesSignature } from '../documents/workspace-files.js';
-import { serverEventBus } from '../app/event-bus.js';
+import { resolveWorkspaceId, serverEventBus } from '../app/event-bus.js';
 import { createWorkspaceFsWatcher } from './workspace-fs-watch.js';
 import {
   cleanLineNumber as lineNumber,
@@ -407,11 +407,18 @@ function forgetLeft(remembered: Set<string>, window: ReadonlySet<string>): void 
 }
 
 const lastExportScan = new Map<string, string>();
+const exportRetryAfter = new Map<string, number>();
+export const DB_EXPORT_FAILURE_BACKOFF_MS = 15_000;
 
 /** A moved workspace's revision, questions to the person, finished checks and pending drafts. A busy poll keeps the last token. */
-export async function dbPollToken(workspaceRoot: string, last: string | null | undefined = null): Promise<string | null> {
+export async function dbPollToken(
+  workspaceRoot: string,
+  last: string | null | undefined = null,
+  nowMs: number = Date.now(),
+): Promise<string | null> {
   if (readSwitch(workspaceRoot)?.state !== 'on') {
     lastExportScan.delete(workspaceRoot);
+    exportRetryAfter.delete(workspaceRoot);
     return null;
   }
   const { readAppDb } = await import('../database/workspace-db-app.js');
@@ -428,10 +435,16 @@ export async function dbPollToken(workspaceRoot: string, last: string | null | u
   });
   const state = await read().catch(() => null);
   if (!state) return last ?? null;
+  const retryAt = exportRetryAfter.get(workspaceRoot);
+  if (retryAt !== undefined && nowMs < retryAt) return state.token;
   try {
     const signature = `${state.revision}/${await manifestSignature(workspaceRoot)}/${await exportDiskSignature(workspaceRoot)}`;
-    if (lastExportScan.get(workspaceRoot) === signature) return state.token;
+    if (lastExportScan.get(workspaceRoot) === signature) {
+      exportRetryAfter.delete(workspaceRoot);
+      return state.token;
+    }
     const refreshed = await runDbWrite(workspaceRoot, { type: 'draft-refresh' });
+    exportRetryAfter.delete(workspaceRoot);
     // Cache the pre-scan inputs even when draft-refresh returns false (archived workspaces),
     // so repeated wakeups never re-run draft-refresh and spin on lock-file churn.
     if (lastExportScan.size >= 256) lastExportScan.delete(lastExportScan.keys().next().value!);
@@ -439,6 +452,8 @@ export async function dbPollToken(workspaceRoot: string, last: string | null | u
     if (!refreshed) return state.token;
     return (await read()).token;
   } catch {
+    if (exportRetryAfter.size >= 256) exportRetryAfter.delete(exportRetryAfter.keys().next().value!);
+    exportRetryAfter.set(workspaceRoot, nowMs + DB_EXPORT_FAILURE_BACKOFF_MS);
     return state.token;
   }
 }
@@ -459,15 +474,20 @@ export async function* watchLiveEvents(
     pollMs?: number;
     /** How often documents are looked at; only tests change it. */
     filesPollMs?: number;
+    /** Explicit full workspace ID (e.g. `user/alice/work`); falls back to manifest resolution. */
+    workspaceId?: string;
     now?: () => number;
     /** Called after each read of the files with how many events it held and how many the feed remembers. For tests and diagnostics. */
     onRead?: (state: { window: number; remembered: number }) => void;
+    /** Called once per feed iteration (even when ledgers are unchanged). For tests and diagnostics. */
+    onCycle?: () => void;
   } = {},
 ): AsyncGenerator<LiveEvent> {
   const clock = options.now ?? Date.now;
   const explicitPollMs = options.pollMs;
   const filesPollMs = options.filesPollMs ?? SCREEN_FILES_POLL_MS;
-  const workspaceId = path.basename(path.resolve(workspaceRoot));
+  const minFilesScanGapMs = Math.min(filesPollMs, 1_000);
+  const explicitWorkspaceId = options.workspaceId;
   // What was sent, and what was left out of the first replay: both only as far as the files can still be read.
   const seen = new Set<string>();
   const heldBack = new Set<string>();
@@ -488,6 +508,7 @@ export async function* watchLiveEvents(
   let commitsLast: string | undefined;
   let filesLast: string | undefined;
   let lastFilesCheckMs = -Infinity;
+  let pendingFilesScan = false;
   const currentScope = async () => {
     const signature = await manifestSignature(workspaceRoot);
     if (!scope || scope.signature !== signature) {
@@ -495,6 +516,11 @@ export async function* watchLiveEvents(
     }
     return scope.value;
   };
+  const currentWorkspaceId = (wsScope?: Awaited<ReturnType<typeof workspaceFileScope>> | null): string | undefined =>
+    explicitWorkspaceId
+    ?? wsScope?.feature.branchName
+    ?? wsScope?.feature.id
+    ?? resolveWorkspaceId(workspaceRoot);
   let wakePause: (() => void) | null = null;
   let wakePending = false;
   let wokeByFs = false;
@@ -544,8 +570,10 @@ export async function* watchLiveEvents(
 
   try {
     while (!options.signal?.aborted) {
+      options.onCycle?.();
       wakePending = false;
       const shouldScanFiles = wokeByFs || wokeByFilesEvent;
+      if (shouldScanFiles) pendingFilesScan = true;
       wokeByFs = false;
       wokeByFilesEvent = false;
       const now = clock();
@@ -553,6 +581,8 @@ export async function* watchLiveEvents(
       const commitsEvent = await drainSettledCommitsEvent(now);
       if (commitsEvent) yield commitsEvent;
       const commitsYielded = Boolean(commitsEvent);
+      const workspaceScope = await currentScope();
+      const workspaceId = currentWorkspaceId(workspaceScope);
       // A plan written by any tool is on screen within a wake, not at the next read of the plan.
       const planNow = await signature([planFile, nowFile]);
       if (planLast !== undefined && planNow !== planLast) {
@@ -565,7 +595,6 @@ export async function* watchLiveEvents(
         serverEventBus.emitAppEventCoalesced('line-notes', workspaceId, 75);
       }
       lineNotesLast = lineNotesNow;
-      const workspaceScope = await currentScope();
       let repoPaths: string[] = [];
       if (workspaceScope) {
         repoPaths = workspaceScope.feature.repos.map((repo) => path.resolve(resolveFeatureRepoPath(workspaceScope.feature, workspaceRoot, repo)));
@@ -575,8 +604,10 @@ export async function* watchLiveEvents(
           yield { type: 'commits', timestamp: new Date(now).toISOString() };
         }
         commitsLast = commitsNow;
-        if (first || shouldScanFiles || wallNow - lastFilesCheckMs >= filesPollMs) {
+        const filesGapElapsed = wallNow - lastFilesCheckMs >= minFilesScanGapMs;
+        if (first || (filesGapElapsed && (pendingFilesScan || wallNow - lastFilesCheckMs >= filesPollMs))) {
           lastFilesCheckMs = wallNow;
+          pendingFilesScan = false;
           const discovered: string[] = [];
           const filesNow = await workspaceFilesSignature(workspaceRoot, workspaceScope, (dir) => {
             if (discovered.length < MAX_NESTED_DOC_WATCHES) discovered.push(dir);
@@ -590,7 +621,7 @@ export async function* watchLiveEvents(
         }
       }
       // A database edit, check, or restore makes the open screen read the plan and board again.
-      const token = await dbPollToken(workspaceRoot, dbLast);
+      const token = await dbPollToken(workspaceRoot, dbLast, wallNow);
       if (dbLast !== undefined && token !== null && token !== dbLast) {
         const timestamp = new Date(now).toISOString();
         serverEventBus.emitAppEventCoalesced('plan', workspaceId, 75);
@@ -643,7 +674,11 @@ export async function* watchLiveEvents(
         first = false;
       }
       if (pendingPrRepos.size === 0 && !wakePending) {
-        const sleepMs = explicitPollMs ?? (fsWatcher.active ? SCREEN_FEED_FALLBACK_POLL_MS : SCREEN_FEED_POLL_MS);
+        let sleepMs = explicitPollMs ?? (fsWatcher.active ? SCREEN_FEED_FALLBACK_POLL_MS : SCREEN_FEED_POLL_MS);
+        if (pendingFilesScan && workspaceScope) {
+          const remaining = Math.max(10, minFilesScanGapMs - (Date.now() - lastFilesCheckMs));
+          sleepMs = Math.min(sleepMs, remaining);
+        }
         await pause(sleepMs, options.signal, (wake) => { wakePause = wake; });
       }
       wakePause = null;

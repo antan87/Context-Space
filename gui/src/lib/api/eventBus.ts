@@ -88,6 +88,7 @@ export function queryKeysForAppEvent(event: AppEvent): readonly (readonly unknow
     case 'terminals':
       return [
         ['running-terminals'],
+        ['workspace-summaries'],
         ws ? ['terminal-status', ws] : ['terminal-status'],
       ];
     case 'workspaces':
@@ -182,6 +183,8 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
   const isHidden = options.isHidden ?? (() => typeof document !== 'undefined' && document.hidden);
 
   let connected = false;
+  // Intentionally false on a clean first connect so startup queries are not doubled;
+  // any initial connect error, mid-session drop, or leader failover flips this to true.
   let needsCatchup = false;
   let isLeader = false;
   let activeClients = 0;
@@ -203,13 +206,26 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     for (const listener of [...connectedListeners]) listener();
   };
 
+  const invalidateActive = (queryClient: QueryClient, queryKey: readonly unknown[]) => {
+    const matching = queryClient.getQueryCache?.().findAll({ queryKey, type: 'active' }) ?? [];
+    const coldFetching = matching.some((q) => q.state.fetchStatus === 'fetching' && q.state.data === undefined);
+    if (coldFetching && typeof queryClient.cancelQueries === 'function') {
+      // Invalidation alone reuses a cold in-flight fetch whose snapshot may predate this event.
+      void queryClient.cancelQueries({ queryKey, exact: false }).then(() =>
+        queryClient.invalidateQueries({ queryKey, refetchType: 'active' }),
+      );
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey, refetchType: 'active' });
+  };
+
   const invalidateKey = (queryClient: QueryClient, queryKey: readonly unknown[], allowWhileHidden = false) => {
     if (isHidden() && !allowWhileHidden) {
       deferredKeys.set(JSON.stringify(queryKey), queryKey);
       void queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
       return;
     }
-    void queryClient.invalidateQueries({ queryKey, refetchType: 'active' });
+    invalidateActive(queryClient, queryKey);
   };
 
   const refreshReconnectKeys = () => {
@@ -224,7 +240,7 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
     const keys = [...deferredKeys.values()];
     deferredKeys.clear();
     for (const queryKey of keys) {
-      void currentQueryClient.invalidateQueries({ queryKey, refetchType: 'active' });
+      invalidateActive(currentQueryClient, queryKey);
     }
   };
 
@@ -359,7 +375,11 @@ export function createAppEventBus(options: AppEventBusOptions = {}): AppEventBus
       if (activeClients === 0 || abort.signal.aborted) return Promise.resolve();
       const wasFollower = connected;
       isLeader = true;
-      if (wasFollower) needsCatchup = true;
+      if (wasFollower) {
+        needsCatchup = true;
+        setConnected(false);
+        broadcast({ kind: 'status', connected: false });
+      }
       open();
       return new Promise<void>((resolve) => {
         releaseLeader = resolve;

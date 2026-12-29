@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import * as path from 'node:path';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { summarizeConversation } from './conversation-summary.js';
@@ -40,7 +39,7 @@ import { LimitResumes } from './conversation-limits.js';
 import { LimitHandovers } from './conversation-handover.js';
 import { AgentSettings } from './agent-settings.js';
 import { RoomTokens } from './room-tokens.js';
-import { serverEventBus } from '../core/app/event-bus.js';
+import { resolveWorkspaceId, serverEventBus } from '../core/app/event-bus.js';
 
 export { ConversationError } from './conversation-room.js';
 export { withoutNotes } from './agent-events.js';
@@ -314,11 +313,15 @@ export class Conversations {
     const waiting = prompts.map((p) => `${p.requestId}:${p.kind}`).join(',');
     const summary = summarizeConversation(room.snapshot);
     const agentFeed = agentMessagesOf(room.snapshot);
-    const agentMsgTag = `${agentFeed.items.length}:${agentFeed.items.at(-1)?.id ?? ''}:${agentFeed.exchange ? '1' : '0'}`;
+    const pendingHops = agentFeed.items
+      .filter((item) => item.kind === 'waiting')
+      .map((item) => `${item.id}:${item.status}`)
+      .join(',');
+    const agentMsgTag = `${agentFeed.items.length}:${agentFeed.items.at(-1)?.id ?? ''}:${agentFeed.exchange ? '1' : '0'}:${pendingHops}`;
     const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${waiting}|${participants}|${agentMsgTag}`;
     if (this.roomEventFingerprints.get(key) === fingerprint) return;
     this.roomEventFingerprints.set(key, fingerprint);
-    serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);
+    serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
   }
 
   private clearWaitingRoom(cwd: string, roomId: string): void {
@@ -433,7 +436,7 @@ export class Conversations {
     this.rooms.show(cwd, id);
     this.closeIdle(cwd);
     this.notify(cwd);
-    serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);
+    serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
   }
 
   private primarySession(room: ConversationRoom): string | undefined {
@@ -1321,7 +1324,7 @@ export class Conversations {
         if (key.startsWith(`${cwd}\0`)) this.roomEventFingerprints.delete(key);
       }
       this.notify(cwd);
-      serverEventBus.emitAppEventCoalesced('conversations', path.basename(cwd), 150);
+      serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
     }
     this.notifyActivity();
   }

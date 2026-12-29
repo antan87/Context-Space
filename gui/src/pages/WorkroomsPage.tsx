@@ -181,6 +181,7 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
   const [handoffMessage, setHandoffMessage] = useState('');
   const [pausedRooms, setPausedRooms] = useState<PausedWorkroom[]>([]);
   const [quarantinedRooms, setQuarantinedRooms] = useState<QuarantinedWorkroom[]>([]);
+  const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const busyRef = useRef<string | null>(null);
   const streamHeadingRef = useRef<HTMLHeadingElement>(null);
   const toolBackButtonRef = useRef<HTMLButtonElement>(null);
@@ -201,6 +202,7 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
     try {
       const result = await apiFetch<{ status: WorkroomStatus }>('/api/workrooms/status');
       setStatus((current) => reconcileStatus(current, result.status));
+      setStatusLoadFailed(false);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         try {
@@ -208,12 +210,15 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
           setStatus(session.active && session.locked && session.roomType
             ? { mode: 'locked', roomType: session.roomType }
             : { mode: 'idle' });
+          setStatusLoadFailed(false);
           return;
         } catch (sessionError) {
+          setStatusLoadFailed(true);
           if (notify) showToast(errorMessage(sessionError), 'error');
           return;
         }
       }
+      setStatusLoadFailed(true);
       if (notify) showToast(errorMessage(error), 'error');
     }
   }, [showToast]);
@@ -228,7 +233,16 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
   }, []);
 
   const busConnected = useEventBusConnected();
+  const prevBusConnectedRef = useRef(busConnected);
   useAppEventSubscription('workrooms', () => { void refreshStatus(); });
+
+  useEffect(() => {
+    const wasConnected = prevBusConnectedRef.current;
+    prevBusConnectedRef.current = busConnected;
+    if (!wasConnected && busConnected) {
+      void refreshStatus();
+    }
+  }, [busConnected, refreshStatus]);
 
   useEffect(() => {
     void Promise.all([
@@ -243,10 +257,10 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
 
   const workroomActive = status.mode === 'host' || status.mode === 'guest';
   useEffect(() => {
-    if (busConnected && !workroomActive) return;
+    if (busConnected && !workroomActive && !statusLoadFailed) return;
     const timer = window.setInterval(() => void refreshStatus(), 3_000);
     return () => window.clearInterval(timer);
-  }, [busConnected, workroomActive, refreshStatus]);
+  }, [busConnected, workroomActive, statusLoadFailed, refreshStatus]);
 
   useEffect(() => {
     if (!workspaceId) {
