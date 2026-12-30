@@ -23,7 +23,7 @@ import { findSources } from './found.js';
 import { suggestShape } from './suggest.js';
 import { AddressBlockedError, sendRequest, type SendRequest, type VendorAnswer } from './request.js';
 import {
-  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, MAX_FILE, queryProblem, readJsonFile, readVendor, sha256, whatIsWrong, widgetSchema, writeVendor,
+  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, MAX_FILE, queryProblem, readJsonFile, readVendor, savedSize, sha256, whatIsWrong, widgetSchema, writeVendor,
   type LoadedVendor,
 } from './vendors.js';
 
@@ -36,6 +36,8 @@ const MAX_ROWS = 500;
 const KEPT_ANSWERS = 200;
 /** Together, in characters. The oldest go first. */
 const KEPT_SIZE = 32 * 1024 * 1024;
+/** The permissions of every workspace are in one file. */
+const MAX_PERMISSIONS = 4 * 1024 * 1024;
 /** How much of an answer an agent gets to see at once. */
 const AGENT_SAMPLE = 12_000;
 const AGENT_ROWS = 100;
@@ -188,7 +190,7 @@ export class Dashboards {
       const permissions = await this.readPermissions();
       const others = this.agentsOf(permissions, workspace).filter((id) => id !== connection);
       permissions.agents[this.agentsKey(workspace)] = on ? [...others, connection] : others;
-      await atomicWriteJson(this.allowedPath, permissions);
+      await this.writePermissions(permissions);
     });
   }
 
@@ -239,7 +241,7 @@ export class Dashboards {
       const permissions = await this.readPermissions();
       if (!this.agentsOf(permissions, workspace).includes(connectionId)) return;
       permissions.allowed[allowedKey(workspace, widget.id)] = { digest: widgetDigest(vendor, widget), connection: connectionId, at: new Date(this.now()).toISOString(), agent: true };
-      await atomicWriteJson(this.allowedPath, permissions);
+      await this.writePermissions(permissions);
     });
     return { widget, result: { ...tried, rows: tried.rows?.slice(0, 20) ?? null } };
   }
@@ -321,6 +323,7 @@ export class Dashboards {
       const slug = content.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'widget';
       const used = id === undefined ? await listJson(folder) : [];
       const chosen = id === undefined ? (used.includes(`${slug}.json`) ? `${slug}-${randomUUID().slice(0, 8)}` : slug) : this.widgetId(id);
+      if (savedSize(content) > MAX_FILE) throw new DashboardError('This widget is too large to save. Shorten its query or its code.');
       await atomicWriteJson(path.join(folder, `${chosen}.json`), content);
       return { ...content, id: chosen };
     });
@@ -358,7 +361,7 @@ export class Dashboards {
     await this.oneAtATime(async () => {
       const permissions = await this.readPermissions();
       for (const key of Object.keys(permissions.allowed)) if (key.startsWith(allowedKey(root, ''))) delete permissions.allowed[key];
-      await atomicWriteJson(this.allowedPath, permissions);
+      await this.writePermissions(permissions);
     });
   }
 
@@ -369,7 +372,7 @@ export class Dashboards {
       catch (error) { throw (error as NodeJS.ErrnoException).code === 'ENOENT' ? new DashboardError('That widget is already gone.', 'missing') : error; }
       const permissions = await this.readPermissions();
       delete permissions.allowed[allowedKey(workspace, id)];
-      await atomicWriteJson(this.allowedPath, permissions);
+      await this.writePermissions(permissions);
     });
   }
 
@@ -381,7 +384,7 @@ export class Dashboards {
       if (!connections.some((c) => c.id === connection && c.vendor === widget.vendor && !c.outdated)) throw new DashboardError('Connect the vendor first.');
       const permissions = await this.readPermissions();
       permissions.allowed[allowedKey(workspace, id)] = { digest, connection, at: new Date(this.now()).toISOString() };
-      await atomicWriteJson(this.allowedPath, permissions);
+      await this.writePermissions(permissions);
     });
   }
 
@@ -651,15 +654,19 @@ export class Dashboards {
     }
   }
   private async writeConnections(connections: SavedConnection[]): Promise<void> {
-    const text = `${JSON.stringify({ version: 1, connections }, null, 2)}\n`;
     // A larger file could not be read again, and then no connection could be removed either.
-    if (Buffer.byteLength(text) > MAX_FILE) throw new DashboardError('There is no room for this connection. Remove one you no longer use, or keep its key in an environment variable.');
+    if (savedSize({ version: 1, connections }) > MAX_FILE) throw new DashboardError('There is no room for this connection. Remove one you no longer use, or keep its key in an environment variable.');
     await fs.mkdir(this.home, { recursive: true, mode: 0o700 });
-    await atomicWriteFile(this.connectionsPath, text, undefined, { mode: 0o600 });
+    await atomicWriteFile(this.connectionsPath, `${JSON.stringify({ version: 1, connections }, null, 2)}\n`, undefined, { mode: 0o600 });
   }
   private async readPermissions(): Promise<Permissions> {
-    const value = await readJsonFile(this.allowedPath);
+    const value = await readJsonFile(this.allowedPath, MAX_PERMISSIONS);
     return value === undefined ? { version: 1, allowed: {}, agents: {} } : allowedFile.parse(value);
+  }
+
+  private async writePermissions(permissions: Permissions): Promise<void> {
+    if (savedSize(permissions) > MAX_PERMISSIONS) throw new DashboardError('There is no room for another permission. Remove widgets you no longer use.');
+    await atomicWriteJson(this.allowedPath, permissions);
   }
 
   private async asked<T>(read: () => T | Promise<T>): Promise<T> {

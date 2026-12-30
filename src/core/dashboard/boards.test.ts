@@ -125,6 +125,33 @@ describe('one number a day', () => {
     expect(pastOf(readings)).toEqual([{ day: '2026-12-02', value: 8 }]);
     expect(connection).toBeTruthy();
   });
+
+  it('starts again with another connection, and shows agents only what was read with one they may use', async () => {
+    const { id, root, connection } = await withWidgets();
+    await boards.readToday();
+    const other = (await dashboards.saveConnection({ ...input, name: 'Other', vendor: 'acme' })).connection!.id;
+    await dashboards.letAgentsRead(root, other, true);
+    now += DAY; answer = says({ open: 9 });
+    // The agent keeps the widget and its query, and only reads with the other connection.
+    const { id: _id, vendor: _vendor, ...widget } = (await dashboards.view(root)).widgets.find((entry) => entry.widget.id === 'open-orders')!.widget;
+    await dashboards.agentSaveWidget(root, other, widget, 'open-orders');
+    await boards.run(id, 'open-orders', 24);
+    const theirs = { day: '2026-12-02', value: 9, changed: true };
+    expect((await boards.view(id)).readings['open-orders']).toEqual([{ day: '2026-12-01', value: 4 }, theirs]);
+    expect(await boards.readingsForAgents(id)).toEqual({ 'open-orders': [theirs] });
+    await dashboards.letAgentsRead(root, other, false);
+    expect(await boards.readingsForAgents(id)).toEqual({});
+    await dashboards.letAgentsRead(root, connection, true);
+    expect(await boards.readingsForAgents(id)).toEqual({ 'open-orders': [{ day: '2026-12-01', value: 4 }] });
+  });
+
+  it('keeps no number when the widget changed while it was read', async () => {
+    const { id, root } = await withWidgets();
+    const { id: _id, ...widget } = (await dashboards.view(root)).widgets.find((entry) => entry.widget.id === 'open-orders')!.widget;
+    const slow = new Dashboards({ home, now: () => now, env: {}, send: async () => { await dashboards.saveWidget(root, { ...widget, draw: { kind: 'number', formula: 'open * 2' } }, 'open-orders'); return answer; } });
+    await new Boards(slow, () => now).run(id, 'open-orders', 24);
+    expect((await boards.view(id)).readings['open-orders']).toBeUndefined();
+  });
 });
 
 describe('an agent that needs a source', () => {

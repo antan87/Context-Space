@@ -120,6 +120,9 @@ export function readVendor(value: unknown, builtIn: boolean): LoadedVendor {
   return { description, view: { id, name, description: about, ...(icon ? { icon } : {}), builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: requestDigest(description) } };
 }
 
+/** How large a value is once saved. A file above the limit of `readJsonFile` could be written but never read again. */
+export const savedSize = (value: unknown): number => Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`);
+
 export async function readJsonFile(file: string, limit = MAX_FILE): Promise<unknown> {
   const read = await readRegularFile(file);
   if (!read) return undefined;
@@ -156,6 +159,7 @@ export async function writeVendor(ownFolder: string, value: unknown): Promise<Lo
   const vendor = readVendor(value, false);
   const existing = (await loadVendors(ownFolder)).vendors.get(vendor.view.id);
   if (existing?.view.builtIn) throw new Error(`"${vendor.view.id}" is already the name of a vendor that comes with the app`);
+  if (savedSize(vendor.description) > MAX_FILE) throw new Error('the description is too large');
   await atomicWriteJson(path.join(ownFolder, `${vendor.view.id}.json`), vendor.description);
   return vendor;
 }

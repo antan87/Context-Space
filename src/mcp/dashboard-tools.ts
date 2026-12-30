@@ -121,9 +121,9 @@ export const dashboardTools: NexusFlowTool[] = [
     `Read the person's dashboards: the ones of the whole app (Dashboards in the app) and the one of this workspace (Insights). First call it without "widget": you get every widget in one line with its number now, the connections you may read with, how to write queries for them, and their ready-made widgets. Give "widget" to get all rows of one. Use it before a decision that real numbers can settle, such as what to work on next or whether a change helped, and say which number you used. ${OUTSIDE}`,
     readSchema, true, async (input, { root, board }) => {
       const { dashboards, boards } = await loadBoards();
-      const [access, widgets, { boards: all }, view, { vendors }] = await Promise.all([
+      const [access, widgets, { boards: all }, view, readings, { vendors }] = await Promise.all([
         dashboards.forAgents(root), dashboards.agentWidgets(root, input.range as DashboardRange, input.widget), boards.list(),
-        board === undefined ? null : boards.view(board), dashboards.vendors(),
+        board === undefined ? null : boards.view(board), board === undefined ? null : boards.readingsForAgents(board), dashboards.vendors(),
       ]);
       const next = access.connections.length ? undefined
         : board === undefined
@@ -132,8 +132,8 @@ export const dashboardTools: NexusFlowTool[] = [
       return {
         dashboard: view ? { id: view.id, name: view.name } : 'the dashboard of this workspace', otherDashboards: all.filter(({ id }) => id !== board),
         ...access, vendors: vendors.map(({ id, name, description }) => ({ id, name, description })),
-        widgets: input.widget === undefined ? widgets.map(({ widget, result }) => inShort(widget, result, view?.readings[widget.id]))
-          : widgets.map((entry) => ({ ...entry, ...(entry.result.problem?.kind !== 'not-allowed' && view?.readings[entry.widget.id] ? { savedEachDay: pastOf(view.readings[entry.widget.id]!) } : {}) })),
+        widgets: input.widget === undefined ? widgets.map(({ widget, result }) => inShort(widget, result, readings?.[widget.id]))
+          : widgets.map((entry) => ({ ...entry, ...(entry.result.problem?.kind !== 'not-allowed' && readings?.[entry.widget.id] ? { savedEachDay: pastOf(readings[entry.widget.id]!) } : {}) })),
         ...(next ? { next } : {}),
       };
     }),

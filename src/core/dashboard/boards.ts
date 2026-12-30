@@ -29,7 +29,8 @@ const DAILY_RANGE: DashboardRange = 24;
 const layoutSchema = z.array(z.strictObject({ widget: idSchema, size: z.enum(WIDGET_SIZES) })).max(500);
 const boardFile = z.object({ version: z.literal(1), name: nameSchema, made: z.string(), layout: layoutSchema });
 const changeSchema = z.strictObject({ name: nameSchema.optional(), layout: layoutSchema.optional() });
-const readingSchema = z.object({ day: z.string(), value: z.number(), changed: z.literal(true).optional() });
+/** `connection`: what the number was read with. It decides which agents may see it, and one without it is only for the person. */
+const readingSchema = z.object({ day: z.string(), value: z.number(), connection: z.string().optional(), changed: z.literal(true).optional() });
 const readingsFile = z.object({ version: z.literal(1), widgets: z.record(z.string(), z.object({ counts: z.string(), days: z.array(readingSchema) })) });
 type Readings = z.infer<typeof readingsFile>;
 const requestSchema = z.object({
@@ -110,8 +111,17 @@ export class Boards {
     const fresh = there.filter((w) => !placed.some((item) => item.widget === w.id)).map((w): BoardItem => ({ widget: w.id, size: w.draw.kind === 'number' ? 'S' : 'M' }));
     return {
       ...dashboard, id, name: file.name, layout: [...placed, ...fresh], requests,
-      readings: Object.fromEntries(there.flatMap((w) => (readings.widgets[w.id] ? [[w.id, readings.widgets[w.id]!.days as DayReading[]]] : []))),
+      readings: Object.fromEntries(there.flatMap((w) => (readings.widgets[w.id] ? [[w.id, readings.widgets[w.id]!.days.map(({ connection: _connection, ...reading }) => reading as DayReading)]] : []))),
     };
+  }
+
+  /** The saved numbers that agents may see: only those read with a connection they may read with now, whatever the widget reads with today. */
+  async readingsForAgents(id: string): Promise<Record<string, DayReading[]>> {
+    const [{ agents }, readings] = await Promise.all([this.dashboards.view(path.join(this.folder, id)), this.readReadings(id)]);
+    return Object.fromEntries(Object.entries(readings.widgets).flatMap(([widget, { days }]) => {
+      const seen = days.filter((reading) => reading.connection !== undefined && agents.includes(reading.connection));
+      return seen.length ? [[widget, seen.map(({ connection: _connection, ...reading }) => reading as DayReading)]] : [];
+    }));
   }
 
   // ---- As a file
@@ -231,8 +241,11 @@ export class Boards {
 
   /** Runs a widget and keeps today's number. */
   async run(id: string, widgetId: string, range: DashboardRange, fresh = false): Promise<WidgetResult> {
+    const key = `${id}\n${widgetId}\n${this.today()}`;
+    const due = this.now() - (this.written.get(key) ?? -Infinity) >= WRITE_EVERY_MS;
+    const before = due ? await this.counted(id, widgetId).catch(() => null) : null;
     const result = await this.dashboards.run(path.join(this.folder, id), widgetId, range, fresh);
-    if (!result.problem && result.rows?.length) await this.keepToday(id, widgetId, range, result).catch(() => { /* The number is on the screen. It is kept next time. */ });
+    if (before && !result.problem && result.rows?.length) await this.keepToday(id, before, range, result, key).catch(() => { /* The number is on the screen. It is kept next time. */ });
     return result;
   }
 
@@ -247,22 +260,28 @@ export class Boards {
     }
   }
 
-  private async keepToday(id: string, widgetId: string, range: DashboardRange, result: WidgetResult): Promise<void> {
-    const key = `${id}\n${widgetId}\n${this.today()}`;
-    if (this.now() - (this.written.get(key) ?? -Infinity) < WRITE_EVERY_MS) return;
-    const widget = (await this.dashboards.view(path.join(this.folder, id))).widgets.find((entry) => entry.widget.id === widgetId)?.widget;
-    if (!widget || !isCounted(widget) || result.rows!.length !== 1 || (range !== DAILY_RANGE && followsRange(widget.query))) return;
+  /** A widget that shows one number, and the connection it may read with. */
+  private async counted(id: string, widgetId: string): Promise<{ widget: Widget; connection: string } | null> {
+    const found = (await this.dashboards.view(path.join(this.folder, id))).widgets.find((entry) => entry.widget.id === widgetId);
+    return found?.allowed && found.connection && isCounted(found.widget) ? { widget: found.widget, connection: found.connection } : null;
+  }
+
+  private async keepToday(id: string, read: { widget: Widget; connection: string }, range: DashboardRange, result: WidgetResult, key: string): Promise<void> {
+    const { widget, connection } = read, widgetId = widget.id;
+    if (result.rows!.length !== 1 || (range !== DAILY_RANGE && followsRange(widget.query))) return;
+    // Changed while it was read: nobody knows which of the two gave this number.
+    if (sha256(await this.counted(id, widgetId)) !== sha256(read)) return;
     const value = chartValues(widget.draw, result.rows!).values?.at(-1);
     if (typeof value !== 'number') return;
     await this.dashboards.oneAtATime(async () => {
       if (!await this.root(id)) return;
       const readings = await this.readReadings(id), day = this.today();
       const { value: column, formula, unit } = widget.draw;
-      const counts = sha256([widget.vendor, widget.query, widget.shape, column, formula, unit]);
+      const counts = sha256([connection, widget.vendor, widget.query, widget.shape, column, formula, unit]);
       const before = readings.widgets[widgetId], earlier = (before?.days ?? []).filter((reading) => reading.day !== day);
       const same = before?.days.find((reading) => reading.day === day);
       const changed = (before && before.counts !== counts && earlier.length > 0) || (same?.changed && before?.counts === counts);
-      readings.widgets[widgetId] = { counts, days: [...earlier, { day, value, ...(changed ? { changed: true as const } : {}) }].slice(-MAX_DAYS) };
+      readings.widgets[widgetId] = { counts, days: [...earlier, { day, value, connection, ...(changed ? { changed: true as const } : {}) }].slice(-MAX_DAYS) };
       await atomicWriteJson(this.readingsPath(id), readings);
     });
     if (this.written.size > 5000) this.written.clear();

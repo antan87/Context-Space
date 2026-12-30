@@ -144,6 +144,22 @@ describe('connections', () => {
     await boards.removeConnection(saved[0]!.id);
     expect(await boards.connections()).toHaveLength(saved.length - 1);
   });
+  it('saves no widget or vendor that it could not read again, and reads a long list of permissions', async () => {
+    const column = (i: number) => [`c${i}`, '界'.repeat(300)];
+    const large = { ...widget, query: `/${'界'.repeat(19_000)}`, shape: { rows: '', columns: Object.fromEntries(Array.from({ length: 20 }, (_, i) => column(i))) }, draw: { kind: 'code', code: '界'.repeat(20_000) } };
+    const { id } = await boards.saveWidget(work, widget);
+    await expect(boards.saveWidget(work, large, id)).rejects.toThrow('too large');
+    expect((await boards.view(work)).widgets[0]!.widget.title).toBe(widget.title);
+    const starters = Array.from({ length: 10 }, (_, i) => ({ ...widget, vendor: undefined, id: `s${i}`, description: 'x', query: `/${'q'.repeat(15_000)}` })).map(({ vendor: _vendor, ...starter }) => starter);
+    await expect(boards.saveVendor({ ...acme, starters })).rejects.toThrow('too large');
+    expect((await boards.vendors()).broken).toEqual([]);
+
+    const entry = { digest: 'd'.repeat(64), connection: `c-${'0'.repeat(36)}`, at: new Date(now).toISOString() };
+    await fs.writeFile(path.join(home, 'dashboard/allowed.json'), JSON.stringify({ version: 1, allowed: Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`/elsewhere\nw${i}`, entry])), agents: {} }));
+    const connection = await connect();
+    await boards.allow(work, id, (await boards.view(work)).widgets[0]!.digest, connection);
+    expect((await boards.view(work)).widgets[0]!.allowed).toBe(true);
+  });
   it('keeps both of two connections saved at once', async () => {
     await Promise.all([boards.saveConnection(input), boards.saveConnection({ ...input, name: 'Other' })]);
     expect(await boards.connections()).toHaveLength(2);
