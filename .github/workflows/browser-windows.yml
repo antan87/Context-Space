@@ -20,6 +20,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # GitHub gives us 20 machines at once and a merge takes most of them. Three at a time leaves some for pull requests, so
+      # that they do not wait for one. All six parts together take about 40 minutes this way instead of 24.
+      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
