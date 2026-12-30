@@ -23,7 +23,8 @@ import { useUnsentDrafts } from './useConversationMenuState.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
 import { groupWorkspaces } from './workGroups.js';
 import type { WaitsFor } from './waitingWork.js';
-import { ago, workState, type WorkState } from './workState.js';
+import { workState, type WorkState } from './workState.js';
+import { shortAge } from '../lib/time.js';
 
 const META = 'text-xs text-muted-foreground';
 // A long list is not drawn at once.
@@ -153,9 +154,9 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
 
   const renderRow = (item: { entry: Feature; title: string; state: WorkState | undefined }, quiet: boolean) => {
     const { entry, title, state } = item;
-    const age = state?.since ? ago(state.since, referenceNow) : undefined;
+    const age = state?.since ? shortAge(state.since, referenceNow) : undefined;
     // The list is ordered by work, so the number is that of the work. Since when it waits is in the tooltip.
-    const worked = state?.lastWorkAt && state.group !== 'working' ? ago(state.lastWorkAt, referenceNow) : undefined;
+    const worked = state?.lastWorkAt && state.group !== 'working' ? shortAge(state.lastWorkAt, referenceNow) : undefined;
     return <OtherWorkLink key={entry.id} workspace={entry} title={title} icon={state?.icon}
       since={worked?.short} sinceLong={age?.long} to={workspaceSwitchPath(entry, pathname, places)}
       asks={state?.asks && shorten(state.asks)} reached={state?.reached && shorten(state.reached)} focus={focusOf.get(entry.branchName) ?? focusOf.get(entry.id)}

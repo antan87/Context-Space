@@ -3,10 +3,10 @@ import type { AskLine } from '../../lib/content/askText.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { KNOWLEDGE_FILE } from '../../lib/brand.js';
 import { documentFileUrl } from '../../lib/requests/documentLinks.js';
-import { agoText } from '../plan/whatsNew.js';
 import { fileTitle } from './boardDock.js';
 import { authorName } from './boardLayout.js';
 import type { AreaCountKind } from './boardCountNav.js';
+import { agoText } from '../../lib/time.js';
 export { documentFileUrl, requestDocumentViewLink, type DocumentViewLinkResult } from '../../lib/requests/documentLinks.js';
 
 /** A file of the workspace for the reader beside the board, and what to call it. `card` is the board card it is the content of. */

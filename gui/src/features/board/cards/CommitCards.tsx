@@ -6,7 +6,6 @@ import { useContext, useId, type MouseEvent } from 'react';
 import type { NodeProps } from '@xyflow/react';
 import { GitCommitHorizontal, GitCompare, StickyNote } from 'lucide-react';
 import { cn } from '../../../lib/utils.js';
-import { agoText } from '../../plan/whatsNew.js';
 import { CommitNotesContext, noteCountText, notesOfCommit, requestNotesView } from '../commitNotes.js';
 import { BoardActionsContext, BoardReadingContext, firstControl, parseCommitNodeId, pictureSrc } from '../boardActions.js';
 import type { CommitNode, PlaceholderNode, UncommittedNode } from '../boardLayout.js';
@@ -14,6 +13,7 @@ import { openCodeWindow } from '../../workspace-shell/openRequests.js';
 import { CARD_BRICK as BRICK, CARD_FOCUS, FreshDot } from '../../../design/index.js';
 import { askCard } from '../../../lib/content/askText.js';
 import { Anchors, AskCompact, brickPress, hasDragSelection } from './cardParts.js';
+import { agoText } from '../../../lib/time.js';
 
 /**
  * "1 note" on a commit card: the notes an AI left on that commit. Its own button (the card is not one), it opens Review on the commit with

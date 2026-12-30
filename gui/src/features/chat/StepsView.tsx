@@ -10,12 +10,10 @@ import { IconButton } from '../../design/index.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 import { goToSteps, stepsReturnSection, stepsReturnToReview } from '../../lib/places/chatRoute.js';
-import {
-  fileName, formatElapsed, helperName, helperNow, helperSeconds, helperWork, isAtWork, rowLabel, stepFailed, stepRows, stepSeconds, turnWork,
-  workCount, type StepRow,
-} from './chatWork.js';
+import { fileName, helperName, helperNow, helperSeconds, helperWork, isAtWork, rowLabel, stepFailed, stepRows, stepSeconds, turnWork, workCount, type StepRow } from './chatWork.js';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { useNow } from './useNow.js';
+import { formatElapsed } from '../../lib/time.js';
 
 const queued = { label: 'Queued', sign: <CircleDashed className="size-3.5" /> };
 const running = { label: 'Running', sign: <RunningRing size={14} /> };

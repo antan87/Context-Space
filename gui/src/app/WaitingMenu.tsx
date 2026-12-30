@@ -12,6 +12,7 @@ import { ConversationActionError, postConversationAction } from '../features/cha
 import { conversationPath, useConversationView } from '../features/chat/useConversationView.js';
 import { cn } from '../lib/utils.js';
 import { waitingKey, type WaitingItem } from './waitingWork.js';
+import { dateTimeText } from '../lib/time.js';
 
 function PlanReply({ item }: { item: WaitingItem & { kind: 'plan' } }) {
   const { question } = item;
@@ -112,8 +113,7 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
           return <article key={item.key} className="space-y-3 rounded-card border bg-card p-4 wrap-anywhere">
             <div className="flex justify-between gap-2 text-xs text-muted-foreground">
               <span>{[item.by, item.kind === 'plan' || item.kind === 'held' ? 'Plan' : cli ? 'Terminal' : 'Conversation'].filter(Boolean).join(' · ')}</span>
-              {!!item.at && <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString(undefined,
-                { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>}
+              {!!item.at && <time dateTime={new Date(item.at).toISOString()}>{dateTimeText(item.at)}</time>}
             </div>
             <h3 className="font-semibold">{title(item.branch)}</h3>
             {(!active || item.kind !== 'conversation') && <p className="whitespace-pre-wrap">

@@ -25,6 +25,7 @@ test.describe('Overview workspace cards', () => {
 
   test('ov1: opens with recent workspaces, fills to six, and links to the remembered place', async ({ page }) => {
     await page.clock.setFixedTime(new Date(2026, 11, 4, 17, 51));
+    await page.addInitScript(() => localStorage.setItem('ctxspace_time_format_v1', JSON.stringify({ clock: '24', date: 'iso' })));
     await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
       { route: '/workspaces/missing/board', openedAt: Date.now() },
       { route: '/workspaces/work-0/board?area=billing', areaName: 'Billing', openedAt: Date.now() - 3_600_000 },

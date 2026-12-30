@@ -2,9 +2,10 @@ import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
 import type { StepWait } from '../../../../src/shared/step-wait.js';
-import { formatElapsed, leftWaiting, stillAtWork, summarizeWork, workCount, type TurnWork } from './chatWork.js';
+import { leftWaiting, stillAtWork, summarizeWork, workCount, type TurnWork } from './chatWork.js';
 import { RunningSign } from './RunningSign.js';
 import { useNow } from './useNow.js';
+import { formatElapsed } from '../../lib/time.js';
 
 /** Opens a turn's steps beside the chat, or closes them again. The whole line it sits in can be pressed. */
 export function StepsButton({ turn, open, onToggle }: { turn: TurnWork; open: boolean; onToggle: () => void }) {

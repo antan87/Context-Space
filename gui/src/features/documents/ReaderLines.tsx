@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { SourceLinesContext } from '../../components/sourceLinesContext.js';
 import { useClockTick } from '../../lib/useClockTick.js';
-import { agoText } from '../plan/whatsNew.js';
 import { readerOwnsKey, readerCopyText, renderedFragmentText } from './readerInteractions.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { placeLineNote, selectionLines, type LineNote, type LineRange } from '../../lib/content/lineNotes.js';
+import { agoText } from '../../lib/time.js';
 
 export interface ReaderLineTools {
   notes: LineNote[]; openNoteId?: string; request: number; active: boolean;

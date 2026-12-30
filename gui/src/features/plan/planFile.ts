@@ -7,8 +7,9 @@ import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
-import { whenText, whoName } from './planView.js';
+import { whoName } from './planView.js';
 import type { PlanFileChange, PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView } from '../../../../src/shared/plan.js';
+import { agoText } from '../../lib/time.js';
 export type { PlanEvidence as PlanProof } from '../../../../src/types.js';
 export type {
   PlanFileChange, PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView, PlanNow,
@@ -236,7 +237,7 @@ export function proofLook(checkpoint: Pick<PlanFileCheckpoint, 'check' | 'proof'
   const proof = checkpoint.proof;
   if (!proof) return { text: 'Not checked yet', tone: 'quiet' };
   const commit = proof.lastVerificationSha ? ` on ${proof.lastVerificationSha.slice(0, 7)}` : '';
-  const when = whenText(proof.at, now);
+  const when = agoText(proof.at, now);
   const result = proof.canProgress ? `Check passed${commit}` : proof.lastVerificationStatus === 'timeout' ? 'Check took too long' : `Check failed${commit}`;
   return { text: when ? `${result} · ${when}` : result, tone: proof.canProgress ? 'done' : 'failed' };
 }

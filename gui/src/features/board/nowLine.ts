@@ -7,12 +7,13 @@ import type { LineNote } from '../../lib/content/lineNotes.js';
 import type { Focus } from '../plan/focus.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import { planFocusLine, type PlanFocusLine } from '../plan/planLabels.js';
-import { agoText, newsEntries, newsTotal, type NewsEntry, type WhatsNewView } from '../plan/whatsNew.js';
+import { newsEntries, newsTotal, type NewsEntry, type WhatsNewView } from '../plan/whatsNew.js';
 import type { BoardArea } from './areas/types.js';
 import { authorName } from './boardLayout.js';
 import { newsEntryKey } from '../knowledge/knowledgeIndex.js';
 import type { KnowledgeEntry } from '../knowledge/knowledgeEntries.js';
 import { buildBoardNav, type NavItem } from './boardNav.js';
+import { agoText } from '../../lib/time.js';
 
 export interface NowLineParts extends PlanFocusLine {
   canJump: boolean;

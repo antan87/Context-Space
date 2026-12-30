@@ -1,3 +1,4 @@
+import { clockText, dayText } from '../../../lib/time.js';
 /**
  * Time to place on the roads. The days are in order and none is left out, but a day gets width by how much happened in it: a busy
  * evening has room for its marks, and a quiet weekend does not push them off the screen. Within a day time runs evenly.
@@ -20,14 +21,14 @@ const LABEL_WIDTH = 58;
 /** A part of the time with nothing in it is still seen to pass. */
 const QUIET = 0.35;
 
-const dayLabel = (at: Date) => at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const dayLabel = (at: Date) => dayText(at);
 type Unit = { ms: number; floor: (at: Date) => void; next: (at: Date) => void; label: (at: Date) => string };
 const hours = (n: number): Unit => ({
   ms: n * HOUR,
   floor: (at) => at.setHours(at.getHours() - (at.getHours() % n), 0, 0, 0),
   next: (at) => at.setHours(at.getHours() + n),
   // Midnight says which day begins, so hours over several days stay in their day.
-  label: (at) => (at.getHours() ? at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : dayLabel(at)),
+  label: (at) => (at.getHours() ? clockText(at) : dayLabel(at)),
 });
 const days = (n: number): Unit => ({
   ms: n * DAY,

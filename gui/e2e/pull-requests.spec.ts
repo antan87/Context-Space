@@ -198,7 +198,7 @@ test.describe('Pull requests beside the chat', () => {
     refuse = false;
     await status.getByRole('button', { name: 'Merge #562 into main' }).click();
     await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
-    await expect(status).toHaveText('Merged now');
+    await expect(status).toHaveText('Merged just now');
     expect(posts).toHaveLength(2);
   });
 
@@ -214,7 +214,7 @@ test.describe('Pull requests beside the chat', () => {
     const status = page.getByTestId('pull-request-status');
     await status.getByRole('button', { name: 'Merge #562 into main' }).click();
     await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
-    await expect(status).toContainText('Merged now');
+    await expect(status).toContainText('Merged just now');
     await expect(status.getByRole('alert')).toHaveText('#562 was merged on GitHub with newer commits than the ones you saw, not from here. Look on GitHub.');
   });
 
@@ -460,7 +460,7 @@ test.describe('Azure DevOps pull requests', () => {
     }
     const listBefore = listReads;
     await status.getByRole('button', { name: 'Yes, merge #562 into main by squash' }).click();
-    await expect(status).toHaveText('Merged now');
+    await expect(status).toHaveText('Merged just now');
     expect(posts).toEqual([{ headSha: 'abc', method: 'squash', base: 'main', hostRepo: 'org/project/repo', strategy: 'squash' }]);
     await expect.poll(() => listReads).toBeGreaterThan(listBefore);
   });

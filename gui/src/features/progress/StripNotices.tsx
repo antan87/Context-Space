@@ -5,9 +5,10 @@ import { cn } from '../../lib/utils.js';
 import { IconButton, questionSurface } from '../../design/index.js';
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
 import { AnswerBox } from '../plan/AnswerBox.js';
-import { questionWhy, whenText, whoName } from '../plan/planView.js';
+import { questionWhy, whoName } from '../plan/planView.js';
 import { PLAN_REOPEN_REASON_MAX, ReopenForm } from './ProgressPanel.js';
 import type { PlanClose, PlanQuestion } from './stripPlan.js';
+import { agoText } from '../../lib/time.js';
 
 export interface PlanQuestionBarProps {
   item: PlanQuestion;
@@ -71,7 +72,7 @@ export function AiClosedBar({ workspace, entry, title, more, onReopen, onSeen, o
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const when = whenText(entry.at);
+  const when = agoText(entry.at);
   const canReopen = entry.action !== 'reopened';
   return (
     <div role="group" aria-label="What the AI closed" className="border-b border-border bg-card px-3 py-1.5">

@@ -20,6 +20,7 @@ import { isPicturePath } from './boardLayout.js';
 import { stepWorkspaceFileNodeId, workspaceFileToLaneCard } from './workspaceFilesArea.js';
 import { filesChangedText } from '../../lib/content/changeSummary.js';
 import { groupPictures, lineShas, matchesLineSha, pictureCounts, type PictureTile } from './areaStoryArtifacts.js';
+import { dayText } from '../../lib/time.js';
 
 export type StoryGroupId = 'why' | 'waiting' | 'now' | 'open' | 'finished' | 'earlier' | 'loose';
 export type StoryState = 'why' | 'waiting' | 'current' | 'next' | 'open' | 'done' | 'loose';
@@ -180,8 +181,6 @@ export function storyHeading(markdown: string): { text: string; cut: boolean } {
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
-export const dayText = (at: number) => DAY.format(new Date(at));
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
 /** What a list of things holds, in words: "4 pictures · 2 documents · 1 note · 1 commit". */

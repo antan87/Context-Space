@@ -1,4 +1,5 @@
 import type { Vendor, WidgetContent, WidgetStarter } from '../../../../src/shared/dashboard.js';
+import { fullTimeText } from '../../lib/time.js';
 
 export { chartValues, followsRange } from '../../../../src/shared/dashboard-reading.js';
 
@@ -21,6 +22,6 @@ export function starterContent(vendor: Vendor, starter?: WidgetStarter): WidgetC
 /** Times as people read them. Anything that is not a full time stays as it is. */
 export function readable(value: string | number | boolean | null): string {
   if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value) && !Number.isNaN(Date.parse(value)))
-    return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return fullTimeText(value);
   return String(value ?? '—');
 }

@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSnapshot, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import {
-  describeWindow, formatIn, formatReset, handoverOptions, limitAnnouncement, limitedIds, memoryNotice, memoryShare, memoryTone,
-  recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageHeadline, usageLine, windowTone,
-} from './chatLimits.js';
+import { describeWindow, formatReset, handoverOptions, limitAnnouncement, limitedIds, memoryNotice, memoryShare, memoryTone, recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageHeadline, usageLine, windowTone } from './chatLimits.js';
+import { formatIn } from '../../lib/time.js';
 
 const now = new Date(2026, 11, 18, 10, 0).getTime();
 const at = (days: number, hour: number) => new Date(2026, 11, 18 + days, hour, 0).getTime();
