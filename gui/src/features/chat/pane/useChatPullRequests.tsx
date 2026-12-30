@@ -31,9 +31,9 @@ export function useChatPullRequests(workspaceId: string, active: boolean, archiv
     if (named.size === 0) return null;
     return <>{[...named].map(([url, link]) => <ChatPullRequestCard key={url} workspaceId={workspaceId} link={link} canMerge={!archived} onShow={show} />)}</>;
   }, [all, workspaceId, archived, show]);
-  const checksFor = useCallback(({ prs, currentBranch }: StepWait) => {
+  const checksFor = useCallback(({ prs, repo, currentBranch }: StepWait) => {
     // Two repositories can have the same number: then it is not known which.
-    const named = all.filter((pr) => prs.length === 1 ? pr.number === prs[0] : currentBranch && pr.state === 'OPEN' && !pr.earlierBranch);
+    const named = all.filter((pr) => prs.length === 1 ? pr.number === prs[0] && (!repo || pr.url.toLowerCase().includes(`/${repo}/pull/`)) : currentBranch && pr.state === 'OPEN' && !pr.earlierBranch);
     return named.length === 1 ? <ChatChecks workspaceId={workspaceId} pr={named[0]!} active={active} onShow={show} /> : null;
   }, [all, workspaceId, active, show]);
   return {

@@ -20,7 +20,22 @@ describe('stepWait', () => {
     'gh pr checks "733" --watch', 'gh pr checks --watch 733', 'gh pr checks -R a/b 733 --watch', 'gh pr checks --watch --interval 30 733 2>&1',
     'gh pr checks https://github.com/a/b/pull/733 --watch',
   ])('reads the pull request of %s', (command) => {
-    expect(run(command)).toEqual({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
+    expect(run(command)).toMatchObject({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
+  });
+
+  it('keeps the repository a command names', () => {
+    for (const command of ['gh pr checks https://github.com/A/b/pull/733 --watch', 'gh pr checks 733 -R a/b --watch', 'gh pr checks 733 --repo=github.com/a/b --watch']) {
+      expect(run(command)?.repo).toBe('a/b');
+    }
+    expect(run('gh pr checks 733 --repo "$R" --watch')).toEqual({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
+  });
+
+  it('reads commands as the shell does', () => {
+    expect(run('until [ "$(gh pr checks 1 | grep -c pending)" = 0 ]; do sleep 30; echo "still waiting"; done')?.prs).toEqual([1]);
+    expect(run('gh pr checks 733 \\\n  --watch')?.prs).toEqual([733]);
+    expect(run('echo "gh pr checks 733"; gh pr checks --watch')).toEqual({ words: 'Waiting for CI', ci: true, prs: [], currentBranch: true });
+    expect(run("echo 'it is \"open'; gh pr checks 5 --watch")?.prs).toEqual([5]);
+    expect(run('echo "an open quote; gh pr checks 5 --watch')).toBeUndefined();
   });
 
   it('knows a wait for the current branch from one for something it cannot read', () => {
@@ -70,6 +85,10 @@ describe('waitsForCi', () => {
     expect(chat('working', step(watch), step('npm test'))).toBe(false);
     expect(chat('ready', step(watch, { background: true, status: 'completed' }))).toBe(false);
     expect(chat('ended', step(watch, { background: true }))).toBe(false);
+  });
+
+  it('is true beside a server the agent left running, which can run all day', () => {
+    expect(chat('working', step('npm run dev', { background: true }), step(watch))).toBe(true);
   });
 
   it('is false while another agent works too', () => {
