@@ -28,6 +28,7 @@ describe('what goes on in a workspace', () => {
     expect(said(minutes(3))?.icon).toBe('Stopped');
     expect(said(minutes(6), { waitingFor: 'question' })?.icon).toBe('Question');
     expect(said(minutes(6), { status: 'working' })?.icon).toBe('Running');
+    expect(said(minutes(6), { status: 'ready', waitsForCi: true })).toMatchObject({ group: 'working', icon: 'Waiting for CI' });
     expect(workState(null, [], undefined, NOW, goal)?.icon).toBe('Goal reached');
     expect(workState(null, [], undefined, NOW, { ...goal, at: '' })).toBeUndefined();
   });

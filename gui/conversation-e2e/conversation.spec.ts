@@ -1759,6 +1759,46 @@ test('a command the agent leaves running is said in the chat and shown as runnin
   if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'left-running-ended.png') });
 });
 
+test('the chat and the menu say that the agent waits for CI and how far it is, also after its answer', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'true'));
+  const pr = { repo: 'app', number: 733, title: 'Compare test runs in one folder', state: 'OPEN', url: 'https://github.com/o/app/pull/733' };
+  await page.route(/\/api\/workspace\/demo\/pull-requests(\?.*)?$/, (route) => route.fulfill({ json: { pullRequests: [pr], notes: [], pending: false, seen: [] } }));
+  await page.route('**/api/workspace/demo/pull-requests/app/733', (route) => route.fulfill({ json: {
+    ...pr, hostRepo: 'o/app', draft: false, head: 'fix', base: 'main', headSha: 'abc', commits: 1, additions: 1, deletions: 0, mergedAt: null,
+    mergeable: 'MERGEABLE', mergeState: 'BLOCKED', reviewDecision: null, mergeMethod: 'merge', files: [], filesMore: 0, threads: [], threadsMore: 0, reviews: [],
+    checks: Array.from({ length: 16 }, (_, index) => ({ group: 'CI', name: `check ${index}`, state: index < 12 ? 'success' : 'pending' })), checksMore: 0, at: new Date().toISOString(),
+  } }));
+  const shot = async (name: string) => {
+    if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, `${name}.png`), animations: 'disabled' });
+  };
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const checks = conversation.getByRole('button', { name: 'Show pull request #733: 12 of 16 checks passed' });
+  // On the conversation, and on the row of its workspace.
+  const waitsInMenu = page.getByRole('navigation', { name: 'This work' }).getByTitle('Waiting for CI', { exact: true });
+  await send(page, 'Watch the checks');
+  await expect(conversation.locator('[data-agent-working-step]')).toHaveText('Waiting for CI on #733');
+  await expect(checks).toBeVisible();
+  await expect(waitsInMenu).toHaveCount(2);
+  await expect(conversation.getByRole('article', { name: 'You' }).locator('time')).toHaveText(/\d/);
+  await shot('waits-for-ci');
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(waitsInMenu).toHaveCount(0);
+
+  await send(page, 'Leave the checks watched');
+  await expect(conversation.getByText('I will merge it when the checks pass.')).toBeVisible();
+  await expect(conversation.locator('[data-steps-line]').last()).toContainText('Waiting for CI on #733');
+  await expect(waitsInMenu).toHaveCount(2);
+  await shot('waits-for-ci-after-answer');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 420, height: 800 });
+  await shot('waits-for-ci-narrow');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await checks.click();
+  await expect(page).toHaveURL(/\/pulls/);
+});
+
 test('what the agent does by itself when its command ends is a turn of its own, with its own steps', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await startConversation(page);

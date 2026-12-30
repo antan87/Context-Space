@@ -2,6 +2,7 @@ import { Fragment, memo, type ReactNode } from 'react';
 import {
   agentAccess, joinFiles, type ConversationFile, type ConversationSnapshot,
 } from '../../../../../src/agent/conversation-types.js';
+import type { StepWait } from '../../../../../src/shared/step-wait.js';
 import type { MarkdownDocumentLinks } from '../../../components/ChatMarkdown.js';
 import { needsSurface } from '../../../design/index.js';
 import { AgentSign } from '../../../components/sessions/AgentSign.js';
@@ -37,6 +38,7 @@ export interface MessageEntriesProps {
   handoffDisabled: boolean;
   links: MarkdownDocumentLinks;
   renderAfterParagraph: (hrefs: string[]) => ReactNode;
+  renderChecks: (wait: StepWait) => ReactNode;
   onOpenFile: (path: string) => void;
   onOpenInBrowser?: (url: string, title?: string) => void;
   onToggleSteps: (turn: TurnWork) => void;
@@ -58,7 +60,7 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
     .filter((turn) => turn.lastIndex >= first && turn.lastIndex <= last)
     .map((turn) => (
       <StepsLine key={turn.key} turn={turn} name={room.several ? turn.agentLabel : undefined}
-        open={turn.key === openTurnKey} onToggle={() => props.onToggleSteps(turn)} />
+        open={turn.key === openTurnKey} onToggle={() => props.onToggleSteps(turn)} renderChecks={props.renderChecks} />
     ));
 
   return items.slice(from).map((item) => {
@@ -129,7 +131,7 @@ function Entry({ workspaceId, snapshot, room, item, arrivedFrom, open, changingI
     default: return (
       <ChatMessage kind={entry.kind} text={entry.text} files={entry.files} workspaceId={workspaceId}
         agent={agent} label={label} modelLabel={meta?.authorModelLabel} targetLabel={meta?.targetLabel} turnMode={meta?.turnModeLabel}
-        left={Boolean(meta?.participantId && room.leftIds.has(meta.participantId))} several={room.several} arrive={arrives}
+        at={meta?.replayed ? undefined : meta?.createdAt} left={Boolean(meta?.participantId && room.leftIds.has(meta.participantId))} several={room.several} arrive={arrives}
         links={links} renderAfterParagraph={renderAfterParagraph}
         {...messageHandoff(meta?.participantId, room.participants)} disabled={handoffDisabled} onPrefillReview={onPrefillReview} onDismiss={onDismiss} />
     );

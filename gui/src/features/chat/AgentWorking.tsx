@@ -11,7 +11,7 @@ const QUIET_SECONDS = 60;
  * that step's clock. The sentence after it stays for screen readers, as the message box's description. An agent that
  * has shown nothing for a minute may be frozen, so the way out is said then.
  */
-export function AgentWorking({ id, agent, name, since, detail, step, waits = false, showName = false, silent = false, children }: {
+export function AgentWorking({ id, agent, name, since, detail, step, waits = false, showName = false, silent = false, about, children }: {
   id: string; agent: string; name: string; detail: string;
   /** When it began. Unknown for a moment when it has just begun. */
   since: number | undefined;
@@ -23,6 +23,8 @@ export function AgentWorking({ id, agent, name, since, detail, step, waits = fal
   showName?: boolean;
   /** Nothing from the agent has shown since the turn began. */
   silent?: boolean;
+  /** More about what it waits for, such as how far the checks are. */
+  about?: ReactNode;
   /** The way to the steps. */
   children?: ReactNode;
 }) {
@@ -40,6 +42,7 @@ export function AgentWorking({ id, agent, name, since, detail, step, waits = fal
             <span className="agent-working-words truncate font-medium">{name} is working</span>
             <span className="agent-working-dots -ml-2 shrink-0" aria-hidden="true" />
           </>}
+          {about}
           <span className="shrink-0 tabular-nums" aria-hidden="true" data-agent-working-elapsed="">{formatElapsed(seconds)}</span>
         </span>
         <span className="sr-only">{detail}</span>

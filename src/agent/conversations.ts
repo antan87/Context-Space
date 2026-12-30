@@ -327,7 +327,7 @@ export class Conversations {
       .map((item) => `${item.id}:${item.status}`)
       .join(',');
     const agentMsgTag = `${agentFeed.items.length}:${agentFeed.items.at(-1)?.id ?? ''}:${agentFeed.exchange ? '1' : '0'}:${pendingHops}`;
-    const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${waiting}|${participants}|${agentMsgTag}`;
+    const fingerprint = `${shown}|${room.snapshot.status}|${summary?.title ?? ''}|${summary?.waitingFor ?? ''}|${summary?.waitsForCi ? 'ci' : ''}|${waiting}|${participants}|${agentMsgTag}`;
     if (this.roomEventFingerprints.get(key) === fingerprint) return;
     this.roomEventFingerprints.set(key, fingerprint);
     serverEventBus.emitAppEventCoalesced('conversations', resolveWorkspaceId(cwd), 150);
