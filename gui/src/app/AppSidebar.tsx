@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, Globe, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
-import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
+import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, Globe, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, PanelsTopLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, Tooltip, TooltipPopup, TooltipTrigger, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../lib/brand.js';
 import { AllWork } from './AllWork.js';
@@ -303,7 +303,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const tool = (entry: 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
+  const tool = (entry: 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'pulls' | 'insights', label: string, icon: ReactNode, count?: ReactNode) =>
     <MenuTool to={workspaceMenuPath(branch!, entry)} label={label} icon={icon} count={count}
       current={!codeOpen && section === (entry === 'plan' ? 'board' : entry)} onClick={closeSheet} />;
 
@@ -338,6 +338,12 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         reveal(id);
         navigate(chatPath(id));
       }} />
+    <Tooltip>
+      <TooltipTrigger render={<Link to="/dashboards" aria-label="Dashboards" aria-current={pathname.startsWith('/dashboards') ? 'page' : undefined}
+        onClick={() => { setSheet(false); leaveForGlobalDestination(); }}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary max-sm:hidden"><PanelsTopLeft size={16} /></Link>} />
+      <TooltipPopup>Dashboards</TooltipPopup>
+    </Tooltip>
     <UsageMenu onNavigate={() => { setSheet(false); leaveForGlobalDestination(); }} />
     <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
       onNavigate={global => {
@@ -366,18 +372,19 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       {!archived && <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
         current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli'} tab={openTabs.includes(workspace.branchName)}
         onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />}
-      {/* Leave 2 px on each side so nine 24 px targets fit even at the 224 px minimum. */}
-      <div role="group" aria-label="Tools" className="-mx-2.5 mt-1 flex justify-between border-t border-[var(--divider)] pt-1">
+      {/* Leave 2 px on each side. Ten 24 px targets need 240 px; a narrower menu shows them in two rows of five. */}
+      <div className="@container -mx-2.5 mt-1 border-t border-[var(--divider)] pt-1"><div role="group" aria-label="Tools" className="grid grid-cols-5 justify-items-center gap-y-1 @min-[240px]:flex @min-[240px]:justify-between">
         {!archived && tool('goal', 'Goal', <Target size={16} />)}
         {tool('plan', 'Plan', <ListChecks size={16} />, !!progress?.total && `${progress.done} of ${progress.total}`)}
         {tool('documents', ARTIFACTS_LABEL, <FolderOpen size={16} />, catalog.data?.items.length || undefined)}
         {!archived && tool('browser', 'Browser', <Globe size={16} />)}
         {!archived && <MenuTool label="Review" icon={<FileDiff size={16} />} current={codeOpen} onClick={review} />}
         {!archived && tool('pulls', 'Pull requests', <GitPullRequest size={16} />)}
+        {!archived && tool('insights', 'Insights', <ChartSpline size={16} />)}
         {tool('overview', archived ? 'Record' : 'Overview', <House size={16} />)}
         {!archived && tool('skills', 'Skills', <Zap size={16} />)}
         {!archived && <MenuTool label="Connections" icon={<Cable size={16} />} count={connected} current={false} onClick={showConnections} />}
-      </div>
+      </div></div>
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
       <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}

@@ -46,6 +46,7 @@ const page = <P extends object>(load: () => Promise<ComponentType<P>>) => loadWh
 // markdown pipeline under WorkspacesPage) loads on first navigation instead of
 // inflating the initial bundle.
 const DashboardPage = page(() => import('./pages/DashboardPage.js').then((m) => m.DashboardPage));
+const BoardsPage = page(() => import('./features/dashboard/BoardsPage.js').then((m) => m.BoardsPage));
 const ProjectsPage = page(() => import('./pages/ProjectsPage.js').then((m) => m.ProjectsPage));
 const SettingsPage = page(() => import('./pages/SettingsPage.js').then((m) => m.SettingsPage));
 const SkillsPage = page(() => import('./pages/SkillsPage.js').then((m) => m.SkillsPage));
@@ -89,7 +90,7 @@ function AppInner() {
   const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
   const title = namedWorkspace
     ? `${workspaceTitle(namedWorkspace, customTitles[namedWorkspace.branchName]?.title)} · ${BRAND_NAME}`
-    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname === '/usage' ? `AI accounts & usage · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
+    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname.startsWith('/dashboards') ? `Dashboards · ${BRAND_NAME}` : location.pathname === '/usage' ? `AI accounts & usage · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspaces);
@@ -141,6 +142,7 @@ function AppInner() {
 
   const startWorkPage = <StartWorkPage />;
   const projectsPage = <ProjectsPage />;
+  const boardsPage = <BoardsPage workspaces={activeWorkspaces} customTitles={customTitles} />;
 
   const workspacesPage = (
     <WorkspacesPage
@@ -245,6 +247,8 @@ function AppInner() {
             <Route path={ALL_WORK_PATH} element={allWorkPage} />
             <Route path="/overview" element={dashboardPage} />
             <Route path="/dashboard" element={dashboardPage} />
+            <Route path="/dashboards" element={boardsPage} />
+            <Route path="/dashboards/:boardId" element={boardsPage} />
             <Route path="/guide" element={guidePage} />
             <Route path="/create" element={startWorkPage} />
             <Route path="/new" element={startWorkPage} />

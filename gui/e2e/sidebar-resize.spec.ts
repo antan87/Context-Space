@@ -95,7 +95,7 @@ test.describe('the sidebar width', () => {
     await expect.poll(() => widthOf(sidebar(page))).toBe(MIN);
     const tools = sidebar(page).getByRole('group', { name: 'Tools' });
     const targets = tools.locator('a, button');
-    await expect(targets).toHaveCount(9);
+    await expect(targets).toHaveCount(10);
     expect(await targets.evaluateAll(items => Math.min(...items.map(item => item.getBoundingClientRect().width)))).toBeGreaterThanOrEqual(24);
     expect(await tools.evaluate(row => row.scrollWidth <= row.clientWidth && row.parentElement!.scrollWidth <= row.parentElement!.clientWidth)).toBe(true);
   });

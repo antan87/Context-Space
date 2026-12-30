@@ -476,6 +476,7 @@ const ROW_SURFACE_SPECS = [
   'e2e/board-incoming.spec.ts',
   'e2e/coherent-artifacts.spec.ts',
   'e2e/documents-page.spec.ts',
+  'e2e/dashboards.spec.ts',
   'e2e/accessibility.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
@@ -902,8 +903,8 @@ const FOLDER_ROWS = [
     folder: 'src/design/Pill',
     path: 'gui/src/design/Pill.tsx',
     bareNames: ['Pill', 'Pill.tsx'],
-    specs: DESIGN_PIECE_SPECS,
-    safety: 'A state in a word, used for pull request states and shown on the design page.',
+    specs: [...DESIGN_PIECE_SPECS, 'e2e/dashboards.spec.ts'],
+    safety: 'A state in a word, used for pull request states, dashboards, and shown on the design page.',
   },
   {
     folder: 'src/design/KindLabel',
