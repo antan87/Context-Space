@@ -163,8 +163,12 @@ test.describe('desktop app', () => {
       // The native menu cannot be clicked from a test, so take its items instead of showing it.
       Menu.buildFromTemplate = (items) => { template = items; return { popup() {} }; };
       try {
+        // The link may be on the clipboard already, and then a copy that does nothing would pass.
+        await clipboard.writeText('not copied yet');
         BrowserWindow.getAllWindows()[0].webContents.emit('context-menu', {}, { linkURL });
-        template.find((item) => item.label === 'Copy link address')?.click();
+        const item = template.find(({ label }) => label === 'Copy link address');
+        if (!item) throw new Error('The menu has no "Copy link address".');
+        item.click();
         let text = '';
         for (let tries = 0; tries < 50 && text !== linkURL; tries += 1) {
           await new Promise((resolve) => setTimeout(resolve, 20));
