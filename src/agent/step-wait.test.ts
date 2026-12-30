@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import type { ConversationActivity, ConversationSnapshot } from './conversation-types.js';
+import { stepWait, waitsForCi } from './step-wait.js';
+
+const run = (title: string, description?: string) => stepWait({ tool: 'execute', title, ...(description ? { description } : {}) });
+
+describe('stepWait', () => {
+  it.each([
+    ['cd /repo && sleep 20 && gh pr checks 724 --watch --interval 30', 'Waiting for CI on #724', [724]],
+    ['gh pr checks --watch', 'Waiting for CI', []],
+    ['cd app && gh run watch 52638909943 --interval 20; rc=$?', 'Waiting for CI', []],
+    ["/bin/bash -lc 'gh pr checks 12 --watch'", 'Waiting for CI on #12', [12]],
+    ['for i in $(seq 1 40); do o=$(gh pr checks 660 --repo a/b | grep -v Bot); echo "$o" | grep -q pending || break; sleep 45; done', 'Waiting for CI on #660', [660]],
+    ['until [ "$(gh run view 5 --json status --jq .status)" = completed ]; do sleep 60; done', 'Waiting for CI', []],
+  ])('%s', (command, words, prs) => {
+    expect(run(command)).toEqual({ words, ci: true, prs });
+  });
+
+  it('uses the words of the agent when it says what it waits for', () => {
+    expect(run('for n in 659 668; do gh pr checks $n; sleep 30; done', 'Wait for CI on #659 and #668'))
+      .toEqual({ words: 'Waiting for CI on #659 and #668', ci: true, prs: [659, 668] });
+    expect(run('tail -f log', 'Wait for the build to finish')).toEqual({ words: 'Waiting for the build to finish', ci: false, prs: [] });
+  });
+
+  it.each([
+    'gh pr checks 733',
+    'sleep 5; gh run view 51 --json status',
+    'for i in 1 2; do curl localhost; sleep 1; done; gh pr checks 733',
+    'grep -rnE "gh run watch|gh pr checks 1 --watch" src',
+    "git commit -m 'for a gh pr checks 1 --watch'",
+    "cat > watch.sh <<'E'\ngh pr checks 1 --watch\nE",
+    'npm test',
+  ])('takes %s for work', (command) => {
+    expect(run(command)).toBeUndefined();
+  });
+
+  it('reads only commands', () => {
+    expect(stepWait({ tool: 'read', title: 'gh pr checks 1 --watch' })).toBeUndefined();
+  });
+});
+
+describe('waitsForCi', () => {
+  const step = (title: string, more: Partial<ConversationActivity> = {}): ConversationActivity =>
+    ({ kind: 'activity', id: title, title, tool: 'execute', status: 'in_progress', paths: [], ...more });
+  const chat = (status: ConversationSnapshot['status'], ...entries: ConversationActivity[]) => waitsForCi({ status, entries } as ConversationSnapshot);
+  const watch = 'gh pr checks 1 --watch';
+
+  it('is true while the command is all that runs', () => {
+    expect(chat('working', step(watch))).toBe(true);
+    expect(chat('working', step('npm test', { status: 'completed' }), step(watch))).toBe(true);
+    expect(chat('ready', step(watch, { background: true }))).toBe(true);
+  });
+
+  it('is false when the agent does something else, or the wait is over', () => {
+    expect(chat('working', step(watch, { background: true }))).toBe(false);
+    expect(chat('working', step(watch), step('npm test'))).toBe(false);
+    expect(chat('ready', step(watch, { background: true, status: 'completed' }))).toBe(false);
+    expect(chat('ended', step(watch, { background: true }))).toBe(false);
+  });
+
+  it('is false while another agent works too', () => {
+    const room = { participants: [{ status: 'working' }, { status: 'working' }] } as ConversationSnapshot['room'];
+    expect(waitsForCi({ status: 'working', entries: [step(watch)], room })).toBe(false);
+  });
+});

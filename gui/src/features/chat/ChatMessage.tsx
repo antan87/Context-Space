@@ -5,6 +5,7 @@ import { Card } from '../../design/index.js';
 import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { MessageHandoffIcons } from './AgentMessageHandoffs.js';
 import { harnessLook, PLAIN_SIGN } from '../../harnesses/catalogue.js';
+import { MessageTime } from './MessageTime.js';
 import { MessageFiles } from './MessageFiles.js';
 import type { MessageHandoff } from './messageHandoff.js';
 
@@ -19,6 +20,8 @@ export interface ChatMessageProps extends MessageHandoff {
   modelLabel?: string | null;
   targetLabel?: string | null;
   turnMode?: string | null;
+  /** When it was written (ms); none when that is not known. */
+  at?: number;
   /** The agent that wrote it is no longer in the chat. */
   left: boolean;
   /** Several agents write in this chat, so each message shows whose it is. */
@@ -35,7 +38,7 @@ export interface ChatMessageProps extends MessageHandoff {
  * text and numbers, and functions that stay the same (useSteadyCallback): the server sends the same message as a new object.
  */
 export const ChatMessage = memo(function ChatMessage({
-  kind, text, files, workspaceId, agent, label, modelLabel, targetLabel, turnMode, left, several, arrive, links, renderAfterParagraph,
+  kind, text, files, workspaceId, agent, label, modelLabel, targetLabel, turnMode, at, left, several, arrive, links, renderAfterParagraph,
   authorId, authorAlias, peerId, peerAlias, canDismiss, disabled, onPrefillReview, onDismiss,
 }: ChatMessageProps) {
   const reply = kind === 'agent' && several;
@@ -50,6 +53,7 @@ export const ChatMessage = memo(function ChatMessage({
               → {targetLabel}{turnMode && turnMode !== 'single' ? ` · ${turnMode}` : ''}
             </span>
           )}
+          {at ? <span className="ml-auto"><MessageTime at={at} /></span> : null}
         </p>
       ) : (
         <div className={reply ? 'mb-2 flex items-center gap-2 border-b border-border/60 pb-1.5 text-xs' : 'mb-1 flex items-center gap-1.5 text-xs'}>
@@ -64,6 +68,7 @@ export const ChatMessage = memo(function ChatMessage({
             <span className="text-muted-foreground">→ {targetLabel}</span>
           )}
           {left && <span className="text-muted-foreground">· Left chat</span>}
+          {at ? <MessageTime at={at} /> : null}
           {!left && (
             <MessageHandoffIcons authorId={authorId} authorAlias={authorAlias} authorLabel={label} peerId={peerId} peerAlias={peerAlias}
               canDismiss={canDismiss} disabled={disabled} onPrefillReview={onPrefillReview} onDismiss={onDismiss} />

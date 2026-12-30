@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
+import type { StepWait } from '../../../../../src/agent/step-wait.js';
+import { ChatChecks } from '../../pulls/ChatChecks.js';
 import { ChatPullRequestCard } from '../../pulls/ChatPullRequestCard.js';
 import { matchWorkspacePullRequestLink, type WorkspacePullRequestLink } from '../../pulls/pullRequestLinks.js';
 import { usePullRequests } from '../../pulls/pullRequests.js';
@@ -29,10 +31,15 @@ export function useChatPullRequests(workspaceId: string, active: boolean, archiv
     if (named.size === 0) return null;
     return <>{[...named].map(([url, link]) => <ChatPullRequestCard key={url} workspaceId={workspaceId} link={link} canMerge={!archived} onShow={show} />)}</>;
   }, [all, workspaceId, archived, show]);
+  const checksFor = useCallback(({ prs }: StepWait) => {
+    // A command without a number is about the current branch. Two repositories can have the same number: then it is not known which.
+    const named = all.filter((pr) => prs.length === 1 ? pr.number === prs[0] : prs.length === 0 && pr.state === 'OPEN' && !pr.earlierBranch);
+    return named.length === 1 ? <ChatChecks workspaceId={workspaceId} pr={named[0]!} active={active} onShow={show} /> : null;
+  }, [all, workspaceId, active, show]);
   return {
     all,
     /** The one the person may want to ask about. */
     openOne: useMemo(() => (archived ? null : all.find(({ state }) => state === 'OPEN') ?? null), [archived, all]),
-    show, cardsFor,
+    show, cardsFor, checksFor,
   };
 }

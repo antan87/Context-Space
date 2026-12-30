@@ -5,6 +5,7 @@
  */
 
 import { askedInWords } from './asked-in-words.js';
+import { waitsForCi } from './step-wait.js';
 import { isWaitingForPerson, type ConversationEntry, type ConversationSnapshot } from './conversation-types.js';
 
 export interface ConversationSummary {
@@ -15,6 +16,8 @@ export interface ConversationSummary {
   status: ConversationSnapshot['status'];
   /** The first thing that waits for the person. A `reply` is a question in the agent's last answer, without a card. */
   waitingFor?: 'permission' | 'question' | 'sign-in' | 'reply';
+  /** All it does now is wait for the checks of a pull request or a workflow run. */
+  waitsForCi?: true;
   /** The question in that answer, or on the card. */
   asks?: string;
   /** When its first message was written (ms); none before there is one. */
@@ -70,6 +73,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
     agent,
     status: snapshot.status,
     ...(waiting ? { waitingFor: waiting.kind, ...(waiting.kind === 'question' ? { asks: waiting.message } : {}) } : asks ? { waitingFor: 'reply' as const, asks } : {}),
+    ...(waitsForCi(snapshot) ? { waitsForCi: true as const } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(lastAt ? { lastAt } : {}),
     ...(saidAt ? { saidAt } : {}),

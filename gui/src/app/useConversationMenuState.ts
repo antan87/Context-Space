@@ -11,7 +11,9 @@ import type { Feature } from '../types.js';
 const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question', reply: 'Question' } as const;
 /** The work is done and stands still for a yes. */
 export const SHIP = 'Asks to push, merge or release';
-export type ConversationState = typeof WAITING[keyof typeof WAITING] | typeof SHIP | 'Running' | 'Unsent';
+/** It runs, but only to wait for the checks of a pull request. */
+export const CI = 'Waiting for CI';
+export type ConversationState = typeof WAITING[keyof typeof WAITING] | typeof SHIP | 'Running' | typeof CI | 'Unsent';
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
 export const conversationSummaryQuery = (branchName: string, busConnected = isEventBusConnected()) => ({
@@ -35,8 +37,9 @@ export const useUnsentDrafts = (draftKey: string) => useSyncExternalStore(subscr
     .map(([id]) => id).join('\n'), () => '');
 
 /** The one thing to say about a conversation: what it waits for, that it runs, or that a message was not sent. */
-export function conversationStatus(chat: Partial<Pick<ConversationSummary, 'status' | 'waitingFor' | 'asks' | 'otherRunning'>> | null | undefined, unsent: boolean) {
+export function conversationStatus(chat: Partial<Pick<ConversationSummary, 'status' | 'waitingFor' | 'waitsForCi' | 'asks' | 'otherRunning'>> | null | undefined, unsent: boolean) {
   const status: ConversationState | undefined = chat?.waitingFor ? (WAITING[chat.waitingFor] === 'Question' && asksToShip(chat.asks) ? SHIP : WAITING[chat.waitingFor])
+    : chat?.waitsForCi && !chat.otherRunning ? CI
     : chat?.otherRunning || chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
       : unsent ? 'Unsent' : undefined;
   return { status, waiting: Boolean(chat?.waitingFor) };

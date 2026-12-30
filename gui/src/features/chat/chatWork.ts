@@ -2,6 +2,7 @@ import type {
   ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta,
 } from '../../../../src/agent/conversation-types.js';
 import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
+import { stepWait, type StepWait } from '../../../../src/agent/step-wait.js';
 import { plainText } from '../../lib/plainText.js';
 
 /** A conversation as the chat draws it: the agent's words and cards, with each run of tool calls folded into one item. */
@@ -281,6 +282,19 @@ export function stillAtWork({ helpers, steps }: Pick<TurnWork, 'helpers' | 'step
   return commands
     ? `${plural(busy.length, 'helper', 'helpers')} and ${plural(commands, 'command', 'commands')} still running`
     : `${plural(busy.length, 'helper is', 'helpers are')} still working`;
+}
+
+/** What a command waits for that the agent left running, when no helper is busy; with it, how many others still run. */
+export function leftWaiting({ helpers, steps }: Pick<TurnWork, 'helpers' | 'steps'>): { wait: StepWait; words: string; startedAt?: number } | undefined {
+  if (helpers.some(isAtWork)) return undefined;
+  const left = steps.filter(isLeftRunning);
+  for (const step of left) {
+    const wait = stepWait(step);
+    if (!wait) continue;
+    const others = left.length - 1;
+    return { wait, words: others ? `${wait.words} · ${plural(others, 'other command', 'other commands')} still running` : wait.words, startedAt: step.startedAt };
+  }
+  return undefined;
 }
 
 export const helperName = ({ title }: ConversationSubagent) => title.trim() || 'Helper';

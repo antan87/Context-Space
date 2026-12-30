@@ -3,7 +3,7 @@
  * look first. Pure, so the rules can be tested without a page.
  */
 import { asksToShip } from '../../../src/agent/asks-to-ship.js';
-import { conversationStatus, SHIP, type ConversationState } from './useConversationMenuState.js';
+import { CI, conversationStatus, SHIP, type ConversationState } from './useConversationMenuState.js';
 import type { WaitsFor } from './waitingWork.js';
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import type { GoalReached } from '../../../src/shared/plan.js';
@@ -44,8 +44,9 @@ export function workState(work: WorkSummary | null | undefined, terminals: reado
     return { group: 'needs', icon, since, ...(asks ? { asks } : {}), lastWorkAt: Math.max(waits?.since ?? 0, last) };
   }
   const workspace = terminals[0]?.workspace;
-  if (status === 'Running' || (workspace !== undefined && workingIn(terminals, workspace, now))) {
-    return { group: 'working', icon: 'Running', lastWorkAt: Math.max(now, last) };
+  const terminalWorks = workspace !== undefined && workingIn(terminals, workspace, now);
+  if (status === 'Running' || status === CI || terminalWorks) {
+    return { group: 'working', icon: status === CI && !terminalWorks ? CI : 'Running', lastWorkAt: Math.max(now, last) };
   }
   const reachedAt = goal && Date.parse(goal.at);
   // A message after the report means that the work goes on.
