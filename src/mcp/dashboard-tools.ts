@@ -224,7 +224,9 @@ export const dashboardTools: NexusFlowTool[] = [
         if (made) await boards.remove(made.id);
         throw error;
       });
-      return { asked: asked.vendor.name, dashboard: target, message: 'The card is on the dashboard, under Dashboards in the app. Tell the person, and end your turn. They tell you when it is connected.' };
+      return { asked: asked.vendor.name, dashboard: target, message: workspace === null
+        ? 'The card is in this chat now, just above the text box. Ask the person to check it and connect, and end your turn. You hear it when it is connected.'
+        : 'The card is on the dashboard, under Dashboards in the app. Tell the person, and end your turn. They tell you when it is connected.' };
     }),
 ];
 
