@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { migrateWorkspace } from '../core/database/plan-migrate.js';
+import { migrateWorkspace } from '../core/migration/plan-migrate.js';
 import { closeAppDb } from '../core/database/workspace-db-app.js';
 import { boardDbForApp } from '../core/board/board-db-app.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { getStorageProvider, setActiveStorageProvider } from '../adapters/registry.js';
-import { PlanFileError } from '../plan/plan-file.js';
+import { PlanFileError } from '../../shared/plan-file.js';
 import { migrateStatus, migrateWorkspace, recoverDatabase, restoreWorkspace, MoveRefusedError, type MigrateOptions, type MigrateStep } from './plan-migrate.js';
 import { rehearseMigration } from './plan-migrate-rehearsal.js';
 import { defaultDeps, findOlderWriters } from './older-writers.js';

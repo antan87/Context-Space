@@ -9,7 +9,7 @@ import { getActiveStorageProvider, isBuiltInLocalStorageProvider } from '../adap
 import { workspaceFileExists } from '../workspace/storage.js';
 import { resolveFeatureRepoPath } from '../../utils/feature.js';
 import { PRIMARY_KNOWLEDGE_FILE } from '../../utils/constants.js';
-import { PLAN_FILE } from '../plan/plan-file.js';
+import { PLAN_FILE } from '../../shared/plan-file.js';
 import { assertNoLinkedPathComponents, assertFileHandleMatchesPath, readFileHandleAtMost } from '../../utils/fs-safety.js';
 import { DIAGNOSTIC_EXCLUSIONS } from './data-inventory.js';
 

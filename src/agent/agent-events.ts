@@ -69,7 +69,9 @@ function noteTests({ cwd, readOutput, testTimes }: AgentInRoom, step: Conversati
   // A step can turn out to be another command than it seemed at first.
   delete step.tests;
   delete step.lastSeconds;
-  const command = step.tool === 'execute' ? testCommand(step.title) : undefined;
+  const tests = step.tool === 'execute' ? testCommand(step.title) : undefined;
+  // The same words in another folder run other tests.
+  const command = tests && step.folder && step.folder !== cwd ? `cd ${step.folder} && ${tests}` : tests;
   if (!command || step.status === 'stopped') return;
   if (step.status === 'pending' || step.status === 'in_progress') {
     const last = testTimes.last(cwd, command);
@@ -78,10 +80,10 @@ function noteTests({ cwd, readOutput, testTimes }: AgentInRoom, step: Conversati
   }
   const output = step.output ? readOutput(outputId) : null;
   // The part of a long output that is no longer kept can have had failures in it.
-  const tests = output && !output.cut ? testCounts(output.text) : undefined;
-  if (tests) step.tests = tests;
+  const counts = output && !output.cut ? testCounts(output.text) : undefined;
+  if (counts) step.tests = counts;
   // One that broke before any test ran says nothing about how long they take.
-  if (step.startedAt === undefined || step.endedAt === undefined || (step.status === 'failed' && !tests)) return;
+  if (step.startedAt === undefined || step.endedAt === undefined || (step.status === 'failed' && !counts)) return;
   const seconds = Math.round((step.endedAt - step.startedAt) / 1000);
   if (seconds > 0) testTimes.took(cwd, command, seconds, step.endedAt);
 }
@@ -92,7 +94,7 @@ function noteHelperTests(agent: AgentInRoom, trace: ConversationSubagentTraceEnt
   for (const step of trace) {
     if (step.kind !== 'activity') continue;
     const same = known.get(step.outputId);
-    if (same?.title === step.title && same.status === step.status && same.output === step.output) {
+    if (same?.title === step.title && same.tool === step.tool && same.folder === step.folder && same.status === step.status && same.output === step.output) {
       if (same.tests) step.tests = same.tests;
       if (same.lastSeconds) step.lastSeconds = same.lastSeconds;
     } else noteTests(agent, step, step.outputId);
@@ -415,7 +417,7 @@ function listenForReplies(agent: AgentInRoom): void {
   const activities = new Map<string, string>();
   /** Every step by the agent's id for it, also of earlier turns: a command in the background can still write. */
   const steps = new Map<string, string>();
-  adapter.on('activity', ({ title, id, status, paths, kind, description, background, pictures = [] }: AcpActivity) => {
+  adapter.on('activity', ({ title, id, status, paths, kind, description, folder, background, pictures = [] }: AcpActivity) => {
     if (!participant.canReceive || participant.status !== 'working') return;
     const saved = savePictures(agent, pictures);
     const trackedEntryId = activities.get(id);
@@ -427,6 +429,7 @@ function listenForReplies(agent: AgentInRoom): void {
     const entry: ConversationActivity = {
       kind: 'activity', id, title, status, paths, tool: kind,
       ...(description ? { description } : {}),
+      ...(folder ? { folder } : {}),
       ...stepTimes(before?.kind === 'activity' ? before : undefined, status),
       // It began when it was started, not when the agent went on without it.
       ...(background ? { background, ...(before?.kind === 'activity' && before.startedAt !== undefined ? { startedAt: before.startedAt } : {}) } : {}),
@@ -515,7 +518,7 @@ function listenForHistory(agent: AgentInRoom): void {
     if (entry.role === 'output') {
       takeOutput(agent, replayed.get(entry.output.id), entry.output);
     } else if (entry.role === 'activity') {
-      const { title, id, status, paths, kind, description, pictures = [] } = entry.activity;
+      const { title, id, status, paths, kind, description, folder, pictures = [] } = entry.activity;
       const saved = savePictures(agent, pictures);
       const trackedEntryId = replayed.get(id);
       const existingIndex = trackedEntryId
@@ -525,6 +528,7 @@ function listenForHistory(agent: AgentInRoom): void {
       const nextEntry: ConversationActivity = {
         kind: 'activity', id, title, status, paths, tool: kind,
         ...(description ? { description } : {}),
+      ...(folder ? { folder } : {}),
         ...outputOf(room.entries[existingIndex]),
         ...(files.length ? { files } : {}),
       };

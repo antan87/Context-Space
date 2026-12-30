@@ -7,7 +7,7 @@
 
 import { z } from 'zod';
 
-import { planKey, type PlanFile } from '../core/plan/plan-file.js';
+import { planKey, type PlanFile } from '../shared/plan-file.js';
 import {
   BOARD_LIMITS, BOARD_NODE_ID_FORMATS, DB_CARD_ID, boardFields, boardRequestId, isBoardId, isBoardNodeId, isBoardStepKey,
 } from '../core/board/board-schemas.js';

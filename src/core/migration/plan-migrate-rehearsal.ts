@@ -1,5 +1,5 @@
 /**
- * @module core/database/plan-migrate-rehearsal
+ * @module core/migration/plan-migrate-rehearsal
  * `ctxspace plan migrate --dry-run`: builds a workspace database from today's files, in a folder of its own, and says
  * exactly what it found. It changes nothing in the workspace: every source is read through the storage adapter, read
  * only (no change log is kept, nothing is moved), and the output goes to a temp folder or `--out`, never into the
@@ -16,7 +16,7 @@ import * as path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 import { readBoard, readBoardChanges, BoardFileError, BOARD_FILE } from '../board/board.js';
-import { PLAN_FILE, PLAN_NOW_FILE, PlanFileError, parsePlanFile, planItems, planKey } from '../plan/plan-file.js';
+import { PLAN_FILE, PLAN_NOW_FILE, PlanFileError, parsePlanFile, planItems, planKey } from '../../shared/plan-file.js';
 import { readPlanTextReadOnly } from '../plan/plan-file-store.js';
 import { readWorkspaceFile, workspaceFileExists } from '../workspace/storage.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';

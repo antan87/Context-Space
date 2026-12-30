@@ -15,7 +15,7 @@ vi.mock('../core/workspace/workspace.js', () => {
     loadWorkspaceManifest: async () => read(),
   };
 });
-vi.mock('../core/board/whats-new.js', () => ({
+vi.mock('../core/commits/branch-context.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feature', remoteName: 'origin', remoteKind: 'azure', remoteRepo: 'org/project/repo',
     parsedRemote: { kind: 'azure', host: 'dev.azure.com', owner: 'org', project: 'project', repo: 'repo' },

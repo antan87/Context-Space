@@ -12,7 +12,7 @@ describe('testCommand', () => {
     ['export SHARD=2; npm test', 'SHARD=2 && npm test'],
     ['npx vitest run src/a.test.ts --reporter dot > /tmp/log', 'vitest run src/a.test.ts'],
     ['cd /work/app/gui && npx playwright test -g "a | b; c" --workers 1', 'cd /work/app/gui && playwright test -g "a | b; c"'],
-    ['env -u HOME python3 -m pytest tests', 'pytest tests'],
+    ['env -u HOME python3 -m pytest tests', '-u HOME pytest tests'],
     ['npm run build && npm test; git status', 'npm run build && npm test'],
     ['cd gui && npm test && cd .. && git status', 'cd gui && npm test'],
     ["python3 - <<'E'\nnpm test\nE\nnpx jest", 'jest'],
@@ -63,6 +63,12 @@ describe('testCounts', () => {
     ['words about tests', 'All 80 tests passed\nit has 3 passed checks'],
     ['nothing ran', 'Tests  2 skipped (2)'],
   ])('says nothing: %s', (_, output) => expect(testCounts(output)).toBeUndefined());
+});
+
+it('testCounts is quick for a line of only digits', () => {
+  const start = performance.now();
+  testCounts('1'.repeat(64_000));
+  expect(performance.now() - start).toBeLessThan(1_000);
 });
 
 describe('TestTimes', () => {

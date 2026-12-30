@@ -1,5 +1,5 @@
 /**
- * @module core/knowledge/base-knowledge-store
+ * @module core/adapters/base-knowledge-store
  * Where the local adapter keeps a repository's base knowledge so it outlives
  * every workspace: `<ContextSpace home>/base/<repository key>/`.
  *

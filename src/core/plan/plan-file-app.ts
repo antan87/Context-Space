@@ -5,7 +5,7 @@
  * changed lately. Every change re-reads the file and touches only its own lines (core/plan/plan-file-store).
  */
 
-import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, openDecisions, planText, setDone, type NewDecision, type PlanDecision, type PlanStep } from './plan-file.js';
+import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, openDecisions, planText, setDone, type NewDecision, type PlanDecision, type PlanStep } from '../../shared/plan-file.js';
 import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow, type PlanFileRead, type PlanNow } from './plan-file-store.js';
 import type { PlanFileDecision, PlanFileStep, PlanFileView } from '../../shared/plan.js';
 import type { PlanEvidence } from '../../types.js';

@@ -7,7 +7,7 @@ import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { setActiveStorageProvider } from '../adapters/registry.js';
 import { openWorkspaceDb, listBlocks, listCards, listLinks, listPositions, getNow, listChanges, listCheckRuns, exportPortableSnapshot } from '../workspace-db/index.js';
 import { rehearseMigration, renderRehearsal, rehearsalExitCode, matchPlanItems, relativePosix } from './plan-migrate-rehearsal.js';
-import { parsePlanFile, planItems } from '../plan/plan-file.js';
+import { parsePlanFile, planItems } from '../../shared/plan-file.js';
 
 const PLAN = `# CSV export
 

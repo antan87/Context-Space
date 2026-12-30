@@ -6,7 +6,7 @@ import { findPackageRoot } from '../../utils/package-root.js';
 import type { readPlanView } from '../plan/plan-db-app.js';
 import type { BoardBatchView } from '../board/board-db-app.js';
 import { withAppDbWriteLock, writeAppDb } from './workspace-db-app.js';
-import { PlanFileError } from '../plan/plan-file.js';
+import { PlanFileError } from '../../shared/plan-file.js';
 import { publishExports } from './workspace-db-exports.js';
 import {
   applyBatch, finishCheckRun, getRevision, openWorkspaceDbAsync, readWithRetry, startCheckRun, undo, WorkspaceDbError,
