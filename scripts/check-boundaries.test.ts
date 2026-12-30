@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { compare, findLoops, importsOf, inspect, partOf, readParts } from './check-boundaries.mjs';
+import { compare, findLoops, importsOf, inspect, partOf, readCoreOrder, readParts } from './check-boundaries.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const row = (name: string, where: string, mayUse: string) => `| ${name} | ${where} | What it does | ${mayUse} |`;
@@ -26,6 +26,45 @@ describe('the table of parts', () => {
 
   it('is complete for the app: the real page can be read', () => {
     expect(readParts(readFileSync(path.join(ROOT, 'docs/parts.md'), 'utf8')).size).toBeGreaterThan(15);
+  });
+});
+
+describe('the order inside the core', () => {
+  const corePage = (places: string, ...folders: string[]) => [
+    page(row('core', places, 'nothing')), '', '| Folder in `src/core` | What it holds |', '|---|---|',
+    ...folders.map((folder) => `| ${folder} | Mentions \`src/core/other\` |`), '', 'Later text about `src/core/other`.',
+  ].join('\n');
+  const read = (markdown: string) => readCoreOrder(markdown, readParts(markdown));
+  const PLACES = '`src/core/plan` `src/core/plan-old` `src/core/store` `src/core/switch.ts`';
+  const good = corePage(PLACES, '`switch.ts`', '`store` `plan`', '`plan-old`');
+
+  it('reads the folders from the first column, from top to bottom and left to right', () => {
+    expect(read(good)).toEqual(['src/core/switch.ts', 'src/core/store', 'src/core/plan', 'src/core/plan-old']);
+  });
+
+  it('refuses a page where the two tables do not name the same folders, or one of them twice', () => {
+    expect(() => read(corePage(PLACES, '`store`', '`plan`', '`plan-old`'))).toThrow('src/core/switch.ts has no place');
+    expect(() => read(corePage('`src/core/plan`', '`plan`', '`gone`'))).toThrow('src/core/gone is in the order');
+    expect(() => read(corePage('`src/core/plan`', '`plan`', '`plan`'))).toThrow('src/core/plan twice');
+    expect(() => read(PAGE)).toThrow('no table of the folders');
+  });
+
+  it('reports an import of a later folder, also a type or an import inside a function, and nothing else', () => {
+    const files = new Map(Object.entries({
+      'src/core/switch.ts': '',
+      'src/core/store/write.ts': `import '../switch.js'; import './read.js'; import type { Plan } from '../plan/plan.js';`,
+      'src/core/store/read.ts': `const later = () => import('../plan-old/move.js');`,
+      'src/core/plan/plan.ts': `import '../store/read.js';`,
+      'src/core/plan-old/move.ts': `import '../plan/plan.js'; import '../store/write.js';`,
+    }));
+    expect(inspect(files, readParts(good), read(good)).uses).toEqual([
+      'src/core/store/read.ts -> src/core/plan-old/move.ts',
+      'src/core/store/write.ts -> src/core/plan/plan.ts',
+    ]);
+  });
+
+  it('is complete for the app: the real page can be read', () => {
+    expect(read(readFileSync(path.join(ROOT, 'docs/parts.md'), 'utf8')).length).toBeGreaterThan(15);
   });
 });
 

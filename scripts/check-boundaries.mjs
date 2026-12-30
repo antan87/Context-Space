@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Keeps new tangles out: a part of the app may use only the parts that docs/parts.md lists for it, and no new file may join
- * an import loop. What was wrong when the check was added is in scripts/boundaries-known.json, a list that may only shrink.
+ * Keeps new tangles out: a part of the app may use only the parts that docs/parts.md lists for it, a folder of the core may
+ * use only the folders above it in that page's second table, and no new file may join an import loop. What was wrong when
+ * each rule was added is in scripts/boundaries-known.json, a list that may only shrink.
  *
  *   npm run check:boundaries                checks
  *   npm run check:boundaries -- --update    takes what is gone off the list
@@ -14,6 +15,7 @@ import ts from 'typescript';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE = 'docs/parts.md';
 const KNOWN = 'scripts/boundaries-known.json';
+const CORE = 'src/core';
 const SOURCES = ['src', 'gui/src'];
 /** Tests may use anything. */
 const isTest = (file) => /\.test\.tsx?$|^src\/test-setup\.ts$|^src\/test-support\//.test(file);
@@ -40,6 +42,29 @@ export function readParts(markdown) {
   }
   return parts;
 }
+
+/** The second table in docs/parts.md: the folders of the core in their order. A folder may use only those before it. */
+export function readCoreOrder(markdown, parts) {
+  const lines = markdown.split('\n');
+  const start = lines.findIndex((line) => line.startsWith(`| Folder in \`${CORE}\` |`));
+  if (start < 0) throw new Error(`${PAGE} has no table of the folders in ${CORE}.`);
+  const order = [];
+  for (const line of lines.slice(start + 2)) {
+    if (!line.startsWith('|')) break;
+    for (const [, name] of line.split('|')[1].matchAll(/`([^`]+)`/g)) order.push(`${CORE}/${name}`);
+  }
+  const listed = parts.get('core')?.where ?? [];
+  const twice = order.find((folder, index) => order.indexOf(folder) !== index);
+  if (twice) throw new Error(`${PAGE} lists ${twice} twice in the order of the core.`);
+  const missing = listed.find((folder) => !order.includes(folder));
+  if (missing) throw new Error(`${PAGE}: ${missing} has no place in the order of the core. Add it to the table "Inside the core".`);
+  const extra = order.find((folder) => !listed.includes(folder));
+  if (extra) throw new Error(`${PAGE}: ${extra} is in the order of the core, but not in the row "core" of the first table.`);
+  return order;
+}
+
+/** Where a file's folder comes in the order of the core, or -1 outside it. */
+const placeInCore = (file, order) => order.findIndex((folder) => file === folder || file.startsWith(`${folder}/`));
 
 /** The part a file belongs to: the longest folder or file name that matches. */
 export function partOf(file, parts) {
@@ -89,8 +114,8 @@ export function findLoops(graph) {
   return loops.sort((a, b) => b.length - a.length || a[0].localeCompare(b[0]));
 }
 
-/** Reads the source and answers which imports break the table, which files form loops, and which files have no part. */
-export function inspect(files, parts) {
+/** Reads the source and answers which imports break the tables, which files form loops, and which files have no part. */
+export function inspect(files, parts, coreOrder = []) {
   const exists = new Set(files.keys());
   const resolve = (from, name) => {
     const plain = path.posix.join(path.posix.dirname(from), name);
@@ -108,6 +133,8 @@ export function inspect(files, parts) {
       if (runs) next.add(target);
       const used = partOf(target, parts);
       if (part && used && used !== part && !parts.get(part).mayUse.includes(used)) uses.add(`${file} -> ${target}`);
+      const place = placeInCore(file, coreOrder);
+      if (place >= 0 && placeInCore(target, coreOrder) > place) uses.add(`${file} -> ${target}`);
     }
     graph.set(file, next);
   }
@@ -139,8 +166,10 @@ function readSources() {
 }
 
 function main() {
-  const parts = readParts(fs.readFileSync(path.join(ROOT, PAGE), 'utf8'));
-  const found = inspect(readSources(), parts);
+  const page = fs.readFileSync(path.join(ROOT, PAGE), 'utf8');
+  const parts = readParts(page);
+  const coreOrder = readCoreOrder(page, parts);
+  const found = inspect(readSources(), parts, coreOrder);
   const knownFile = path.join(ROOT, KNOWN);
   const known = JSON.parse(fs.readFileSync(knownFile, 'utf8'));
   const { newUses, goneUses, newLoops, goneFromLoops } = compare(found, known);
@@ -148,7 +177,9 @@ function main() {
   say(`These files belong to no part. Add their folder to ${PAGE}:`, found.homeless);
   say(`These imports are not allowed. ${PAGE} says which part may use which:`, newUses.map((use) => {
     const [from, to] = use.split(' -> ');
-    return `${use}   (${partOf(from, parts)} may not use ${partOf(to, parts)})`;
+    if (partOf(from, parts) !== partOf(to, parts)) return `${use}   (${partOf(from, parts)} may not use ${partOf(to, parts)})`;
+    const folder = (file) => path.posix.basename(coreOrder[placeInCore(file, coreOrder)]);
+    return `${use}   (inside the core, ${folder(to)} comes after ${folder(from)})`;
   }));
   const loopOf = new Set(known.loops.flat());
   say('These files now import each other in a loop:', newLoops.map((loop) => {
