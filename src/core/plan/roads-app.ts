@@ -8,7 +8,7 @@
 
 import { answerHeld, beginImmediate, commitTransaction, getRevision, readAskFirst, readDbId, readHeld, writeAskFirst, WorkspaceDbError, type AskFirst, type BatchResult, type ChangedRow, type HeldChange, type Op, type WorkspaceDb } from '../workspace-db/index.js';
 import { readAppDb, storeOf } from '../database/workspace-db-app.js';
-import { runDbWrite } from '../database/workspace-db-write.js';
+import { runCustomDbWrite, runDbWrite, type CustomDbWriter } from '../database/workspace-db-write.js';
 import { PlanDbChangeError } from './plan-db-app.js';
 import { ROADS_READER, emptyLog, foldChanges, roadsView, stepActors, type LoggedChange, type RoadBlock, type RoadLog, type RoadsRecord } from './roads.js';
 import type { PlanStepActorsResponse } from '../../shared/goal.js';
@@ -128,9 +128,16 @@ function writeRecord(db: WorkspaceDb, at: string, record: RoadsRecord): void {
     ON CONFLICT(reader) DO UPDATE SET at = excluded.at, seen = excluded.seen`).run(ROADS_READER, at, JSON.stringify(record));
 }
 
+const ROADS_DB_WRITER: CustomDbWriter<RoadsChange, BatchResult | null> = {
+  run: writeRoadsInDb,
+  worker: { module: 'plan/roads-app.js', exportName: 'writeRoadsInDb' },
+  mutates: true,
+  publishExports: 'on-ok',
+};
+
 async function saveKnown(root: string, view: RoadsView, ids: string[], now: number, undoable: boolean): Promise<RoadsView> {
   const left = view.surprises.filter((s) => !ids.includes(s.id));
-  await runDbWrite(root, { type: 'roads', change: { say: 'known', dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0, undoable } });
+  await runCustomDbWrite(root, ROADS_DB_WRITER, { say: 'known', dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0, undoable });
   return roadsForApp(root, now);
 }
 
@@ -147,19 +154,19 @@ export async function knowSurprises(root: string, input: { dbId: string; ids: st
 
 /** Undo of the latest "Fine by me": the person is asked about these again. */
 export async function unknowSurprises(root: string, input: { dbId: string; ids: string[] }, now = Date.now()): Promise<RoadsView> {
-  await runDbWrite(root, { type: 'roads', change: { say: 'unknown', at: new Date(now).toISOString(), ...input } });
+  await runCustomDbWrite(root, ROADS_DB_WRITER, { say: 'unknown', at: new Date(now).toISOString(), ...input });
   return roadsForApp(root, now);
 }
 
 /** "Ask me first": from now on the app holds these kinds of change until an agent has the person's answer. */
 export async function askFirst(root: string, input: { dbId: string; kinds: AskFirst[] }, now = Date.now()): Promise<RoadsView> {
-  await runDbWrite(root, { type: 'roads', change: { say: 'ask-first', ...input } });
+  await runCustomDbWrite(root, ROADS_DB_WRITER, { say: 'ask-first', ...input });
   return roadsForApp(root, now);
 }
 
 /** The answer to a change that waits. One that was answered already, in another window say, is passed over. */
 export async function answerChange(root: string, input: { dbId: string; id: string; yes: boolean }, now = Date.now()): Promise<RoadsView> {
-  const result = await runDbWrite(root, { type: 'roads', change: { say: 'answer', ...input } });
+  const result = await runCustomDbWrite(root, ROADS_DB_WRITER, { say: 'answer', ...input });
   if (result && !result.ok) throw changedMeanwhile('The plan has changed since this was asked, so nothing was done. The agent has to ask again if it still wants it.');
   return roadsForApp(root, now);
 }

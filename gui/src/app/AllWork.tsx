@@ -229,7 +229,7 @@ export function AllWork({
                 <MenuTrigger render={<IconButton label="Global menu" icon={<Ellipsis />} />} />
                 <MenuPopup align="end" className="w-48">
                   {[
-                    ['Home', '/overview'], ['Projects', '/projects'], ['Workrooms', '/workrooms'],
+                    ['Home', '/overview'], ['Dashboards', '/dashboards'], ['Projects', '/projects'], ['Workrooms', '/workrooms'],
                     ['Skills & agents', '/skills'], ['Agents', '/agents'], ['Settings', '/settings'], ['Guide', '/guide'],
                   ].map(([label, path]) => <MenuItem key={path} render={<Link to={path!} onClick={event => {
                     if (event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) onGlobalNavigate();

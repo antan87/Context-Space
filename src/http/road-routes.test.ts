@@ -8,7 +8,7 @@ import { Hono } from 'hono';
 import { registerPlanFileRoutes } from './plan-file-routes.js';
 import { registerRoadRoutes } from './road-routes.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
-import { migrateWorkspace } from '../core/database/plan-migrate.js';
+import { migrateWorkspace } from '../core/migration/plan-migrate.js';
 import { dbPollToken } from '../core/board/screen-events.js';
 import { closeAppDb } from '../core/database/workspace-db-app.js';
 import { workspaceNeeds } from '../core/questions/needs-you.js';

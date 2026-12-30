@@ -33,7 +33,7 @@ import {
   type PlanItem,
 } from './plan.js';
 import { itemLabel } from './plan-words.js';
-import { PlanFileError } from './plan-file.js';
+import { PlanFileError } from '../../shared/plan-file.js';
 import { advanceCheckpoint, lifecycleFromPlanFile, planFileIfAny, reopenCheckpoint } from './plan-file-lifecycle.js';
 import { loadFeatureConfig, resolveRepoInfos } from '../workspace/workspace.js';
 import { resolveFeatureRepoPath } from '../../utils/feature.js';

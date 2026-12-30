@@ -10,7 +10,7 @@ import { azureClient, readAzureList, type AzureMergeStrategy } from '../forges/a
 import { execa } from 'execa';
 import { getWorkspaceRepoPaths } from '../../utils/multi-git.js';
 import { detectGh } from '../../utils/pr.js';
-import { resolveRepoBranchContext } from '../board/whats-new.js';
+import { resolveRepoBranchContext } from './branch-context.js';
 import { loadFeatureConfig, loadWorkspaceManifest } from '../workspace/workspace.js';
 import { referenceRepoMessage, referenceRepoNames } from '../workspace/edit-policy.js';
 import { earlierBranches, pushedBranches, type PushedBranches } from './earlier-branches.js';
@@ -29,9 +29,9 @@ import {
   type MergeMethod,
   type MergeTarget,
   type GqlRepositorySettings,
-} from './pull-request-shape.js';
+} from '../forges/pull-request-shape.js';
 
-export * from './pull-request-shape.js';
+export * from '../forges/pull-request-shape.js';
 
 const GH_TIMEOUT_MS = 30_000;
 const LIST_WAIT_MS = 4000;

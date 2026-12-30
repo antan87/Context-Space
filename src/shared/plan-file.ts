@@ -1,5 +1,5 @@
 /**
- * @module core/plan/plan-file
+ * @module shared/plan-file
  * The workspace plan as people and every AI tool read and write it: `PLAN.md`, plain markdown.
  *
  * Free text says what the work is for and how. Under a "Checkpoints" heading, each top-level checkbox is an outcome

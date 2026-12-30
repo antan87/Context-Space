@@ -30,7 +30,7 @@ import { assertNoLinkedPathComponents, assertPathWithin } from '../utils/fs-safe
 import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import { acquireLock } from '../utils/locks.js';
 import { HARNESSES } from '../harnesses/registry.js';
-import { migrateWorkspace, type MigrateOptions } from '../core/database/plan-migrate.js';
+import { migrateWorkspace, type MigrateOptions } from '../core/migration/plan-migrate.js';
 import { findWorkspaceRoot, loadFeatureConfig, loadWorkspaceManifest, resolveRepoInfo, saveFeatureConfig } from '../core/workspace/workspace.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 

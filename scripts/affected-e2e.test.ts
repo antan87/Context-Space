@@ -640,6 +640,8 @@ describe('affected e2e specs', () => {
       'gui/src/features/chat/QueuedMessages.tsx',
       'gui/src/features/chat/pane/AgentPicker.tsx',
       'gui/src/features/chat/pane/MessageBox.tsx',
+      'gui/src/features/dashboard/DashboardPage.tsx',
+      'gui/src/features/dashboard/WidgetEditor.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(usesDesignPieces("import { Composer } from '../../design/index.js';", ['Composer'])).toBe(true);
