@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
+import '../../../index.css';
 import type { ConversationSnapshot, ConversationSubagent, RoomParticipantSnapshot } from '../../../../../src/agent/conversation-types.js';
 import { turnWork } from '../chatWork.js';
 import { roomView } from './roomView.js';
@@ -37,6 +38,28 @@ beforeEach(() => {
   root = createRoot(document.querySelector('#lines')!);
 });
 afterEach(() => { root.unmount(); vi.useRealTimers(); });
+
+it('keeps the previous reply still at the bottom of a narrow chat as steps change', () => {
+  const box = document.querySelector<HTMLElement>('#lines')!;
+  box.className = 'h-40 w-80 overflow-y-auto px-4 py-4';
+  const snapshot = chat(['Codex'], []);
+  const update = (title?: string) => {
+    const [turn] = turnWork(title ? [{ kind: 'activity', id: 'step', title, status: 'in_progress', paths: [] }] : []);
+    flushSync(() => root.render(<>
+      <div style={{ height: 200 }} />
+      <article>Previous reply</article>
+      <Lines snapshot={snapshot} steps={{ ...noSteps, liveOf: () => turn }} />
+    </>));
+    box.scrollTop = box.scrollHeight;
+    return box.querySelector('article')!.getBoundingClientRect().top;
+  };
+  const top = update('Read file');
+  const command = 'Run npm test -- --project gui --run src/features/chat/pane/WorkingLines.screen.test.tsx';
+  expect(update(command)).toBe(top);
+  expect(box.querySelector('[data-agent-working-step]')?.getAttribute('title')).toBe(command);
+  expect(box.scrollWidth).toBe(box.clientWidth);
+  expect(update()).toBe(top);
+});
 
 it('gives each agent at work its own time, from when its turn was first seen', async () => {
   show(['Claude']);
