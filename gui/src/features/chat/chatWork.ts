@@ -338,10 +338,3 @@ export function helperSeconds(helper: ConversationSubagent, now: number): number
   const end = helper.endedAt ?? (isAtWork(helper) ? now : undefined);
   return helper.startedAt === undefined || end === undefined ? undefined : Math.max(0, Math.floor((end - helper.startedAt) / 1000));
 }
-
-/** "12s", "1m 05s": how long the turn has run. */
-export function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
-}

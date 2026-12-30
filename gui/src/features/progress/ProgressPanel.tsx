@@ -7,8 +7,9 @@ import { Input } from '../../components/ui/input.js';
 import { checkpointErrorText } from '../plan/planLabels.js';
 import type { MilestoneFact, MilestoneState, ProgressFacts, RepoChangeListing, WorkGuidance } from '../../types.js';
 import { AnswerBox } from '../plan/AnswerBox.js';
-import { checkIsFailing, formatAge, verificationLine, type ActiveProposal, type StripTone } from './progressView.js';
+import { checkIsFailing, verificationLine, type ActiveProposal, type StripTone } from './progressView.js';
 import type { PlanQuestion as PlanQuestionItem } from './stripPlan.js';
+import { agoText } from '../../lib/time.js';
 
 /** A reopened plan step: the reason is written as "Reopened: <reason>" on one plan line of at most 2000 characters. */
 export const PLAN_REOPEN_REASON_MAX = 1990;
@@ -76,7 +77,7 @@ function milestoneNotes(milestone: MilestoneFact, titles: ReadonlyMap<string, st
   const notes: string[] = [];
   if (milestone.reopen) {
     const who = milestone.reopen.by === 'agent' ? 'the AI' : 'you';
-    const when = formatAge(milestone.reopen.at, now);
+    const when = agoText(milestone.reopen.at, now);
     notes.push(`Reopened by ${who}${when ? ` ${when}` : ''}${milestone.reopen.reason ? `: ${milestone.reopen.reason}` : ''}`);
   } else if (milestone.state === 'done' && milestone.reopenCount > 0) {
     notes.push(`Reopened ${milestone.reopenCount === 1 ? 'once' : `${milestone.reopenCount} times`} before`);
@@ -167,7 +168,7 @@ export function ProgressPanel(props: ProgressPanelProps) {
           <ul className="space-y-2">
             {questions.map((question) => (
               <li key={question.id} className="rounded-md border border-border p-2">
-                <p className="text-xs text-muted-foreground">The AI asked{formatAge(question.timestamp, now) ? ` ${formatAge(question.timestamp, now)}` : ''}:</p>
+                <p className="text-xs text-muted-foreground">The AI asked{agoText(question.timestamp, now) ? ` ${agoText(question.timestamp, now)}` : ''}:</p>
                 <p className="mt-0.5 whitespace-pre-wrap break-words">{question.message}</p>
                 {question.options && (
                   <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Suggested answers">

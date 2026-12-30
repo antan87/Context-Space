@@ -5,13 +5,13 @@ import { Button, Spinner } from '../../design/index.js';
 import { documentFileUrl } from '../../lib/requests/documentLinks.js';
 import { ReaderPage } from './ReaderPage.js';
 import { VideoReviewer } from '../video/VideoReviewer.js';
-import { agoText } from '../plan/whatsNew.js';
 import { DocumentViewer, type DocumentViewerNavigation, type DocumentViewerProps } from './DocumentViewer.js';
 import type { ReaderDocumentDraftState } from './documentMutations.js';
 import { DocumentsNavPopup, DocumentsNavRail, type DocumentsNavigation } from './DocumentsNavRail.js';
 import type { ReaderAccess, ReaderByline } from './readerPreview.js';
 import { documentRowKey } from './repositoryDocuments.js';
 import type { ReaderPreview } from './useReaderPreview.js';
+import { agoText } from '../../lib/time.js';
 
 /** The open document beside the list of files. In Split mode it fills only the Artifacts pane. */
 export function OpenDocument({

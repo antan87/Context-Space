@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, RefreshCw } from 'lucide-react';
 import { DefaultFields } from '../features/settings/DefaultFields.js';
+import { TimeFormatPanel } from '../features/settings/TimeFormatPanel.js';
 import { DataPrivacyPanel } from '../features/settings/DataPrivacyPanel.js';
 
 import { Alert } from '../components/ui/alert.js';
@@ -84,6 +85,8 @@ export function SettingsPage({
           Configure your local development directories, AI search parameters, storage adapters, and editor defaults.
         </p>
       </header>
+
+      <TimeFormatPanel />
 
       <DataPrivacyPanel workspaces={workspaces} />
 

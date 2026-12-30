@@ -4,6 +4,7 @@ import type { StoryEntry } from './areaStory.js';
 import type { WorkspaceFileEntry } from './boardData.js';
 import { isFolderFallback, isPicturePath, pictureName, type CommitData, type FileCardData, type LaneCard } from './boardLayout.js';
 import { classifyWorkspaceFile, normalizeWorkspaceFilePath, stepWorkspaceFileNodeId } from './workspaceFilesArea.js';
+import { dayText } from '../../lib/time.js';
 
 export const FINE_TUNING = 'design/plans/fine-tuning.md';
 
@@ -157,9 +158,8 @@ export function pictureCounts(tiles: readonly PictureTile[]): string {
   return `${tiles.length} ${tiles.length === 1 ? 'thing' : 'things'} shown · ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}`;
 }
 
-const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const dateTogether = (date?: string) => date?.replace(/\s+/g, '\u00a0');
-const displayDay = (at?: string) => at && Number.isFinite(Date.parse(at)) ? dateTogether(DAY.format(new Date(at))) : '';
+const displayDay = (at?: string) => at && Number.isFinite(Date.parse(at)) ? dateTogether(dayText(at)) : '';
 const displayMeta = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(' · ');
 
 export interface MadeTarget {

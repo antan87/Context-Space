@@ -5,10 +5,10 @@ import { apiFetch } from '../../lib/api/client.js';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { useClockTick } from '../../lib/useClockTick.js';
-import { agoText } from '../plan/whatsNew.js';
 import { lineNotesRefetchInterval, placeLineNote, type LineNote, type LineRange } from '../../lib/content/lineNotes.js';
 import { monacoSelectionLines } from '../../lib/content/codeLineNotes.js';
 import { visibleMatch } from './visibleMatch.js';
+import { agoText } from '../../lib/time.js';
 
 const button = 'min-h-6 min-w-6 rounded border border-border bg-background px-2 text-xs text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring';
 const ownsKey = () => visibleMatch('[role="dialog"], [data-slot="menu-popup"], .find-widget.visible, .monaco-menu-container, .suggest-widget.visible, .parameter-hints-widget.visible');

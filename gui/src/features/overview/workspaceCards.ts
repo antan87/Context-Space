@@ -6,6 +6,7 @@ import { focusOf } from '../plan/focus.js';
 import { PLAN_READ_ERROR, planFocusLine, workspacePlanProgress, type PlanFocusLine, type PlanProgressInput } from '../plan/planLabels.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import type { WorkspacePlace, WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
+import { agoText, clockText, dayText } from '../../lib/time.js';
 
 const MAX_CARDS = 6;
 
@@ -30,11 +31,11 @@ export function lastOpenedText(openedAt: number, now: number): string {
   const opened = new Date(openedAt);
   const today = new Date(Math.max(now, openedAt));
   if (opened.toDateString() === today.toDateString()) {
-    return `Last opened ${opened.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`;
+    return `Last opened ${clockText(opened)}`;
   }
   today.setDate(today.getDate() - 1);
   if (opened.toDateString() === today.toDateString()) return 'Last opened yesterday';
-  return `Last opened ${opened.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  return `Last opened ${dayText(opened)}`;
 }
 
 export interface WorkspaceRecency {
@@ -53,20 +54,7 @@ export function workspaceRecency(
   }
   const createdMs = createdAt ? Date.parse(createdAt) : NaN;
   if (!Number.isFinite(createdMs) || createdMs <= 0) return null;
-  const minutes = Math.round(Math.max(0, now - createdMs) / 60_000);
-  let text: string;
-  if (minutes < 1) text = 'just now';
-  else if (minutes < 60) text = `${minutes} min ago`;
-  else {
-    const hours = Math.round(minutes / 60);
-    if (hours < 24) text = `${hours} h ago`;
-    else {
-      const days = Math.round(hours / 24);
-      if (days < 7) text = days === 1 ? 'yesterday' : `${days} days ago`;
-      else text = new Date(createdMs).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-    }
-  }
-  return { text, iso: new Date(createdMs).toISOString() };
+  return { text: agoText(createdMs, now), iso: new Date(createdMs).toISOString() };
 }
 
 export function workspaceRepoCountText(repos: readonly string[] | undefined): string | null {

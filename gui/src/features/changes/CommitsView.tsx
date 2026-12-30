@@ -9,7 +9,7 @@ import { cn } from '../../lib/utils.js';
 import { useConfig } from '../../lib/api/config.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePlanFile } from '../plan/planFile.js';
-import { agoText, type IncomingCommitsReport, type NewsPullRequest } from '../plan/whatsNew.js';
+import { type IncomingCommitsReport, type NewsPullRequest } from '../plan/whatsNew.js';
 import { useBoard } from '../board/boardData.js';
 import { noteAuthorName, noteCountText, notesOfCommit, takeNotesView, useCommitNotes, type CommitNoteEntry } from '../board/commitNotes.js';
 import {
@@ -44,6 +44,7 @@ import {
   type CommitRepoGroup,
   type CommitTreeRow,
 } from './commitListModel.js';
+import { agoText, fullTimeText, useTimeFormat } from '../../lib/time.js';
 
 const PROBLEM_INCOMING_STATES = new Set<IncomingCommitsReport['repos'][number]['state']>([
   'sign-in',
@@ -121,6 +122,7 @@ export function CommitsList({
   onTreeStateChange: (next: { commit: CommitRef | null; expanded: CommitRef | null; file: string | null; chosen?: boolean }) => void;
 }) {
   const clockNow = useClockTick();
+  const timeFormat = useTimeFormat();
   const checking = Boolean(checkingIncoming);
   const lastFetchAt = useMemo(() => {
     let newest: string | null = null;
@@ -462,11 +464,11 @@ export function CommitsList({
 
   const checkedLabel = useMemo(() => {
     if (lastFetchAt) {
-      const age = agoText(lastFetchAt, new Date(clockNow));
+      const age = agoText(lastFetchAt, new Date(clockNow), timeFormat);
       return `Checked ${age || 'just now'}`;
     }
     return checking ? 'Checking…' : '';
-  }, [lastFetchAt, clockNow, checking]);
+  }, [lastFetchAt, clockNow, checking, timeFormat]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -780,7 +782,7 @@ export function CommitsList({
                                             {age && (
                                               <>
                                                 <span aria-hidden="true">·</span>
-                                                <time dateTime={entry.at} title={entry.at}>{age}</time>
+                                                <time dateTime={entry.at} title={entry.at && fullTimeText(entry.at)}>{age}</time>
                                               </>
                                             )}
                                             {entry.fileCount !== undefined && (
@@ -1016,7 +1018,7 @@ function CommitOverview({
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <span>by {detail.author}</span>
               <span aria-hidden="true">·</span>
-              <time dateTime={detail.at} title={detail.at}>{ago}</time>
+              <time dateTime={detail.at} title={fullTimeText(detail.at)}>{ago}</time>
               <span aria-hidden="true">·</span>
               <button
                 type="button"
@@ -1166,7 +1168,7 @@ function CommitOverview({
                     <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                       <span data-testid="commit-note-by" className="font-medium text-foreground/90">{noteAuthorName(note.by)}</span>
                       <span aria-hidden="true">·</span>
-                      <time dateTime={note.at} title={note.at}>{noteAgo}</time>
+                      <time dateTime={note.at} title={fullTimeText(note.at)}>{noteAgo}</time>
                     </div>
                     <p data-testid="commit-note-title" dir="auto" className="mt-1 text-[13px] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">{note.title}</p>
                     {noteBodyText(note) && (

@@ -7,8 +7,9 @@ import { apiFetch } from '../../lib/api/client.js';
 import { useConfig } from '../../lib/api/config.js';
 import { accessLook, chosenMode } from './agentLook.js';
 import { AgentSign } from '../../components/sessions/AgentSign.js';
-import { formatIn, formatReset, type HandoverOptions } from './chatLimits.js';
+import { formatReset, type HandoverOptions } from './chatLimits.js';
 import { planName, resetWords } from './resetNotification.js';
+import { formatIn } from '../../lib/time.js';
 
 /** In the usage popup: one setting for every chat, off until the person turns it on. */
 export function AlwaysContinue({ onTurnedOn }: { onTurnedOn: () => void }) {

@@ -1,17 +1,8 @@
 import type { ConversationLimitWindow, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { hasReset } from '../../../../src/agent/usage-limits.js';
 import { AlwaysContinue, LimitBackup } from './LimitResume.js';
-import { agoText } from '../plan/whatsNew.js';
-import {
-  formatIn,
-  formatReset,
-  limitsWithoutWindows,
-  usageAccounts,
-  usageHeadline,
-  windowTone,
-  type HandoverOptions,
-  type UsageAccount,
-} from './chatLimits.js';
+import { formatReset, limitsWithoutWindows, usageAccounts, usageHeadline, windowTone, type HandoverOptions, type UsageAccount } from './chatLimits.js';
+import { agoText, formatIn } from '../../lib/time.js';
 
 function barFillClass(tone: 'normal' | 'warning' | 'danger'): string {
   if (tone === 'danger') return 'bg-destructive';

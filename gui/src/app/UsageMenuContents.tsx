@@ -4,9 +4,9 @@ import type { AccountUsage } from '../../../src/agent/conversation-types.js';
 import { Button } from '../design/index.js';
 import { limitsWithoutWindows, usageHeadline } from '../features/chat/chatLimits.js';
 import { LimitRow } from '../features/chat/UsagePanel.js';
-import { agoText } from '../features/plan/whatsNew.js';
 import type { useAccountUsage } from '../features/usage/accountUsage.js';
 import { cn } from '../lib/utils.js';
+import { agoText } from '../lib/time.js';
 
 function Account({ account, now }: { account: AccountUsage; now: number }) {
   const { name, plan, reported, limits, problem } = account;

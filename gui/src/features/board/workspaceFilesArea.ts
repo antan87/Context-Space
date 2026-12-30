@@ -4,11 +4,11 @@ import { artifactEditedLabel } from '../documents/artifactAuthor.js';
 import { groupArtifacts } from '../documents/artifactGroups.js';
 import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
 import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
-import { agoText } from '../plan/whatsNew.js';
 import type { AreaData, AreaPicture, BoardArea } from './areas/types.js';
 import type { BoardCard, WorkspaceFileEntry } from './boardData.js';
 import { pictureName, type FileType, type LaneCard } from './boardLayout.js';
 import { isQuestionFile } from './questionsArea.js';
+import { agoText } from '../../lib/time.js';
 
 export const FILES_AREA_ID = 'files:workspace';
 

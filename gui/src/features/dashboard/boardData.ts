@@ -6,6 +6,7 @@ import type {
   WidgetResult, WidgetRow, WidgetSize, WidgetView,
 } from '../../../../src/shared/dashboard.js';
 import { apiFetch } from '../../lib/api/client.js';
+import { dateTimeText, dayText } from '../../lib/time.js';
 
 const send = <T>(path: string, value: unknown, method = 'POST') => apiFetch<T>(path, { method, body: JSON.stringify(value) });
 export const boardPath = (id: string) => '/api/dashboards/' + encodeURIComponent(id);
@@ -97,7 +98,7 @@ export function shortLabel(label: unknown): string {
   const time = timeOf(label);
   if (time === null) return String(label ?? '');
   const dayOnly = DAY_ONLY.test(String(label)) || /T00:00:00(\.0+)?Z$/.test(String(label));
-  return new Date(time).toLocaleString(undefined, dayOnly ? { day: 'numeric', month: 'short', timeZone: 'UTC' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return dayOnly ? dayText(time, { utc: true }) : dateTimeText(time);
 }
 
 /** The point of a line that belongs to a moment in another widget, or -1. */

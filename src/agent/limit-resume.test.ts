@@ -77,7 +77,7 @@ describe('continuing when a limit resets', () => {
     await pass(RESUME_GRACE_MS);
     expect(sent).toEqual([CONTINUE_MESSAGE]);
     expect(view().limitResume).toBeUndefined();
-    expect(notices().at(-1)).toMatch(/^Continued at .+, after the five-hour limit reset\.$/);
+    expect(notices().at(-1)).toMatch(/^Continued after the five-hour limit reset\.$/);
     // The limit is reached again: nothing more happens by itself.
     adapter.emit('limits', reached(Date.now() + 5 * HOUR));
     finish.shift()!();

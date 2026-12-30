@@ -3,6 +3,7 @@ import { Archive } from 'lucide-react';
 import { Button } from '../../components/ui/button.js';
 import type { Feature } from '../../types.js';
 import type { ArchiveRecord } from '../../../../src/types.js';
+import { fullTimeText } from '../../lib/time.js';
 
 interface ArchivedNoticeProps {
   workspace: Feature;
@@ -13,7 +14,7 @@ interface ArchivedNoticeProps {
 function formatDate(value: string | undefined): string {
   if (!value) return 'an unknown date';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : fullTimeText(date);
 }
 
 /** One line above every section of an archived workspace: what it is and how to get it back. */

@@ -16,6 +16,7 @@ import type { SkillCategory, SkillItem } from '../../types.js';
 import { AddToLibraryButton } from './BuiltInSkills.js';
 import { isLibrarySkill } from './skillSelection.js';
 import { useAddToLibrary } from './useAddToLibrary.js';
+import { fullTimeText } from '../../lib/time.js';
 
 type Selection = { kind: 'skill'; key: string } | { kind: 'quarantine'; key: string } | null;
 
@@ -354,7 +355,7 @@ export function SkillsExplorer({ skills, categories, showToast, onEdit, onDelete
               <dt className="text-muted-foreground">Was at</dt>
               <dd className="font-mono break-all">{selectedEntry.originalPath}</dd>
               <dt className="text-muted-foreground">Moved</dt>
-              <dd>{new Date(selectedEntry.quarantinedAt).toLocaleString()}</dd>
+              <dd>{fullTimeText(selectedEntry.quarantinedAt)}</dd>
             </dl>
             <Button onClick={() => runRestore(selectedEntry)} disabled={restoreSkill.isPending}>
               Restore

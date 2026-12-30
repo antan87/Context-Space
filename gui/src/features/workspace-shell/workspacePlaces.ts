@@ -1,5 +1,6 @@
 import { parseWorkspacePath, pathForSwitchingTo, workspacePath } from '../../lib/places/chatRoute.js';
 import { ARCHIVED_RECORD_LABEL, ARCHIVED_SECTIONS, oldAddressToday, parseSection, SECTION_LABELS, type WorkspaceSection } from './destinations.js';
+import { clockText, dayText } from '../../lib/time.js';
 
 export const WORKSPACE_PLACES_KEY = 'ctxspace_workspace_places_v1';
 export const WORKSPACE_PLACE_LIMIT = 100;
@@ -118,9 +119,9 @@ export function workspacePlaceStatus(place: WorkspacePlace | undefined, question
   const opened = new Date(place.openedAt);
   const today = new Date(Math.max(now, place.openedAt));
   if (opened.toDateString() === today.toDateString()) {
-    return `Opened ${opened.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`;
+    return `Opened ${clockText(opened)}`;
   }
   today.setDate(today.getDate() - 1);
   if (opened.toDateString() === today.toDateString()) return 'Opened yesterday';
-  return `Opened ${opened.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  return `Opened ${dayText(opened)}`;
 }

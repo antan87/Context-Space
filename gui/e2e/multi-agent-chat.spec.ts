@@ -597,7 +597,7 @@ test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs,
   await expect(recipientLimit).toHaveCount(1);
   await expect(recipientLimit.locator('[aria-hidden="true"]').last()).toHaveText(/^Claude has used 84% of its weekly limit\. Resets in (2d|1d 23h)\.$/);
   // A screen reader hears the clock time, which does not change every minute like the countdown.
-  await expect(recipientLimit.locator('.sr-only')).toHaveText(/^Claude has used 84% of its weekly limit\. Resets \w{3} \d\d:\d\d( [AP]M)?\.$/);
+  await expect(recipientLimit.locator('.sr-only')).toHaveText(/^Claude has used 84% of its weekly limit\. Resets \w{3} \d{1,2}:\d\d(\s[AP]M)?\.$/);
 
   // Capture clean light screenshot before opening popovers.
   await assertLayoutHygiene(page);

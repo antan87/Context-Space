@@ -118,8 +118,7 @@ export class LimitResumes {
     if (isRoomBusy(room) || participant.status !== 'ready') return this.step(cwd, room, plan);
     clearLimitResume(room);
     room.limitResumedAt = Date.now();
-    const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
+    appendEntry(room, { kind: 'notice', text: `Continued after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
     // What was written to it meanwhile says better what to do than "continue".
     this.queue.release(room, Date.now(), { skipInGrace: true });
     if (hasNextInQueue(room.queue)) {

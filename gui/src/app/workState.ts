@@ -55,16 +55,3 @@ export function workState(work: WorkSummary | null | undefined, terminals: reado
   }
   return last ? { group: 'stopped', icon: 'Stopped', since: last, lastWorkAt: last } : undefined;
 }
-
-const STEPS = [[60, 'min', 'minute'], [24, 'h', 'hour'], [7, 'd', 'day'], [Infinity, 'w', 'week']] as const;
-
-/** How long ago, for the end of a row ("5 min", "3 h", "2 d") and in full for a tooltip ("3 hours ago"). */
-export function ago(since: number, now: number): { short: string; long: string } {
-  let count = Math.floor(Math.max(0, now - since) / 60_000);
-  if (count < 1) return { short: 'now', long: 'just now' };
-  for (const [size, short, long] of STEPS) {
-    if (count < size) return { short: `${count} ${short}`, long: `${count} ${long}${count === 1 ? '' : 's'} ago` };
-    count = Math.floor(count / size);
-  }
-  return { short: '', long: '' };
-}

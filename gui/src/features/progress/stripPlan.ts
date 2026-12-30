@@ -6,8 +6,8 @@
 import type { OpenQuestion } from '../../types.js';
 import type { PlanFileChange, PlanFileView } from '../plan/planFile.js';
 import { changedBy } from '../plan/planFile.js';
-import { whenText } from '../plan/planView.js';
 import type { PlanChangeEntry as PlanClose } from '../../../../src/shared/plan.js';
+import { agoText } from '../../lib/time.js';
 export type { PlanChangeEntry as PlanClose } from '../../../../src/shared/plan.js';
 
 /** A decision in the plan that waits for the developer, as the strip and its panel show it. */
@@ -38,7 +38,7 @@ function waitingQuestions(view: PlanFileView): PlanQuestion[] {
   const decisions = [...view.checkpoints.flatMap((checkpoint) => checkpoint.decisions.map((decision) => ({ decision, holder: checkpoint }))), ...view.decisions.map((decision) => ({ decision, holder: undefined }))];
   return decisions.filter(({ decision }) => view.waiting.includes(decision.key)).map(({ decision, holder }) => {
     const added = view.changes.find((change) => change.key === decision.key && change.action === 'added' && change.by !== 'file');
-    const asked = added ? `${changedBy(added.by)} asked${whenText(added.at) ? ` ${whenText(added.at)}` : ''}` : 'Waits for you';
+    const asked = added ? `${changedBy(added.by)} asked${agoText(added.at) ? ` ${agoText(added.at)}` : ''}` : 'Waits for you';
     const why = [decision.detail, decision.ifNoAnswer ? `If you don't answer: ${decision.ifNoAnswer}` : '', decision.suggested.length ? `Suggested answers: ${decision.suggested.join(' · ')}` : '']
       .filter(Boolean).join('\n\n');
     const holdsUp = holder && !holder.done ? holder.title : undefined;

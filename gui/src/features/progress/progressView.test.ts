@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MilestoneFact, ProgressFacts, ScreenEvent, WorkGuidance } from '../../types';
-import {
-  answersQuestion,
-  freshPullRequestReveals,
-  freshReveals,
-  freshRevealsInOrder,
-  activeProposals, checkIsFailing, currentMilestoneIndex, factsLine, formatAge, goalLine, latestNext, nextAction, ringMilestones, stripState, verificationLine,
- headline } from './progressView';
+import { answersQuestion, freshPullRequestReveals, freshReveals, freshRevealsInOrder, activeProposals, checkIsFailing, currentMilestoneIndex, factsLine, goalLine, latestNext, nextAction, ringMilestones, stripState, verificationLine, headline } from './progressView';
+import { agoText } from '../../lib/time.js';
 
 const milestone = (id: string, state: MilestoneFact['state'], extra: Partial<MilestoneFact> = {}): MilestoneFact =>
   ({ id, title: `Title ${id}`, state, verified: false, reopenCount: 0, waitingOn: [], ...extra });
@@ -374,19 +369,19 @@ describe('activeProposals', () => {
   });
 });
 
-describe('formatAge', () => {
+describe('agoText', () => {
   const now = Date.parse('2026-10-02T12:00:00.000Z');
-  it('rounds down to the largest unit', () => {
-    expect(formatAge('2026-10-02T11:59:40.000Z', now)).toBe('just now');
-    expect(formatAge('2026-10-02T11:55:00.000Z', now)).toBe('5 min ago');
-    expect(formatAge('2026-10-02T09:00:00.000Z', now)).toBe('3 h ago');
-    expect(formatAge('2026-09-30T12:00:00.000Z', now)).toBe('2 d ago');
+  it('says the largest unit', () => {
+    expect(agoText('2026-10-02T11:59:40.000Z', now)).toBe('just now');
+    expect(agoText('2026-10-02T11:55:00.000Z', now)).toBe('5 min ago');
+    expect(agoText('2026-10-02T09:00:00.000Z', now)).toBe('3 h ago');
+    expect(agoText('2026-09-30T12:00:00.000Z', now)).toBe('2 days ago');
   });
 
   it('is empty for a missing or unreadable time, and just now for a time in the future', () => {
-    expect(formatAge(undefined, now)).toBe('');
-    expect(formatAge('soon', now)).toBe('');
-    expect(formatAge('2026-10-02T13:00:00.000Z', now)).toBe('just now');
+    expect(agoText(undefined, now)).toBe('');
+    expect(agoText('soon', now)).toBe('');
+    expect(agoText('2026-10-02T13:00:00.000Z', now)).toBe('just now');
   });
 });
 

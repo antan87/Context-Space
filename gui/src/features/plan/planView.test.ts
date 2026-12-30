@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { planStatesGoal, questionWhy, suggestedAnswers, whenText, whoName } from './planView.js';
+import { planStatesGoal, questionWhy, suggestedAnswers, whoName } from './planView.js';
+import { agoText } from '../../lib/time.js';
 
 describe('whoName', () => {
   it('says You, the AI tool by name, or ContextSpace', () => {
@@ -37,14 +38,14 @@ describe('a question\'s words', () => {
   });
 });
 
-describe('whenText', () => {
+describe('agoText', () => {
   it('says how long ago, and nothing for a time never recorded', () => {
     const now = new Date('2026-10-10T12:00:00.000Z');
-    expect(whenText('2026-10-10T11:58:00.000Z', now)).toBe('2 min ago');
-    expect(whenText('2026-10-10T09:00:00.000Z', now)).toBe('3 h ago');
-    expect(whenText('2026-10-09T11:00:00.000Z', now)).toBe('yesterday');
+    expect(agoText('2026-10-10T11:58:00.000Z', now)).toBe('2 min ago');
+    expect(agoText('2026-10-10T09:00:00.000Z', now)).toBe('3 h ago');
+    expect(agoText('2026-10-09T11:00:00.000Z', now)).toBe('yesterday');
     // A check carried over without its time was stored as the epoch: no "Jan 1".
-    expect(whenText('1970-01-01T00:00:00.000Z', now)).toBe('');
-    expect(whenText(undefined, now)).toBe('');
+    expect(agoText('1970-01-01T00:00:00.000Z', now)).toBe('');
+    expect(agoText(undefined, now)).toBe('');
   });
 });
