@@ -72,6 +72,22 @@ function dashboardTool<T extends z.ZodObject>(
       try {
         const { workspaceId: _workspaceId, ...input } = args;
         const parsed = schema.strict().parse(input) as z.output<T>;
+        const { isDashboardHelper, openBoard } = await import('../core/dashboard/helper.js');
+        if (isDashboardHelper(ctx.workspacePath)) {
+          const { boards } = await loadBoards();
+          const { boards: all } = await boards.list();
+          const asked = (parsed as { dashboard?: string }).dashboard;
+          const onScreen = await openBoard();
+          // What changes something names its dashboard: the person may have opened another one since they asked.
+          const board = asked ?? (all.length === 1 ? all[0]!.id : readOnly && all.some(({ id }) => id === onScreen) ? onScreen : undefined);
+          if (board === undefined) {
+            throw new Error(all.length ? `Say which dashboard: ${all.map(({ id, name }) => `${id} (${name})`).join(', ')}.` : 'There is no dashboard yet. Ask the person to make one with "New dashboard".');
+          }
+          const root = await boards.root(board);
+          if (!root) throw new Error(`There is no dashboard "${board}". dashboard_read lists them.`);
+          const result = await action(parsed, { root, board, workspace: null, repos: [] });
+          return { content: [{ type: 'text', text: JSON.stringify(result, null, 1) }] };
+        }
         const { findWorkspaceRoot, loadFeatureConfig } = await import('../core/workspace/workspace.js');
         const feature = await loadFeatureConfig(ctx.workspacePath);
         if (!feature) throw new Error('Workspace not found.');

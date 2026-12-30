@@ -2,13 +2,14 @@ import * as acp from '@agentclientprotocol/sdk/unstable';
 import { EventEmitter } from 'node:events';
 import { killTree } from './acp/kill-tree.js';
 import type { AgentExecutionProfile, AgentSession } from '../harnesses/session.js';
-import { getAcpMcpServer } from './acp-mcp-config.js';
+import { getAcpMcpServer, SESSION_SERVER_NAME } from './acp-mcp-config.js';
 import { CHAT_HARNESSES, getAdapterHooks } from './acp/catalogue.js';
 import type { ConversationAgent } from './acp/catalogue.js';
 import type { ChatRole, LookupContext } from './acp/types.js';
 import { BRAND_NAME, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import { createAcpTransport, withTimeout } from './acp/connection.js';
 import type { AcpAdapterClient, AcpTransport, AcpTransportFactory } from './acp/connection.js';
+import { DASHBOARD_HELPER_PROMPT } from '../core/dashboard/helper.js';
 import { extractAcpUsage } from './acp/content.js';
 import { AgentProcesses } from './acp/processes.js';
 import { PendingRequests } from './acp/pending-requests.js';
@@ -155,7 +156,7 @@ export class AcpCliAdapter extends EventEmitter {
     this.cliQuotaRefresh = null;
 
     const generation = ++this.generation;
-    const role = executionProfile === 'workspace-write' ? 'developer' : 'review';
+    const role = executionProfile === 'workspace-write' ? 'developer' : executionProfile === 'dashboards' ? 'dashboards' : 'review';
     this.ready = this.connect(cwd, session, generation, role, toolsWorkspace, mcpExtraEnv).catch((error) => {
       if (!this.stopped && this.generation === generation) this.reportConnectionFailure(error);
     });
@@ -182,10 +183,14 @@ export class AcpCliAdapter extends EventEmitter {
       }, cwd);
       if (replaced()) return;
     }
-    const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
+    if (role === 'dashboards' && !(mcpRole && hooks?.mcp?.onlyServerMeta)) {
+      throw new PlainAgentError(`${this.options.label} cannot be the dashboard helper yet, because it cannot be kept away from your files.`);
+    }
+    const sessionMeta = role === 'dashboards' ? hooks?.mcp?.onlyServerMeta?.(SESSION_SERVER_NAME, DASHBOARD_HELPER_PROMPT)
+      : mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
     // What a room participant may change follows its live mode, checked in src/mcp/server.ts; launch the session
     // server with 'developer' so clients that cache tools/list can call write tools once the person lets them edit.
-    const sessionMcpRole: ChatRole | undefined = mcpRole && mcpExtraEnv?.[MCP_ROOM_URL_ENV] ? 'developer' : mcpRole;
+    const sessionMcpRole: ChatRole | undefined = mcpRole && role !== 'dashboards' && mcpExtraEnv?.[MCP_ROOM_URL_ENV] ? 'developer' : mcpRole;
     // The agent starts this server itself and may not hand on its own environment, so the server is told who calls it.
     const mcpEnv = { ...(this.options.harness ? { CTXSPACE_HARNESS: this.options.harness } : {}), ...mcpExtraEnv };
     const sessionConfig = {

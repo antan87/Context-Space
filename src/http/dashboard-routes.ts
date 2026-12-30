@@ -10,6 +10,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { Boards } from '../core/dashboard/boards.js';
 import { DashboardError, Dashboards } from '../core/dashboard/index.js';
+import { setOpenBoard } from '../core/dashboard/helper.js';
 import { ArchivedWorkspaceError } from '../core/workspace/archive-guard.js';
 import { DASHBOARD_RANGES, type ConnectionInput, type DashboardRange, type WidgetResult } from '../shared/dashboard.js';
 import { PathAccessError, errorResponse } from './request.js';
@@ -201,6 +202,12 @@ export function registerDashboardRoutes(
       await boards.dropRequest(requiredParam(c, 'requestId'));
       return { deleted: true };
     }));
+
+  app.put('/api/dashboards/helper/open', jsonLimit(CONNECTION_BODY_LIMIT), globalRoute(async (c) => {
+    const { board } = await parseJsonBody(c, z.strictObject({ board: z.string().trim().min(1).max(64) }));
+    await setOpenBoard(board);
+    return { ok: true };
+  }));
 
   app.get('/api/dashboards/:id/export', globalRoute(async (c) => boards.export(requiredParam(c, 'id'))));
 

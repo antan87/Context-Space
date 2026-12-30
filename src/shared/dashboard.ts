@@ -5,6 +5,9 @@
  */
 
 /** The hours a dashboard can look back. */
+/** Stands where the chat routes expect a workspace's id. A branch cannot have a "~" in its name, so no workspace has it. */
+export const DASHBOARD_HELPER_ID = '~dashboards';
+
 export const DASHBOARD_RANGES = [3, 24, 168, 672] as const;
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number];
 
