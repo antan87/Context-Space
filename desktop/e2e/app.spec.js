@@ -153,6 +153,36 @@ test.describe('desktop app', () => {
     expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null)).toBe(true);
   });
 
+  // Electron 44 made the clipboard asynchronous, and nothing else here would notice a copy that never arrives.
+  test('copies a link address from the right-click menu', async () => {
+    const link = 'https://example.com/copied-from-the-menu';
+    const copied = await app.evaluate(async ({ BrowserWindow, clipboard, Menu }, linkURL) => {
+      const before = await clipboard.readText();
+      const build = Menu.buildFromTemplate;
+      let template = [];
+      // The native menu cannot be clicked from a test, so take its items instead of showing it.
+      Menu.buildFromTemplate = (items) => { template = items; return { popup() {} }; };
+      try {
+        // The link may be on the clipboard already, and then a copy that does nothing would pass.
+        await clipboard.writeText('not copied yet');
+        BrowserWindow.getAllWindows()[0].webContents.emit('context-menu', {}, { linkURL });
+        const item = template.find(({ label }) => label === 'Copy link address');
+        if (!item) throw new Error('The menu has no "Copy link address".');
+        item.click();
+        let text = '';
+        for (let tries = 0; tries < 50 && text !== linkURL; tries += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          text = await clipboard.readText();
+        }
+        return text;
+      } finally {
+        Menu.buildFromTemplate = build;
+        await clipboard.writeText(before);
+      }
+    }, link);
+    expect(copied).toBe(link);
+  });
+
   test('exposes a guarded updater IPC status', async () => {
     const state = await window.evaluate(() => (window.contextspaceBridge || window.nexusBridge)?.updates?.getStatus());
     expect(state).toBeTruthy();

@@ -123,8 +123,8 @@ declare module 'electron' {
 
   export const app: App;
   export const clipboard: {
-    readText(): string;
-    writeText(text: string): void;
+    readText(): Promise<string>;
+    writeText(text: string): Promise<void>;
   };
   export const dialog: {
     showOpenDialog(window: BrowserWindow | undefined, options: Record<string, unknown>): Promise<{ canceled: boolean; filePaths: string[] }>;
