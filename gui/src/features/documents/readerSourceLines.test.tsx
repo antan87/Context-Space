@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { newsEntries, newsTotal } from '../plan/whatsNew.js';
-import { newsLines } from './nowLine.js';
+import { newsLines } from '../board/nowLine.js';
 const tools = { notes: [], request: 1, active: true, readOnly: false, onDone: async () => {} };
 describe('reader source lines', () => {
   it('rendered Markdown carries source lines including blank lines and fence markers', async () => {

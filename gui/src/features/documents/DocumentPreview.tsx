@@ -1,4 +1,4 @@
-import { ReaderLines, type ReaderLineTools } from '../board/ReaderLines.js';
+import { ReaderLines, type ReaderLineTools } from './ReaderLines.js';
 import { useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';

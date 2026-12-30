@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
-import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
+import type { DocumentPreviewData } from './DocumentPreview.js';
 import { documentPreviewKey, inferKindFromPath, type DocumentCatalogItem, type DocumentCatalogKind } from './documentsCatalog.js';
 import { isBinaryKind, readerPreview } from './readerPreview.js';
 

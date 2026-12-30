@@ -14,7 +14,7 @@ import {
 import { Button, IconButton, Input, Spinner } from '../../design/index.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { cn } from '../../lib/utils.js';
-import { requestDocumentViewLink } from '../board/boardActions.js';
+import { requestDocumentViewLink } from '../../lib/requests/documentLinks.js';
 import { addVideoNote, removeVideoNote, useVideoNotes, videoNoteKey } from './videoNotesStore.js';
 import { clampVideoTime, formatVideoCommentForChat, formatVideoTime, stepVideoFrame } from './videoTime.js';
 

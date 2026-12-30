@@ -13,7 +13,7 @@ import {
 } from '../../design/index.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { cn } from '../../lib/utils.js';
-import { DocumentPreview, type DocumentKind } from '../work-guidance/DocumentPreview.js';
+import { DocumentPreview, type DocumentKind } from './DocumentPreview.js';
 import { FIT_SCRIPT } from '../../lib/content/previewPolicy.js';
 import type { DocumentConflictDetails } from './documentMutations.js';
 
