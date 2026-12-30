@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GoToFileDialog } from '../../features/go-to-file/index.js';
-import { workspaceTitle } from '../../features/overview/workspaceTitle.js';
+import { workspaceTitle } from '../../lib/content/workspaceTitle.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';
 import { HeaderPins } from '../../features/workspace-shell/HeaderPins.js';
 import { boardOverviewRequests, openInAppBrowser, openWorkspaceArtifact, useCodeWindowOpen } from '../../features/workspace-shell/openRequests.js';

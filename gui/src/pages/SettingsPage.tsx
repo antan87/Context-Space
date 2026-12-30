@@ -18,7 +18,7 @@ import type { ShowToast } from '../app/useToasts.js';
 import { useToolUpdates } from '../features/settings/useToolUpdates.js';
 import { useEditorDetect } from '../lib/api/tools.js';
 import { FolderField } from '../features/setup/FolderField.js';
-import { checkFolders, repoSummary, type ConfigPathsReport, type FolderKey } from '../features/setup/setupApi.js';
+import { checkFolders, repoSummary, type ConfigPathsReport, type FolderKey } from '../lib/requests/setupApi.js';
 
 interface SettingsPageProps {
   workspaces: { id: string; branchName: string }[];

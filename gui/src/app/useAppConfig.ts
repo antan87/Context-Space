@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { folderErrors, saveConfig as postConfig, type ConfigPathsReport } from '../features/setup/setupApi.js';
+import { folderErrors, saveConfig as postConfig, type ConfigPathsReport } from '../lib/requests/setupApi.js';
 import { API_BASE } from '../lib/apiBase.js';
 import type { ContextSpaceConfig, StorageAdapterMeta } from '../types.js';
 import type { DefaultValues } from './SettingsMenu.js';

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
-import { runningTerminals } from '../../lib/requests/terminals.js';
+import { useEventBusConnected } from '../api/useAppEventBus.js';
+import { runningTerminals } from './terminals.js';
 
 export const RUNNING_TERMINALS_KEY = ['running-terminals'] as const;
 

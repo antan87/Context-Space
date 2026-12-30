@@ -1,4 +1,4 @@
-import type { LineRange } from '../../lib/content/lineNotes.js';
+import type { LineRange } from './lineNotes.js';
 
 /** Monaco normalizes backward selections. Column 1 of the next line is an exclusive end. */
 export function monacoSelectionLines(selection: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number } | null): LineRange | null {

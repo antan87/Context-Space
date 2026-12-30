@@ -13,14 +13,14 @@ import {
 import { Button } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
-import { useFloatingChat, CHAT_GEOMETRY } from './floatingChatStore.js';
+import { useFloatingChat, CHAT_GEOMETRY } from '../../lib/places/floatingChatStore.js';
 import { attentionStore } from './chatAttention.js';
 import { sessionActivity } from './sessionActivity.js';
 import { focusSessionLink } from '../workspace-shell/sessionFocus.js';
 import { useChatAttention, useWindowAttentive } from './useChatAttention.js';
 import { useChatDockSlot, useDockRect } from '../../lib/places/dockPlacement.js';
 import { browserPath, goToWorkspace, parseWorkspacePath, showsChatFor } from '../../lib/places/chatRoute.js';
-import { useRunningTerminals, RUNNING_TERMINALS_KEY } from './useRunningTerminals.js';
+import { useRunningTerminals, RUNNING_TERMINALS_KEY } from '../../lib/requests/useRunningTerminals.js';
 import { computeMountedWorkspaces } from './chatMountedWorkspaces.js';
 import { ConversationPane } from './ConversationPane.js';
 

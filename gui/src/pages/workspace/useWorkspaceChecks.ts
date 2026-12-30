@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useWorkspaceRepositories } from '../../features/changes/deliveryRequests.js';
-import { useRepoChanges } from '../../features/changes/useRepoChanges.js';
+import { useRepoChanges } from '../../lib/requests/useRepoChanges.js';
 import { cockpitStore, upcastWorkspaceToCockpit } from '../../features/cockpit/cockpitStore.js';
 import { summaryRepositories, summarySource } from '../../features/overview/workspaceSummaryModel.js';
 import { useWorkspaceLifecycle } from '../../lib/api/workspaces.js';

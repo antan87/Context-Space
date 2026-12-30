@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import type { AskLine } from '../../lib/content/askText.js';
 import type { LineRange } from '../../lib/content/lineNotes.js';
 import { chatLayout } from '../../lib/places/chatLayout.js';
-import { floatingChatStore } from '../../features/chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { focusWorkspaceChat } from '../../features/chat/focusChat.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import type { Feature } from '../../types.js';

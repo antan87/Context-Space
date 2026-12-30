@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
-import { apiFetch } from '../../lib/api/client.js';
-import { readWhileShown } from '../../lib/api/hiddenQuery.js';
-import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
+import { apiFetch } from '../api/client.js';
+import { readWhileShown } from '../api/hiddenQuery.js';
+import { markWorkspaceData } from '../api/workspaceDataMark.js';
 import type { RepoChangeListing } from '../../types.js';
-import { summarizeChanges } from '../../lib/content/changeSummary.js';
+import { summarizeChanges } from '../content/changeSummary.js';
 
 const POLL_MS = 10_000;
 

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { floatingChatStore } from '../features/chat/floatingChatStore.js';
+import { floatingChatStore } from '../lib/places/floatingChatStore.js';
 import type { Feature } from '../types.js';
 import { archivedTabs } from './workspaceList.js';
 

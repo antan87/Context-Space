@@ -1,4 +1,4 @@
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { terminalRequest, type TerminalStatus } from '../../lib/requests/terminals.js';
 
 export interface EndedSession {
