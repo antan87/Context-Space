@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { injectFitScript } from './DocumentEditor.js';
-import { FIT_SCRIPT } from '../work-guidance/previewPolicy.js';
+import { FIT_SCRIPT } from '../../lib/content/previewPolicy.js';
 
 describe('injectFitScript', () => {
   it('injects FIT_SCRIPT immediately after <head>, <html>, <!doctype>, or at start', () => {

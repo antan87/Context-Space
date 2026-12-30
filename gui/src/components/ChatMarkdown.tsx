@@ -5,7 +5,7 @@ import { Check, Copy, ExternalLink } from 'lucide-react';
 import { safeCopyToClipboard } from '../lib/clipboard.js';
 import { SourceBlock } from './sourceLines.js';
 import type { Element, Root } from 'hast';
-import { sourceLineRange, type LineRange } from '../features/board/lineNotes.js';
+import { sourceLineRange, type LineRange } from '../lib/content/lineNotes.js';
 import { Diagram } from './Diagram.js';
 import { cn } from '../lib/utils.js';
 import { classifyMarkdownLink, headingSlug, type MarkdownLinkContext } from './markdownLinks.js';

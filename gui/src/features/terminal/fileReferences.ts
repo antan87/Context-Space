@@ -1,5 +1,5 @@
 import { fileUrlToPath, splitLocation, trimTrailingPunctuation } from '../../lib/fileReference.js';
-import { isWebOrDomain } from './webLinks.js';
+import { isWebOrDomain } from '../../lib/content/webLinks.js';
 
 export interface FileReference { text: string; path: string; line?: number; start: number; end: number }
 

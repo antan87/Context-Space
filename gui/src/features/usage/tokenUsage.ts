@@ -5,7 +5,7 @@ import type { GlobalSkill, GlobalSkillsReport } from '../../../../src/shared/glo
 import { allTokens, cacheShare, type TokenTotals, type TokenUsage, type TokenUsageReport, type UsageRange } from '../../../../src/shared/token-usage.js';
 import { HARNESSES_IN_ORDER, type HarnessId } from '../../harnesses/catalogue.js';
 import { agoText } from '../plan/whatsNew.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 export const RANGE_NAMES: Record<UsageRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
 

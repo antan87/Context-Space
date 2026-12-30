@@ -5,7 +5,7 @@
  */
 
 import { harnessName } from '../../components/icons/HarnessIcon.js';
-import type { RunningTerminal } from '../terminal/client.js';
+import type { RunningTerminal } from '../../lib/requests/terminals.js';
 
 /** Output this recent counts as working. A CLI at its prompt prints nothing; one that is thinking keeps printing. */
 export const WORKING_WINDOW_MS = 8_000;

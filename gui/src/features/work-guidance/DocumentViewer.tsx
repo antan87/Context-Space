@@ -37,7 +37,7 @@ import { parseDocumentConflict, type DocumentConflictDetails } from '../document
 import { isElementVisible } from '../documents/elementFocus.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { DocumentPreview, type DocumentPreviewData } from './DocumentPreview.js';
-import { ESCAPE_MESSAGE } from './previewPolicy.js';
+import { ESCAPE_MESSAGE } from '../../lib/content/previewPolicy.js';
 
 /** Matches the app's existing overlay idiom (dialog.tsx, PluggableDiffViewer, WorktreeTitleModal). */
 const OVERLAY = 'fixed inset-0 z-[100] flex flex-col bg-background';

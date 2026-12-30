@@ -1,4 +1,4 @@
-import type { LineNote } from './lineNotes.js';
+import type { LineNote } from '../../lib/content/lineNotes.js';
 /**
  * The Now line: the one line above the Board that says what is happening and what waits for you. What it shows, and where each part
  * goes, is decided here from the plan's focus, the Areas and the news, so that it is tested without the screen.

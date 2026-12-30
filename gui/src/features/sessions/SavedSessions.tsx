@@ -5,7 +5,7 @@ import { Button } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
 import type { AISession, Feature } from '../../types.js';
-import { savedSessionsKey } from './savedSessionsKey.js';
+import { savedSessionsKey } from '../../lib/requests/savedSessionsKey.js';
 import { SessionHistory } from './SessionHistory.js';
 import { TranscriptDialog } from './TranscriptDialog.js';
 

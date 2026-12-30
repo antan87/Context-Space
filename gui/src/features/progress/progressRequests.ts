@@ -6,7 +6,7 @@ import type { ProgressFacts, WorkGuidance, WorkspaceLifecycle } from '../../type
 import { workingIn } from '../chat/liveSessions.js';
 import { RUNNING_TERMINALS_KEY } from '../chat/useRunningTerminals.js';
 import { planFileKey } from '../plan/planFile.js';
-import type { RunningTerminal } from '../terminal/client.js';
+import type { RunningTerminal } from '../../lib/requests/terminals.js';
 
 /** The workspace's current AI assignment (stage, objective) and documents. */
 export function useWorkGuidance(wsId: string | null) {

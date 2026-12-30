@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
-import type { RunningTerminal } from '../features/terminal/client.js';
+import type { RunningTerminal } from '../lib/requests/terminals.js';
 import { ago, terminalWorkAt, workState } from './workState.js';
 
 const NOW = Date.parse('2026-12-24T10:00:00Z');

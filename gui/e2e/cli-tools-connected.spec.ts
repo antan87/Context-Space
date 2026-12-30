@@ -1,6 +1,6 @@
 import { allWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
-import type { TerminalInfo } from '../src/features/terminal/client';
+import type { TerminalInfo } from '../src/lib/requests/terminals';
 import { test, expect, chooseTerminal } from './fixtures';
 
 const feature = {

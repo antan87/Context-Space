@@ -5,7 +5,7 @@ import type { FinishRecord, ProgressionDecision, WorkspaceRepository } from '../
 import { workingIn } from '../chat/liveSessions.js';
 import { RUNNING_TERMINALS_KEY } from '../chat/useRunningTerminals.js';
 import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';
-import type { RunningTerminal } from '../terminal/client.js';
+import type { RunningTerminal } from '../../lib/requests/terminals.js';
 
 /**
  * Live per-repo state: edit boundary, branch, HEAD and changed files. Re-read every 30 seconds while the

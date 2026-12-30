@@ -2,7 +2,7 @@ import { useRef, useState, useEffect, useMemo } from 'react';
 import { Copy, ExternalLink, Terminal } from 'lucide-react';
 import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
 import { useNavigate } from 'react-router-dom';
-import { chatPath } from '../chat/chatRoute.js';
+import { chatPath } from '../../lib/places/chatRoute.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { Button } from '../../components/ui/button.js';
 import {

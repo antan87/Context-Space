@@ -12,7 +12,7 @@ import { apiFetch } from '../lib/api/client.js';
 import { API_BASE } from '../lib/apiBase.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { Feature } from '../types.js';
-import { onArchiveRequest } from './archiveRequest.js';
+import { onArchiveRequest } from '../lib/places/archiveRequest.js';
 import type { ShowToast } from './useToasts.js';
 
 /** Archiving, restoring and deleting a workspace, with the dialogs that ask first. */

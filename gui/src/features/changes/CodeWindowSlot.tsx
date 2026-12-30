@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { loadWhenShown } from '../../lib/loadWhenShown.js';
-import { isAllWorkPath } from '../../app/allWorkPath.js';
+import { isAllWorkPath } from '../../lib/places/allWorkPath.js';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
+import { goToWorkspace, parseWorkspacePath } from '../../lib/places/chatRoute.js';
 import { oldAddressToday } from '../workspace-shell/destinations.js';
 import { acceptCodeWindowRequest, codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {

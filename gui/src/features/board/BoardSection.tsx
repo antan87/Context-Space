@@ -1,6 +1,6 @@
-import type { LineRange } from './lineNotes.js';
-import type { AskLine } from './askText.js';
-import { parseWorkspacePath } from '../chat/chatRoute.js';
+import type { LineRange } from '../../lib/content/lineNotes.js';
+import type { AskLine } from '../../lib/content/askText.js';
+import { parseWorkspacePath } from '../../lib/places/chatRoute.js';
 import { boardPlaceOf, boardPlacePath } from '../workspace-shell/workspacePlaces.js';
 import type { RememberBoardPlace } from '../workspace-shell/useWorkspacePlaces.js';
 import '@xyflow/react/dist/style.css';
@@ -13,7 +13,7 @@ import { Archive, ChevronLeft, Search } from 'lucide-react';
 import { Button, IconButton } from '../../design/index.js';
 import { useReplaceAddress } from '../../lib/useReplaceAddress.js';
 import { cn } from '../../lib/utils.js';
-import { isTypingTarget } from '../../app/typingTarget.js';
+import { isTypingTarget } from '../../lib/keys/typingTarget.js';
 import { boardStepRequests, openCodeWindow, useBoardOverviewRequest, useBoardStepRequest } from '../workspace-shell/openRequests.js';
 import { BoardActionsContext, BoardReadingContext, firstControl, knowledgeTarget, type BoardActions } from './boardActions.js';
 import { isStepless } from './areas/words.js';

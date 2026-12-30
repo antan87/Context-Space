@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { normalizeAddressInput } from '../browser/browserUrl.js';
+import { normalizeAddressInput } from '../../lib/places/browserUrl.js';
 
 export const WORKSPACE_PINS_STORAGE_KEY = 'ctxspace_workspace_pins_v1';
 export const MAX_PINS_PER_WORKSPACE = 20;

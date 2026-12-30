@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Button, IconButton, Input } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import type { BrowserViewport } from './browserUrl.js';
+import type { BrowserViewport } from '../../lib/places/browserUrl.js';
 
 const VIEWPORTS: ReadonlyArray<{ value: BrowserViewport; label: string }> = [
   { value: 'fill', label: 'Fill' },

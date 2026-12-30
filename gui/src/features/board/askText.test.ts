@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { askCard, askText, boardCardId, isAskLine, type AskCard } from './askText.js';
+import { askCard, askText, boardCardId, isAskLine, type AskCard } from '../../lib/content/askText.js';
 
 const hasBreak = (line: string) => Array.from(line).some((c) => c.charCodeAt(0) < 32 || c === '\u2028' || c === '\u2029');
 
@@ -79,7 +79,7 @@ describe('boardCardId', () => {
     expect(askText({ kind: 'file', id: boardCardId('wsfile:board-pictures/x.png'), title: 'x.png', path: 'board-pictures/x.png' })).toBe('About "x.png" (board-pictures/x.png): ');
   });
   it('the file card and the reader share the file prompt helper and send only a real card id', () => {
-    const source = readFileSync(new URL('askText.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../../lib/content/askText.ts', import.meta.url), 'utf8');
     expect(source).toMatch(/kind: 'file', id: boardCardId\(id\)/);
     for (const file of ['cards/FileCard.tsx', 'BoardReader.tsx']) {
       const source = readFileSync(new URL(file, import.meta.url), 'utf8');

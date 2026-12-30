@@ -5,7 +5,7 @@ import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { perfMark } from '../../lib/perfMarks.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
-import type { LineRange } from '../board/lineNotes.js';
+import type { LineRange } from '../../lib/content/lineNotes.js';
 import type { RepoFile } from '../workspace-shell/openRequests.js';
 import { LineNoteRecoveryWithoutDiff } from './LineNoteRecovery.js';
 import { DiffErrorBoundary } from './DiffErrorBoundary.js';

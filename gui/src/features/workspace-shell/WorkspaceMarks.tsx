@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
-import { CLI_NAME } from '../../brand.js';
+import { CLI_NAME } from '../../lib/brand.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from '../../components/ui/dialog.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';

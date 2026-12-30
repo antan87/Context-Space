@@ -24,7 +24,7 @@ import {
 import type { useCommitDetail } from './commitData.js';
 import { DiffErrorBoundary } from './DiffErrorBoundary.js';
 import { PluggableDiffViewer } from './PluggableDiffViewer.js';
-import { plusMinusText } from './changeSummary.js';
+import { plusMinusText } from '../../lib/content/changeSummary.js';
 import { disposeChangesetModelsAfterEditors } from './utils/changesetModelStore.js';
 import { globalChangesetSymbolIndex } from './utils/changesetSymbolIndex.js';
 import { omittedNotice } from './utils/omittedContent.js';

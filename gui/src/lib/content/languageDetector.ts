@@ -1,6 +1,6 @@
 /**
  * Maps file extensions and filenames to Monaco Monarch language identifiers.
- * File: gui/src/features/changes/utils/languageDetector.ts
+ * File: gui/src/lib/content/languageDetector.ts
  */
 
 const EXTENSION_MAP: Record<string, string> = {

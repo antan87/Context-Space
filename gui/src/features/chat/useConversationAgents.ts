@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRef } from 'react';
 import type { ChatAgentInfo } from '../../../../src/agent/conversation-types.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 export function useConversationAgents(conversationPath: string, enabled: boolean) {
   const path = `${conversationPath}/agents`;

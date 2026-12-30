@@ -6,7 +6,7 @@ import { Button, CARD_FOCUS, chipClass, foldSurface, FreshDot, KIND_ICON } from 
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
-import { boardCardId } from './askText.js';
+import { boardCardId } from '../../lib/content/askText.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, pictureSrc, type ReaderTarget } from './boardActions.js';
 import type { WorkspaceFileEntry } from './boardData.js';
 import type { FileCardData } from './boardLayout.js';

@@ -6,7 +6,7 @@ import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
-import { lineNotesRefetchInterval, placeLineNote, type LineNote, type LineRange } from '../board/lineNotes.js';
+import { lineNotesRefetchInterval, placeLineNote, type LineNote, type LineRange } from '../../lib/content/lineNotes.js';
 import { monacoSelectionLines } from './codeLineNotes.js';
 import { visibleMatch } from './visibleMatch.js';
 

@@ -12,7 +12,7 @@ import { BoardActionsContext, BoardReadingContext, firstControl, parseCommitNode
 import type { CommitNode, PlaceholderNode, UncommittedNode } from '../boardLayout.js';
 import { openCodeWindow } from '../../workspace-shell/openRequests.js';
 import { CARD_BRICK as BRICK, CARD_FOCUS, FreshDot } from '../../../design/index.js';
-import { askCard } from '../askText.js';
+import { askCard } from '../../../lib/content/askText.js';
 import { Anchors, AskCompact, brickPress, hasDragSelection } from './cardParts.js';
 
 /**

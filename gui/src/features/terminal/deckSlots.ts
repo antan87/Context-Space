@@ -5,7 +5,7 @@
  */
 
 import { harnessName } from '../../components/icons/HarnessIcon.js';
-import type { TerminalInfo, TerminalLaunch } from './client.js';
+import type { TerminalInfo, TerminalLaunch } from '../../lib/requests/terminals.js';
 
 export interface Slot {
   /** Stable for the life of the tab. */

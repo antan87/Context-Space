@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { CHAT_LAYOUT, chatLayout } from '../../features/chat/chatLayout.js';
+import { CHAT_LAYOUT, chatLayout } from '../../lib/places/chatLayout.js';
 
 /** The line between the chat and the open part. It is dragged, or moved with the arrow keys. */
 export function PaneDivider({ body, percent, maxPercent }: {

@@ -8,7 +8,7 @@ import { AppSidebar } from './AppSidebar.js';
 import { floatingChatStore } from '../features/chat/floatingChatStore.js';
 import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
 import { needsYouKey } from '../features/overview/needsYou.js';
-import type { RunningTerminal } from '../features/terminal/client.js';
+import type { RunningTerminal } from '../lib/requests/terminals.js';
 import type { Feature } from '../types.js';
 
 const originalDocument = globalThis.document;

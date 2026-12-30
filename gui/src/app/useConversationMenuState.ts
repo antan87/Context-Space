@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { conversationPath } from '../features/chat/useConversationView.js';
 import { conversationDraftState, subscribeToDrafts } from '../features/chat/conversationDrafts.js';
-import { dashboardSessionFetch } from '../features/terminal/client.js';
+import { dashboardSessionFetch } from '../lib/requests/terminals.js';
 import { isEventBusConnected } from '../lib/api/eventBus.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { asksToShip } from '../../../src/agent/asks-to-ship.js';

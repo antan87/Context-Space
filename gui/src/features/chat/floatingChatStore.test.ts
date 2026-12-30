@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FLOATING_CHAT_STORAGE_KEY } from '../../brand';
+import { FLOATING_CHAT_STORAGE_KEY } from '../../lib/brand';
 
 type Store = typeof import('./floatingChatStore.js');
 

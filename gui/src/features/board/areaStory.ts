@@ -18,7 +18,7 @@ import { BOARD_SIZE, cardPlan, commitsSince, shortStepTitle, shownOrder, uniqueI
 import { compact, ITEM_HEIGHT, uncommittedItem, workspaceFileHeight } from './boardRows.js';
 import { isPicturePath } from './boardLayout.js';
 import { stepWorkspaceFileNodeId, workspaceFileToLaneCard } from './workspaceFilesArea.js';
-import { filesChangedText } from '../changes/changeSummary.js';
+import { filesChangedText } from '../../lib/content/changeSummary.js';
 import { groupPictures, lineShas, matchesLineSha, pictureCounts, type PictureTile } from './areaStoryArtifacts.js';
 
 export type StoryGroupId = 'why' | 'waiting' | 'now' | 'open' | 'finished' | 'earlier' | 'loose';

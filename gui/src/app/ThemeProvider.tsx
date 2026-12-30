@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { THEME_STORAGE_KEY as STORAGE_KEY, LEGACY_THEME_STORAGE_KEY as LEGACY_STORAGE_KEY, COLOR_THEME_STORAGE_KEY as COLOR_STORAGE_KEY } from '../brand.js';
+import { THEME_STORAGE_KEY as STORAGE_KEY, LEGACY_THEME_STORAGE_KEY as LEGACY_STORAGE_KEY, COLOR_THEME_STORAGE_KEY as COLOR_STORAGE_KEY } from '../lib/brand.js';
 
 export type Theme = 'light' | 'dark';
 export type ColorTheme = 'sunset' | 'dusk' | 'aurora' | 'forest' | 'nebula' | 'glacier';

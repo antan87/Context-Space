@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { Button } from '../../design/index.js';
-import type { AskLine } from '../board/askText.js';
+import type { AskLine } from '../../lib/content/askText.js';
 import { browserRequests, useBrowserRequest } from '../workspace-shell/openRequests.js';
 import { shortSessionLabel, toggleSessionPin, useWorkspacePins } from '../workspace-shell/pinStore.js';
 import { BrowserStartPage } from './BrowserStartPage.js';
@@ -17,7 +17,7 @@ import {
   recordRecentBrowserUrl,
   type BrowserViewport,
   type RecentBrowserUrl,
-} from './browserUrl.js';
+} from '../../lib/places/browserUrl.js';
 import { mergeDesktopBrowserState, shouldApplyNavigationError, toStartPageState } from './desktopBrowserState.js';
 import { useDesktopBrowserBounds } from './useDesktopBrowserBounds.js';
 

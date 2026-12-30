@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BRAND_NAME, GITHUB_RELEASE_URL } from '../brand.js';
+import { BRAND_NAME, GITHUB_RELEASE_URL } from '../lib/brand.js';
 import { API_BASE } from '../lib/apiBase.js';
 import type { ShowToast } from './useToasts.js';
 

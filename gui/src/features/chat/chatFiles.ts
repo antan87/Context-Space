@@ -3,7 +3,7 @@ import {
   MAX_CHAT_FILE_BYTES, MAX_CHAT_FILES, type ConversationEntry, type ConversationFile,
 } from '../../../../src/agent/conversation-types.js';
 import { API_BASE } from '../../lib/apiBase.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 import { classifyMarkdownLink, toWorkspaceRelative } from '../../components/markdownLinks.js';
 import { isAiArtifact } from '../documents/artifactFiles.js';
 import { conversationPath } from './useConversationView.js';

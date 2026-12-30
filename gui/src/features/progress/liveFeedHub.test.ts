@@ -5,7 +5,7 @@ import { progressFactsKey } from './progressRequests.js';
 import type { LiveEvent, ScreenEvent } from '../../types.js';
 import { boardKey, workspaceFilesKey } from '../board/boardData.js';
 import { boardHistoryKey } from '../board/boardHistory.js';
-import { roadsKey } from '../board/roads/roadsKey.js';
+import { roadsKey } from '../../lib/requests/roadsKey.js';
 import { planDraftsKey } from '../plan/planDrafts.js';
 import { planFileKey } from '../plan/planFile.js';
 import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';

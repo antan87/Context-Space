@@ -4,7 +4,7 @@ import { IconButton, Spinner } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { cn } from '../../lib/utils.js';
-import { askCard, type AskLine } from '../board/askText.js';
+import { askCard, type AskLine } from '../../lib/content/askText.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
 import { workspaceMenuPath } from '../workspace-shell/destinations.js';
 import { artifactOpenRequests, openInAppBrowser, useArtifactOpenRequest } from '../workspace-shell/openRequests.js';

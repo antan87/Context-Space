@@ -1,6 +1,6 @@
-import type { TerminalLaunch } from '../terminal/client.js';
+import type { TerminalLaunch } from '../../lib/requests/terminals.js';
 import { useSyncExternalStore } from 'react';
-import { FLOATING_CHAT_STORAGE_KEY, LEGACY_FLOATING_CHAT_STORAGE_KEY } from '../../brand';
+import { FLOATING_CHAT_STORAGE_KEY, LEGACY_FLOATING_CHAT_STORAGE_KEY } from '../../lib/brand';
 
 /**
  * Layout numbers for the docked chat, in one place so the persisted-state loader,

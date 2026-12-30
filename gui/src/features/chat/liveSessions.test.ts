@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { RunningTerminal } from '../terminal/client.js';
+import type { RunningTerminal } from '../../lib/requests/terminals.js';
 import { WORKING_WINDOW_MS, liveSessions, liveText, runningFirst, workingIn } from './liveSessions.js';
 
 const NOW = Date.parse('2026-10-04T10:00:00.000Z');

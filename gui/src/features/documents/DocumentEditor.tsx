@@ -14,7 +14,7 @@ import {
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { cn } from '../../lib/utils.js';
 import { DocumentPreview, type DocumentKind } from '../work-guidance/DocumentPreview.js';
-import { FIT_SCRIPT } from '../work-guidance/previewPolicy.js';
+import { FIT_SCRIPT } from '../../lib/content/previewPolicy.js';
 import type { DocumentConflictDetails } from './documentMutations.js';
 
 /** Inserts FIT_SCRIPT after <head>, <html>, <!doctype>, or at offset 0 for live sandboxed HTML editing previews. */
