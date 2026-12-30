@@ -62,7 +62,7 @@ declare module 'electron' {
     send(channel: string, ...args: any[]): void;
     getURL(): string;
     loadURL(url: string): Promise<void>;
-    loadFile(filePath: string): Promise<void>;
+    loadFile(filePath: string, options?: { query?: Record<string, string>; search?: string; hash?: string }): Promise<void>;
     reload(): void;
     isDestroyed(): boolean;
     executeJavaScript(code: string, userGesture?: boolean): Promise<any>;
@@ -108,7 +108,7 @@ declare module 'electron' {
     getContentSize(): [number, number];
     constructor(options?: Record<string, unknown>);
     loadURL(url: string): Promise<void>;
-    loadFile(filePath: string): Promise<void>;
+    loadFile(filePath: string, options?: { query?: Record<string, string>; search?: string; hash?: string }): Promise<void>;
     show(): void;
     focus(): void;
     close(): void;

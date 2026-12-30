@@ -105,6 +105,11 @@ test.describe('desktop app', () => {
     // The preload bridge reports the backend port the window actually loaded.
     const port = await window.evaluate(() => (window.contextspaceBridge || window.nexusBridge)?.getServerPort());
     expect(port).toBeGreaterThan(0);
+
+    // Parallel startup must not treat a superseded startup-screen navigation as an error.
+    const bootLog = readFileSync(logPath, 'utf8');
+    expect(bootLog).not.toContain('could not display startup screen');
+    expect(bootLog).not.toContain('could not display startup error');
   });
 
   test('ships the startup screen alongside the desktop app', async () => {
