@@ -98,7 +98,7 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
     queryKey: documentCatalogKey(id),
     fetch: async (signal?: AbortSignal) => cleanDocumentCatalog(
       await apiFetch<unknown>(`/api/workspace/${encodeURIComponent(id)}/documents/catalog`, { signal }),
-    ).items,
+    ),
   }), [id]);
   return (
     <div className="flex-1 min-h-0 min-w-0 h-full overflow-hidden flex flex-col">
