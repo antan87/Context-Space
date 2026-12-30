@@ -22,7 +22,7 @@ import * as path from 'node:path';
 import { acquireLock } from '../../utils/locks.js';
 import { WorkspaceMovedError, movedMessage, readSwitch } from '../workspace-db-switch.js';
 import { readAppDb, storeOf } from '../database/workspace-db-app.js';
-import { runDbWrite } from '../database/workspace-db-write.js';
+import { runCustomDbWrite, type CustomDbWriter } from '../database/workspace-db-write.js';
 import { beginImmediate, commitTransaction, readDbId, WorkspaceDbError, type WorkspaceDb } from '../workspace-db/index.js';
 import { PLAN_FILE } from '../../shared/plan-file.js';
 import { CHANGES_KEPT, readPlanChanges, readPlanFile, type PlanFileChange } from '../plan/plan-file-store.js';
@@ -244,7 +244,14 @@ export function writeSeenInDb(db: WorkspaceDb, change: SeenDbChange): Promise<vo
   });
 }
 
-const updateSeenDb = (root: string, change: SeenDbChange) => runDbWrite(root, { type: 'seen', change }).catch((error: unknown) => {
+const SEEN_DB_WRITER: CustomDbWriter<SeenDbChange, void> = {
+  run: writeSeenInDb,
+  worker: { module: 'board/whats-new.js', exportName: 'writeSeenInDb' },
+  mutates: false,
+  publishExports: 'never',
+};
+
+const updateSeenDb = (root: string, change: SeenDbChange) => runCustomDbWrite(root, SEEN_DB_WRITER, change).catch((error: unknown) => {
   if (error instanceof Error && error.name === 'NewsChangedError') throw new NewsChangedError();
   throw error;
 });

@@ -4,11 +4,7 @@
     "src/core/adapters/local-storage.ts -> src/core/knowledge/knowledge.ts",
     "src/core/adapters/local-storage.ts -> src/core/workspace/config.ts",
     "src/core/adapters/local-storage.ts -> src/core/workspace/workspace.ts",
-    "src/core/database/workspace-db-app.ts -> src/core/migration/plan-migrate.ts",
-    "src/core/database/workspace-db-write.ts -> src/core/board/board-db-app.ts",
-    "src/core/database/workspace-db-write.ts -> src/core/board/whats-new.ts",
-    "src/core/database/workspace-db-write.ts -> src/core/plan/plan-db-app.ts",
-    "src/core/database/workspace-db-write.ts -> src/core/plan/roads-app.ts"
+    "src/core/database/workspace-db-app.ts -> src/core/migration/plan-migrate.ts"
   ],
   "loops": []
 }
