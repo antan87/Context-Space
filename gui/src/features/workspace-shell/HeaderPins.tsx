@@ -113,7 +113,8 @@ export function HeaderPins({
   });
 
   const matchingArtifacts = useMemo(() => {
-    const items = Array.isArray(catalogQuery.data?.items) ? catalogQuery.data.items : [];
+    const rawItems = catalogQuery.data?.items;
+    const items = Array.isArray(rawItems) ? rawItems : [];
     const term = filterText.trim().toLowerCase();
     const filtered = term
       ? items.filter((item) => item.title.toLowerCase().includes(term) || item.path.toLowerCase().includes(term))
