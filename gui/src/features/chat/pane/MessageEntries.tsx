@@ -2,7 +2,7 @@ import { Fragment, memo, type ReactNode } from 'react';
 import {
   agentAccess, joinFiles, type ConversationFile, type ConversationSnapshot,
 } from '../../../../../src/agent/conversation-types.js';
-import type { StepWait } from '../../../../../src/agent/step-wait.js';
+import type { StepWait } from '../../../../../src/shared/step-wait.js';
 import type { MarkdownDocumentLinks } from '../../../components/ChatMarkdown.js';
 import { needsSurface } from '../../../design/index.js';
 import { AgentSign } from '../../../components/sessions/AgentSign.js';

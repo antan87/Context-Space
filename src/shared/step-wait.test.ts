@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ConversationActivity, ConversationSnapshot } from './conversation-types.js';
+import type { ConversationActivity, ConversationSnapshot } from '../agent/conversation-types.js';
 import { stepWait, waitsForCi } from './step-wait.js';
 
 const run = (title: string, description?: string) => stepWait({ tool: 'execute', title, ...(description ? { description } : {}) });
@@ -13,7 +13,21 @@ describe('stepWait', () => {
     ['for i in $(seq 1 40); do o=$(gh pr checks 660 --repo a/b | grep -v Bot); echo "$o" | grep -q pending || break; sleep 45; done', 'Waiting for CI on #660', [660]],
     ['until [ "$(gh run view 5 --json status --jq .status)" = completed ]; do sleep 60; done', 'Waiting for CI', []],
   ])('%s', (command, words, prs) => {
-    expect(run(command)).toEqual({ words, ci: true, prs });
+    expect(run(command)).toMatchObject({ words, ci: true, prs });
+  });
+
+  it.each([
+    'gh pr checks "733" --watch', 'gh pr checks --watch 733', 'gh pr checks -R a/b 733 --watch', 'gh pr checks --watch --interval 30 733 2>&1',
+    'gh pr checks https://github.com/a/b/pull/733 --watch',
+  ])('reads the pull request of %s', (command) => {
+    expect(run(command)).toEqual({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
+  });
+
+  it('knows a wait for the current branch from one for something it cannot read', () => {
+    expect(run('gh pr checks --watch --interval 30')?.currentBranch).toBe(true);
+    for (const command of ['gh pr checks "$PR" --watch', 'gh pr checks my-branch --watch', 'gh run watch 99']) {
+      expect(run(command)).toEqual({ words: 'Waiting for CI', ci: true, prs: [] });
+    }
   });
 
   it('uses the words of the agent when it says what it waits for', () => {
@@ -61,5 +75,12 @@ describe('waitsForCi', () => {
   it('is false while another agent works too', () => {
     const room = { participants: [{ status: 'working' }, { status: 'working' }] } as ConversationSnapshot['room'];
     expect(waitsForCi({ status: 'working', entries: [step(watch)], room })).toBe(false);
+    const other = { participants: [{ status: 'ready' }, { status: 'working' }] } as ConversationSnapshot['room'];
+    expect(waitsForCi({ status: 'ready', entries: [step(watch, { background: true }), step('npm test')], room: other })).toBe(false);
+  });
+
+  it('is false while a helper works', () => {
+    const subagents = [{ status: 'running' }] as ConversationSnapshot['subagents'];
+    expect(waitsForCi({ status: 'ready', entries: [step(watch, { background: true })], subagents })).toBe(false);
   });
 });

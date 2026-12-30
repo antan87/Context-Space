@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { isWaitingForPerson, type ConversationSnapshot } from '../../../../../src/agent/conversation-types.js';
-import type { StepWait } from '../../../../../src/agent/step-wait.js';
+import type { StepWait } from '../../../../../src/shared/step-wait.js';
 import { AgentWorking } from '../AgentWorking.js';
 import { StepsButton } from '../StepsLine.js';
 import type { RoomView } from './roomView.js';

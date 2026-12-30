@@ -5,7 +5,7 @@
  */
 
 import { askedInWords } from './asked-in-words.js';
-import { waitsForCi } from './step-wait.js';
+import { waitsForCi } from '../shared/step-wait.js';
 import { isWaitingForPerson, type ConversationEntry, type ConversationSnapshot } from './conversation-types.js';
 
 export interface ConversationSummary {

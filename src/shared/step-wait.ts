@@ -1,10 +1,10 @@
 /**
- * @module agent/step-wait
+ * @module shared/step-wait
  * Whether a command only waits for something, such as the checks of a pull request. ACP v1 has no state for that, so it
  * is read from the command and from what the agent says the command is for.
  */
 
-import type { ConversationActivity, ConversationSnapshot } from './conversation-types.js';
+import type { ConversationActivity, ConversationSnapshot } from '../agent/conversation-types.js';
 
 export interface StepWait {
   /** "Waiting for CI on #733". */
@@ -13,6 +13,8 @@ export interface StepWait {
   ci: boolean;
   /** The pull requests it names. */
   prs: number[];
+  /** It names none, so `gh` takes the one of the current branch. Not set when it names one that cannot be read. */
+  currentBranch?: true;
 }
 
 const SHELL = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/;
@@ -29,26 +31,52 @@ const isWait = (command: string): boolean => {
   return loop !== undefined && /\bsleep\b/.test(loop) && READS_CHECKS.test(loop);
 };
 
+const PR_COMMAND = /\bgh\s+pr\s+(?:checks|view)\b([^\n;&|)]*)/g;
+/** The options of `gh pr checks` and `gh pr view` that take a value of their own. */
+const WITH_VALUE = new Set(['-R', '--repo', '-i', '--interval', '--json', '-q', '--jq', '-t', '--template']);
+
+/** The pull request a command names: its number, `null` for one that cannot be read, such as "$PR", or undefined for none. */
+function selector(args: string): number | null | undefined {
+  const words = args.match(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g) ?? [];
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    if (/^\d*>/.test(word)) {
+      if (/>$/.test(word)) index += 1;
+    } else if (word.startsWith('-')) {
+      if (WITH_VALUE.has(word)) index += 1;
+    } else {
+      const number = /^(?:#?|https?:\/\/\S+\/pull\/)(\d+)\/?$/.exec(word.replace(/['"]/g, ''))?.[1];
+      return number ? Number(number) : null;
+    }
+  }
+  return undefined;
+}
+
 const uniqueNumbers = (matches: Iterable<RegExpMatchArray>) => [...new Set([...matches].map(([, number]) => Number(number)))];
 
 /** What the step waits for; undefined for one that does something. Whether it still runs is for the caller to know. */
 export function stepWait({ tool, title, description }: Pick<ConversationActivity, 'tool' | 'title' | 'description'>): StepWait | undefined {
   if (tool !== 'execute') return undefined;
-  const command = (SHELL.exec(title.trim())?.[2] ?? title).replace(HEREDOC, '').replace(QUOTED, "''");
+  const whole = (SHELL.exec(title.trim())?.[2] ?? title).replace(HEREDOC, '');
+  const command = whole.replace(QUOTED, "''");
   const ci = isWait(command);
   const said = /^wait(?:ing)?\s+((?:for|until|on)\s.+)/i.exec(description ?? '')?.[1];
   if (!ci && !said) return undefined;
-  const named = uniqueNumbers(command.matchAll(/\bgh\s+pr\s+(?:checks|view)\s+(\d+)\b/g));
+  const selectors = [...whole.matchAll(PR_COMMAND)].map(([, args]) => selector(args!));
+  const named = [...new Set(selectors.filter((pr) => typeof pr === 'number'))];
   const prs = !ci ? [] : named.length ? named : uniqueNumbers((description ?? '').matchAll(/#(\d+)\b/g));
-  if (said) return { words: `Waiting ${said}`, ci, prs };
-  return { words: `Waiting for CI${prs.length ? ` on ${prs.map((pr) => `#${pr}`).join(', ')}` : ''}`, ci, prs };
+  const target = { ci, prs, ...(ci && !prs.length && selectors.length && selectors.every((pr) => pr === undefined) ? { currentBranch: true as const } : {}) };
+  if (said) return { words: `Waiting ${said}`, ...target };
+  return { words: `Waiting for CI${prs.length ? ` on ${prs.map((pr) => `#${pr}`).join(', ')}` : ''}`, ...target };
 }
 
 /** All a chat does now is wait for CI: at its only step, or after its answer with the command left running. */
-export function waitsForCi({ status, entries, room }: Pick<ConversationSnapshot, 'status' | 'entries' | 'room'>): boolean {
+export function waitsForCi({ status, entries, room, subagents }: Pick<ConversationSnapshot, 'status' | 'entries' | 'room' | 'subagents'>): boolean {
   if (status !== 'working' && status !== 'ready') return false;
   const working = status === 'working';
-  if (working && (room?.participants.filter((agent) => agent.status === 'working').length ?? 0) > 1) return false;
+  // `status` is that of the agent in focus: another one can work while it is ready.
+  if ((room?.participants?.filter((agent) => agent.status === 'working').length ?? 0) > (working ? 1 : 0)) return false;
+  if (subagents?.some((helper) => helper.status === 'running' || helper.status === 'needs-input')) return false;
   const running = entries.filter((entry): entry is ConversationActivity =>
     entry.kind === 'activity' && entry.status === 'in_progress' && Boolean(entry.background) !== working);
   return running.length > 0 && running.every((step) => stepWait(step)?.ci);

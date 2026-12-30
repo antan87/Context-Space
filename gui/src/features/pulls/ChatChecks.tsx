@@ -9,7 +9,8 @@ export function ChatChecks({ workspaceId, pr, active, onShow }: {
   const { data } = usePullRequest(workspaceId, pr, active);
   if (!data) return null;
   const { passed, failed, running } = countChecks(data.checks);
-  const total = passed + failed + running;
+  // GitHub sends the first 100: the rest count, but how they are is not known.
+  const total = passed + failed + running + data.checksMore;
   if (!total) return null;
   return (
     // The line it is in can be pressed as a whole, for the steps: this lies above that.

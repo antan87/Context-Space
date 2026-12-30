@@ -2,7 +2,7 @@ import type {
   ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta,
 } from '../../../../src/agent/conversation-types.js';
 import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
-import { stepWait, type StepWait } from '../../../../src/agent/step-wait.js';
+import { stepWait, type StepWait } from '../../../../src/shared/step-wait.js';
 import { plainText } from '../../lib/plainText.js';
 
 /** A conversation as the chat draws it: the agent's words and cards, with each run of tool calls folded into one item. */

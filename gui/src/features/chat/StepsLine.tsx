@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { isLeftRunning } from '../../../../src/agent/conversation-types.js';
-import type { StepWait } from '../../../../src/agent/step-wait.js';
+import type { StepWait } from '../../../../src/shared/step-wait.js';
 import { formatElapsed, leftWaiting, stillAtWork, summarizeWork, workCount, type TurnWork } from './chatWork.js';
 import { RunningSign } from './RunningSign.js';
 import { useNow } from './useNow.js';

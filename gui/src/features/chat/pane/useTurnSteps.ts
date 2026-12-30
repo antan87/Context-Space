@@ -4,7 +4,7 @@ import type { ConversationSnapshot } from '../../../../../src/agent/conversation
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, reopenCodeWindow } from '../../workspace-shell/openRequests.js';
 import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
 import { goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from '../../../lib/places/chatRoute.js';
-import { stepWait, type StepWait } from '../../../../../src/agent/step-wait.js';
+import { stepWait, type StepWait } from '../../../../../src/shared/step-wait.js';
 import { currentStep, isAtWork, stepLabel, turnWork, type TurnWork } from '../chatWork.js';
 import type { RoomView } from './roomView.js';
 
