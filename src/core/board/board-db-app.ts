@@ -26,7 +26,7 @@ import { planItems, type PlanFile } from '../../shared/plan-file.js';
 import { CHANGES_KEPT, readPlanChanges, readPlanFile, readPlanTextReadOnly, type PlanFileChange } from '../plan/plan-file-store.js';
 import { publishExports } from '../database/workspace-db-exports.js';
 import { readAppDb, storeOf, writeAppDb } from '../database/workspace-db-app.js';
-import { runDbWrite } from '../database/workspace-db-write.js';
+import { runBatchWithCapture, runDbWrite, type BatchCaptureHandler } from '../database/workspace-db-write.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
 import { cardFromRow, getCard, getRevision, listCards, listChanges, listLinks, listPositions, readRequestReplay, readDbId, readRevision, type BatchResult, type Card, type Issue, type Op, type WorkspaceDb } from '../workspace-db/index.js';
 
@@ -143,6 +143,11 @@ export function readBoardDb(view: WorkspaceDb): BoardDbView {
 export const boardDbForApp = (root: string): Promise<BoardDbView> => readAppDb(root, readBoardDb);
 
 export interface BoardBatchView { board: BoardDbView; savedCards: BoardDbCard[] }
+
+const BOARD_BATCH_CAPTURE: BatchCaptureHandler<BoardBatchView> = {
+  capture: readBoardBatch,
+  worker: { module: 'board/board-db-app.js', exportName: 'readBoardBatch' },
+};
 
 export function readBoardBatch(view: WorkspaceDb, result: Extract<BatchResult, { ok: true }>): BoardBatchView {
   const entry = view.sqlite.prepare('SELECT rows FROM changes WHERE seq = ?').get(result.seq) as { rows: string | null } | undefined;
@@ -429,13 +434,11 @@ export async function changeBoardDb(root: string, input: unknown, options: {
     }
     return issue.message.replace(/^op \d+ \([^)]*\): /, '');
   };
-  const { result, view } = await runDbWrite(root, {
-    type: 'board-batch', ops, options: {
-      by: options.by, ifRevision: options.revision ?? known.revision, strictRevision: options.strictRevision,
-      implicitRevision: options.revision === undefined,
-      dbId: options.dbId ?? known.dbId, requestId, requestSource,
-    },
-  });
+  const { result, view } = await runBatchWithCapture(root, ops, {
+    by: options.by, ifRevision: options.revision ?? known.revision, strictRevision: options.strictRevision,
+    implicitRevision: options.revision === undefined,
+    dbId: options.dbId ?? known.dbId, requestId, requestSource,
+  }, BOARD_BATCH_CAPTURE);
   if (!result.ok) {
     const error = refusalOf(result, words);
     if (conflictAt !== null) {
