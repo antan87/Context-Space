@@ -133,7 +133,7 @@ export const dashboardTools: NexusFlowTool[] = [
         dashboard: view ? { id: view.id, name: view.name } : 'the dashboard of this workspace', otherDashboards: all.filter(({ id }) => id !== board),
         ...access, vendors: vendors.map(({ id, name, description }) => ({ id, name, description })),
         widgets: input.widget === undefined ? widgets.map(({ widget, result }) => inShort(widget, result, view?.readings[widget.id]))
-          : widgets.map((entry) => ({ ...entry, ...(view?.readings[entry.widget.id] ? { savedEachDay: pastOf(view.readings[entry.widget.id]!) } : {}) })),
+          : widgets.map((entry) => ({ ...entry, ...(entry.result.problem?.kind !== 'not-allowed' && view?.readings[entry.widget.id] ? { savedEachDay: pastOf(view.readings[entry.widget.id]!) } : {}) })),
         ...(next ? { next } : {}),
       };
     }),

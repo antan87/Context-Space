@@ -23,7 +23,7 @@ import { findSources } from './found.js';
 import { suggestShape } from './suggest.js';
 import { AddressBlockedError, sendRequest, type SendRequest, type VendorAnswer } from './request.js';
 import {
-  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, queryProblem, readJsonFile, readVendor, sha256, whatIsWrong, widgetSchema, writeVendor,
+  buildRequest, cleanOrigin, idSchema, listJson, loadVendors, MAX_FILE, queryProblem, readJsonFile, readVendor, sha256, whatIsWrong, widgetSchema, writeVendor,
   type LoadedVendor,
 } from './vendors.js';
 
@@ -306,12 +306,12 @@ export class Dashboards {
 
   /** Looks for what belongs to this person in a text that leaves this computer: one of their keys, or what they filled in to connect. */
   async privateIn(text: string): Promise<{ key: string | null; filledIn: { connection: string; value: string }[] }> {
-    const holds = (value: string) => value.length >= 6 && [value, encodeURIComponent(value)].some((form) => text.includes(JSON.stringify(form).slice(1, -1)));
+    const holds = (value: string) => value !== '' && [value, encodeURIComponent(value)].some((form) => text.includes(JSON.stringify(form).slice(1, -1)));
     const saved = await this.readConnections();
     const keyOf = ({ key }: SavedConnection) => (key.from === 'saved' ? key.value : key.from === 'env' ? this.env[key.name]?.trim() : undefined) ?? '';
     return {
       key: saved.find((c) => holds(keyOf(c)))?.name ?? null,
-      filledIn: saved.flatMap((c) => Object.values(c.fields).filter(holds).map((value) => ({ connection: c.name, value }))),
+      filledIn: saved.flatMap((c) => Object.values(c.fields).filter((value) => value.length >= 6 && holds(value)).map((value) => ({ connection: c.name, value }))),
     };
   }
 
@@ -535,7 +535,8 @@ export class Dashboards {
     }
     let data: unknown;
     let readable = true;
-    try { data = JSON.parse(answer.text); } catch { readable = false; }
+    // Some services send back the headers they got. The key must not reach a widget or an agent that way.
+    try { data = withoutKey(JSON.parse(answer.text), key); } catch { readable = false; }
     const said = readable ? firstMessage(data, vendor.description.errorsAt) : null;
     if (status === 401 || status === 403) return { kind: 'key-refused', message: clean(`${vendor.view.name} refused the key. ${said ?? 'It may have expired, or may not be allowed to read this.'}`) };
     if (status >= 300 && status < 400) return { kind: 'vendor-error', message: `${vendor.view.name} sends this address on to another one, which is not followed.` };
@@ -650,8 +651,11 @@ export class Dashboards {
     }
   }
   private async writeConnections(connections: SavedConnection[]): Promise<void> {
+    const text = `${JSON.stringify({ version: 1, connections }, null, 2)}\n`;
+    // A larger file could not be read again, and then no connection could be removed either.
+    if (Buffer.byteLength(text) > MAX_FILE) throw new DashboardError('There is no room for this connection. Remove one you no longer use, or keep its key in an environment variable.');
     await fs.mkdir(this.home, { recursive: true, mode: 0o700 });
-    await atomicWriteFile(this.connectionsPath, `${JSON.stringify({ version: 1, connections }, null, 2)}\n`, undefined, { mode: 0o600 });
+    await atomicWriteFile(this.connectionsPath, text, undefined, { mode: 0o600 });
   }
   private async readPermissions(): Promise<Permissions> {
     const value = await readJsonFile(this.allowedPath);
@@ -679,6 +683,15 @@ const allowedKey = (workspace: string, id: string): string => `${path.resolve(wo
 /** Without the whole answer, which is only for working out a suggestion. */
 const shown = ({ data: _data, ...preview }: QueryPreview & { data?: unknown }): QueryPreview => preview;
 const problem = (kind: DashboardProblem, message: string): WidgetResult => ({ rows: null, at: null, problem: { kind, message } });
+
+/** The same answer with the key masked, also in names. */
+function withoutKey(value: unknown, key: string | undefined): unknown {
+  if (!key) return value;
+  if (typeof value === 'string') return value.split(key).join('•••');
+  if (Array.isArray(value)) return value.map((item) => withoutKey(item, key));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([name, inner]) => [name.split(key).join('•••'), withoutKey(inner, key)]));
+}
 
 /** The first message in an error answer, in the few places vendors put it. */
 function firstMessage(data: unknown, errorsAt?: string): string | null {

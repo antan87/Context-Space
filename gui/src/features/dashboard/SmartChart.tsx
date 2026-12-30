@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { chartValues, finding, sayNumber } from '../../../../src/shared/dashboard-reading.js';
 import type { WidgetDrawing, WidgetRow, WidgetSize } from '../../../../src/shared/dashboard.js';
 import { cn } from '../../lib/utils.js';
@@ -8,13 +8,15 @@ const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumS
 const GUTTER = 48, AXIS = 18, TOP = 6;
 
 export function useBox() {
-  const ref = useRef<HTMLDivElement>(null);
+  // State and not a ref: an error can take the element's place, and the element can come back.
+  const [element, ref] = useState<HTMLDivElement | null>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });
   useEffect(() => {
+    if (!element) return;
     const observer = new ResizeObserver(([entry]) => setBox({ width: Math.floor(entry.contentRect.width), height: Math.floor(entry.contentRect.height) }));
-    observer.observe(ref.current!);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [element]);
   return { ref, ...box };
 }
 

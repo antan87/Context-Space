@@ -73,6 +73,15 @@ describe('vendors', () => {
     for (const good of ['{ a }', 'query Q($a: String = "mutation {") { a(b: {c: 1}) { d } } fragment F on T { mutation }', '# mutation\nquery { subscription }']) expect(queryProblem(vendor, good)).toBeNull();
     for (const bad of ['mutation { a }', '{ a } mutation M { b }', '"" mutation { a }', 'subscription { a }', '{ a', 'query', '{ a } }', '"open { a }', '']) expect(queryProblem(vendor, bad), bad).not.toBeNull();
   });
+  it('lets no change hide in the fixed part of a request', () => {
+    const posted = (language: string, body: unknown, at = '/graphql') => () => readVendor({ ...acme, language, request: { path: at, body }, test: '{ a }' }, false);
+    for (const language of ['graphql', 'text']) {
+      expect(posted(language, { query: 'mutation { remove }' }), language).toThrow('Only queries that read');
+      expect(posted(language, { query: 'query($q: String!) { find(q: $q) { id } }', variables: { q: { $: 'query' } } }), language).not.toThrow();
+      expect(posted(language, { query: { $: 'query' } }, '/graphql?query=mutation%7Ba%7D'), language).toThrow('not in the path');
+    }
+    expect(posted('graphql', { extensions: { persistedQuery: { sha256Hash: 'x' } } })).toThrow('extensions');
+  });
   it('fills in what the person gave as whole values', () => {
     const range = { since: new Date(0), until: new Date(1000) };
     const plain = readVendor(acme, false).description;
@@ -124,6 +133,16 @@ describe('connections', () => {
     expect(error!.message).toContain('cannot be read');
     expect(error!.message).not.toContain(KEY);
     expect(await fs.readFile(file, 'utf8')).toBe(`{"key":"${KEY}`);
+  });
+  it('keeps the file of connections readable when there is no room for another', async () => {
+    const large = { ...input, key: { from: 'saved', value: 'k'.repeat(8192) } };
+    let refused = '';
+    for (let i = 0; i < 20 && !refused; i += 1) await boards.saveConnection(large).catch((error: Error) => { refused = error.message; });
+    expect(refused).toContain('no room');
+    const saved = await boards.connections();
+    expect(saved.length).toBeGreaterThan(10);
+    await boards.removeConnection(saved[0]!.id);
+    expect(await boards.connections()).toHaveLength(saved.length - 1);
   });
   it('keeps both of two connections saved at once', async () => {
     await Promise.all([boards.saveConnection(input), boards.saveConnection({ ...input, name: 'Other' })]);
@@ -235,6 +254,15 @@ describe('agents', () => {
     expect(seen).toMatchObject({ rows: null, sample: expect.stringContaining('/checkout') });
     expect(JSON.stringify([seen, await boards.forAgents(work)])).not.toContain(KEY);
   });
+  it('do not get the key from a service that sends back what it got', async () => {
+    const id = await connect(); await boards.letAgentsRead(work, id, true);
+    answer = ok({ data: { items: [{ name: `Bearer ${KEY}`, count: 1, [KEY]: true }] } });
+    const seen = await boards.agentQuery(work, id, '/echo', 24);
+    const table = await boards.agentQuery(work, id, '/echo', 24, widget.shape);
+    const saved = await boards.agentSaveWidget(work, id, drawn);
+    expect(table.rows).toEqual([{ page: 'Bearer •••', errors: 1 }]);
+    expect(JSON.stringify([seen, table, saved, await boards.agentWidgets(work, 24)])).not.toContain(KEY);
+  });
   it('put a widget on the dashboard that runs until the person switches them off', async () => {
     const id = await connect(); await boards.letAgentsRead(work, id, true);
     const made = await boards.agentSaveWidget(work, id, { ...drawn, about: 'Above 5 is bad.' });
@@ -283,6 +311,11 @@ describe('requests', () => {
     }
     for (const ip of ['169.254.169.254', '::ffff:169.254.169.254', '::ffff:a9fe:a9fe', 'fe80::1']) expect(() => assertAddress(ip, true), ip).toThrow();
     for (const ip of ['1.1.1.1', '2606:4700::1111']) expect(() => assertAddress(ip, false), ip).not.toThrow();
+  });
+  it('sends nothing without encryption outside the own network', async () => {
+    for (const ip of ['1.1.1.1', '2606:4700::1111', '::ffff:1.1.1.1']) expect(() => assertAddress(ip, true, true), ip).toThrow('https');
+    for (const ip of ['127.0.0.1', '192.168.1.1', '::1']) expect(() => assertAddress(ip, true, true), ip).not.toThrow();
+    await expect(sendRequest({ origin: 'http://1.1.1.1', path: '/', headers: { authorization: 'k' }, allowPrivate: true })).rejects.toThrow('https');
   });
   it('checks what a name points at, follows no redirect and stops a huge answer', async () => {
     let hits = 0;

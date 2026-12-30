@@ -67,6 +67,13 @@ describe('a dashboard as a file', () => {
     await expect(mine.boards.export((await mine.boards.create('Empty')).id)).rejects.toThrow('nothing to share');
   });
 
+  it('is refused for a short key too', async () => {
+    const { id, root, widget } = await shop();
+    await mine.dashboards.saveConnection({ ...input, name: 'Short', vendor: 'acme', key: { from: 'saved', value: 'k9!x' } });
+    await mine.dashboards.saveWidget(root, { ...widget, query: '/all?key=k9!x' }, 'drawn');
+    await expect(mine.boards.export(id)).rejects.toThrow('The key of “Short”');
+  });
+
   it('is not made when it would be too large to open', async () => {
     const { id, root, widget } = await shop();
     for (let i = 0; i < 53; i += 1) await mine.dashboards.saveWidget(root, { ...widget, title: `Large ${i}`, draw: { kind: 'code', code: 'x'.repeat(20_000) } });

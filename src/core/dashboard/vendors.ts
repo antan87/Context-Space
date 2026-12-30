@@ -13,7 +13,7 @@ import { atomicWriteJson, readRegularFile } from '../../utils/fs-safety.js';
 import { resolveResourcePath } from '../../utils/resources.js';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const MAX_FILE = 128 * 1024;
+export const MAX_FILE = 128 * 1024;
 
 export const idSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'use small letters, digits and dashes');
 const columnName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,39}$/, 'use letters, digits and _');
@@ -114,6 +114,8 @@ export function readVendor(value: unknown, builtIn: boolean): LoadedVendor {
   if (!builtIn && description.addresses.some((a) => a.origin.startsWith('http://'))) throw new Error('addresses: use https://');
   const problem = queryProblem(description, description.test);
   if (problem) throw new Error(`test: ${problem}`);
+  const hidden = requestProblem(description);
+  if (hidden) throw new Error(`request: ${hidden}`);
   const { id, name, description: about, icon, addresses, fields, signIn, language, starters } = description;
   return { description, view: { id, name, description: about, ...(icon ? { icon } : {}), builtIn, addresses, fields, signIn, language, agentsMayRead: language !== 'text' || description.readsOnly === true, starters, digest: requestDigest(description) } };
 }
@@ -166,6 +168,18 @@ export function queryProblem(vendor: VendorDescription, query: string): string |
   }
   if (vendor.language === 'graphql') return graphqlProblem(query);
   return null;
+}
+
+/** Why the fixed part of a request may not be sent, or null. It goes along with every query, so a change to something must not hide there. */
+function requestProblem({ language, request }: VendorDescription): string | null {
+  if (!request) return null;
+  // Some GraphQL servers also take the query from the address, or by the name of one they already know.
+  if (new URL(request.path, 'https://vendor.invalid').searchParams.has('query')) return 'Write the query in the body and not in the path.';
+  if (language === 'graphql') {
+    const other = Object.keys(request.body).find((name) => !['query', 'variables', 'operationName'].includes(name));
+    if (other !== undefined) return `The body of a GraphQL request has no "${other}".`;
+  }
+  return typeof request.body.query === 'string' ? graphqlProblem(request.body.query) : null;
 }
 
 /** Lets only `query` and `fragment` through. Words inside text and comments do not count, nor does anything between brackets. */

@@ -125,3 +125,20 @@ it('sets up a dashboard of the whole app: asks for the source, confirms a sugges
   expect((await call('dashboard_read', { dashboard, widget: 'downloads' })).body.widgets[0].result.rows).toHaveLength(2);
   expect((await call('dashboard_read', {})).body.widgets).toEqual([]);
 });
+
+it('gives no saved numbers of a widget that agents may not read', async () => {
+  const dashboards = new Dashboards(), person = new Boards(dashboards);
+  const { id: dashboard } = await person.create('Private');
+  const at = (await person.root(dashboard))!;
+  const { connection } = await dashboards.saveConnection({ vendor: 'web-address', name: 'Site', origin, fields: {}, key: { from: 'none' }, allowPrivate: true, test: '/stats' });
+  const { id } = await dashboards.saveWidget(at, { title: 'Sales', vendor: 'web-address', query: '/stats', everyMinutes: 5, shape: { rows: 'days.1', columns: { n: 'downloads' } }, draw: { kind: 'number', value: 'n' } });
+  await dashboards.allow(at, id, (await dashboards.view(at)).widgets[0]!.digest, connection!.id);
+  await person.readToday();
+  expect((await person.view(dashboard)).readings[id]).toHaveLength(1);
+
+  const denied = (await call('dashboard_read', { dashboard, widget: id })).body.widgets[0];
+  expect(denied.result.problem.kind).toBe('not-allowed');
+  expect(denied).not.toHaveProperty('savedEachDay');
+  await dashboards.letAgentsRead(at, connection!.id, true);
+  expect((await call('dashboard_read', { dashboard, widget: id })).body.widgets[0].savedEachDay).toHaveLength(1);
+});
