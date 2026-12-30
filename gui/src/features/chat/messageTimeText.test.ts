@@ -3,7 +3,7 @@ import { messageTime } from './messageTimeText.js';
 
 const today = new Date(2026, 11, 30).getTime();
 const at = (year: number, month: number, day: number) => new Date(year, month, day, 14, 32).getTime();
-const time = new Date(at(2026, 11, 30)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const time = new Date(at(2026, 11, 30)).toLocaleTimeString(undefined, { timeStyle: 'short' });
 
 it('says the time, and the day when it is not today', () => {
   expect(messageTime(at(2026, 11, 30), today)).toBe(time);

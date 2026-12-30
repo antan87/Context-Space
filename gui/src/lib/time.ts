@@ -57,7 +57,7 @@ export function clockText(at: When, { seconds = false } = {}, { clock } = store.
   const parts: Intl.DateTimeFormatOptions = { minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) };
   if (clock === '24') return format(date, 'en-GB', { ...parts, hour: '2-digit', hourCycle: 'h23' });
   if (clock === '12') return format(date, 'en-US', { ...parts, hour: 'numeric', hourCycle: 'h12' });
-  return format(date, undefined, { ...parts, hour: '2-digit' });
+  return format(date, undefined, { timeStyle: seconds ? 'medium' : 'short' });
 }
 
 export interface DayParts {
@@ -94,7 +94,7 @@ export function dateTimeText(at: When, parts: DayParts & { seconds?: boolean } =
 }
 
 /** The whole date and time, for a tooltip or a record: "2026-12-30 14:32". */
-export const fullTimeText = (at: When): string => dateTimeText(at, { year: true });
+export const fullTimeText = (at: When, chosen = store.get()): string => dateTimeText(at, { year: true }, chosen);
 
 /** Its day is this many days before the day of `now`, by the calendar: 0 today, 1 yesterday. */
 export function daysBefore(at: When, now: When): number {
@@ -104,7 +104,7 @@ export function daysBefore(at: When, now: When): number {
 }
 
 /** "just now", "2 min ago", "3 h ago", "yesterday", "4 days ago", then the date. Empty when the time is unknown, never an invented date. */
-export function agoText(at: When | undefined, now: When = Date.now()): string {
+export function agoText(at: When | undefined, now: When = Date.now(), chosen = store.get()): string {
   const then = read(at)?.getTime();
   // The epoch stands in for a time that was never recorded; showing it would say "Jan 1".
   if (then === undefined || then <= 0) return '';
@@ -116,7 +116,8 @@ export function agoText(at: When | undefined, now: When = Date.now()): string {
   if (hours < 24) return `${hours} h ago`;
   const days = Math.round(hours / 24);
   if (days < 7) return days === 1 ? 'yesterday' : `${days} days ago`;
-  return dayText(then);
+  const sameYear = new Date(then).getFullYear() === new Date(now).getFullYear();
+  return dayText(then, { year: !sameYear }, chosen);
 }
 
 const STEPS = [[60, 'min', 'minute'], [24, 'h', 'hour'], [7, 'd', 'day'], [Infinity, 'w', 'week']] as const;

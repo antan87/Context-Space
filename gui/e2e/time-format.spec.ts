@@ -10,7 +10,19 @@ test('the person picks how dates and times are written, and the whole app follow
   ])));
   const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article').first();
   await page.goto('/#/overview');
-  await expect(card).toContainText(/Last opened 04:51\sPM/);
+  await expect(card).toContainText(/Last opened 4:51\sPM/);
+
+  // Another window changing the setting updates this page right away, without navigating or reloading.
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', {
+    key: 'ctxspace_time_format_v1',
+    newValue: JSON.stringify({ clock: '24', date: 'iso' }),
+  })));
+  await expect(card).toContainText('Last opened 16:51');
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', {
+    key: 'ctxspace_time_format_v1',
+    newValue: JSON.stringify({ clock: 'auto', date: 'auto' }),
+  })));
+  await expect(card).toContainText(/Last opened 4:51\sPM/);
 
   await page.goto('/#/settings');
   const time = page.getByRole('combobox', { name: 'Time format' });

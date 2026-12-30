@@ -44,7 +44,7 @@ import {
   type CommitRepoGroup,
   type CommitTreeRow,
 } from './commitListModel.js';
-import { agoText, fullTimeText } from '../../lib/time.js';
+import { agoText, fullTimeText, useTimeFormat } from '../../lib/time.js';
 
 const PROBLEM_INCOMING_STATES = new Set<IncomingCommitsReport['repos'][number]['state']>([
   'sign-in',
@@ -122,6 +122,7 @@ export function CommitsList({
   onTreeStateChange: (next: { commit: CommitRef | null; expanded: CommitRef | null; file: string | null; chosen?: boolean }) => void;
 }) {
   const clockNow = useClockTick();
+  const timeFormat = useTimeFormat();
   const checking = Boolean(checkingIncoming);
   const lastFetchAt = useMemo(() => {
     let newest: string | null = null;
@@ -463,11 +464,11 @@ export function CommitsList({
 
   const checkedLabel = useMemo(() => {
     if (lastFetchAt) {
-      const age = agoText(lastFetchAt, new Date(clockNow));
+      const age = agoText(lastFetchAt, new Date(clockNow), timeFormat);
       return `Checked ${age || 'just now'}`;
     }
     return checking ? 'Checking…' : '';
-  }, [lastFetchAt, clockNow, checking]);
+  }, [lastFetchAt, clockNow, checking, timeFormat]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

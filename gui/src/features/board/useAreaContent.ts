@@ -12,6 +12,7 @@ import { boardEdges, oneLinePerPair, type BoardNode } from './boardLayout.js';
 import { areaLayout, areaPlace, areaRowIds, areaRows } from './boardRows.js';
 import type { SteppedState } from './boardState.js';
 import type { useOpenRow } from './useOpenRow.js';
+import { useTimeFormat } from '../../lib/time.js';
 
 interface AreaContentOptions extends Pick<ReturnType<typeof useOpenRow>, 'openState' | 'setOpenState' | 'openRow' | 'openPage' | 'looseTab' | 'setTabState'> {
   stepped: SteppedState;
@@ -27,6 +28,7 @@ export function useAreaContent({
   stepped, activeArea, board, boardNewsView, planChanges, areaCanvasContainer, areaCanvasSize,
   openState, setOpenState, openRow, openPage, looseTab, setTabState,
 }: AreaContentOptions) {
+  const timeFormat = useTimeFormat();
   const steppedAreaId = stepped?.areaId;
   // The tab that shows when none was chosen is decided once, when the row first shows with tabs, and held: a picture arriving later does not turn it
   const looseDefault = useMemo(
@@ -42,8 +44,8 @@ export function useAreaContent({
   const areaReady = areaCanvasSize.width > 0 && areaCanvasSize.height > 0;
   // An Area of the plan is read as a story (AreaStory): its steps as a list and one step large, in place of the rows
   const story = useMemo(
-    () => (activeArea && isStoryArea(activeArea) ? areaStory(activeArea, { changes: planChanges, news: boardNewsView }) : null),
-    [activeArea, planChanges, boardNewsView],
+    () => (activeArea && isStoryArea(activeArea) ? areaStory(activeArea, { changes: planChanges, news: boardNewsView, timeFormat }) : null),
+    [activeArea, planChanges, boardNewsView, timeFormat],
   );
   const storyHasSteps = story?.entries.some((entry) => entry.kind === 'step');
   // An answer from explain/ is read as a page too (AnswerDocument), not as rows of cards on the canvas
@@ -74,10 +76,10 @@ export function useAreaContent({
   /** Where a node is in an Area: the row and page that draw it, or in a story the entry that holds it. */
   const placeOf = useCallback((area: BoardArea, nodeId: string, size: { width: number; height: number }) => {
     if (!isStoryArea(area)) return areaPlace(area, { news: boardNewsView, size }, nodeId);
-    const told = area.id === activeArea?.id && storyRef.current ? storyRef.current : areaStory(area, { changes: planChanges, news: boardNewsView });
+    const told = area.id === activeArea?.id && storyRef.current ? storyRef.current : areaStory(area, { changes: planChanges, news: boardNewsView, timeFormat });
     const entry = storyPlace(told, nodeId, area.id);
     return entry ? { row: entry, page: 0 } : null;
-  }, [boardNewsView, activeArea?.id, planChanges]);
+  }, [boardNewsView, activeArea?.id, planChanges, timeFormat]);
 
   // A row that is no longer there (a live change took its things away), or a page past the end, is let go at once, so Escape works on the first press
   useEffect(() => {

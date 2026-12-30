@@ -27,7 +27,7 @@ describe('the chosen format', () => {
     expect(weekdayText(at)).toBe('Wed');
   });
   it('follows the computer until the person chooses', () => {
-    expect(clockText(at)).toBe(at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }));
+    expect(clockText(at)).toBe(at.toLocaleTimeString(undefined, { timeStyle: 'short' }));
     expect(dayText(at)).toBe(at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
   });
   it('keeps the day of a date without a time, and says nothing for a time it cannot read', () => {
@@ -41,6 +41,9 @@ it('says ages one way', () => {
   setTimeFormat({ date: 'dmy' });
   const ago = (minutes: number) => agoText(at.getTime() - minutes * 60_000, at);
   expect([0.5, 1.5, 59, 180, 26 * 60, 4 * 1440, 20 * 1440].map(ago)).toEqual(['just now', '2 min ago', '59 min ago', '3 h ago', 'yesterday', '4 days ago', '10 Dec']);
+  expect(agoText(new Date(2025, 11, 30, 14, 32).getTime(), at)).toBe('30 Dec 2025');
+  setTimeFormat({ date: 'iso' });
+  expect(agoText(new Date(2025, 11, 30, 14, 32).getTime(), at)).toBe('2025-12-30');
   expect(shortAge(at.getTime() - 3 * 3_600_000, at.getTime())).toEqual({ short: '3 h', long: '3 hours ago' });
 });
 
@@ -53,7 +56,7 @@ it('counts days by the calendar, and durations', () => {
 
 it('is the only place that formats a date or a time', () => {
   const src = fileURLToPath(new URL('..', import.meta.url));
-  const own = /toLocale(?:Time|Date)String\(|new Intl\.(?:DateTime|RelativeTime)Format|new Date\([^)]*\)\.toLocaleString\(|\} (?:min|h|days?|d) ago/;
+  const own = /toLocale(?:Time|Date)String\(|Intl\.(?:DateTime|RelativeTime)Format\((?!\)\.resolvedOptions\()|new Date\([^)]*\)\.toLocaleString\(|\.toLocaleString\([^)]*(?:dateStyle|timeStyle|hour|minute|month|weekday|year)|\b(?:date|when|started|latest|ended|created|updated|at)\.toLocaleString\(|\} (?:min|h|days?|d) ago/;
   const found = readdirSync(src, { recursive: true, encoding: 'utf8' })
     .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && !/lib[\\/]time\.ts$/.test(file))
     .filter((file) => own.test(readFileSync(`${src}/${file}`, 'utf8')));

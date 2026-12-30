@@ -1,4 +1,4 @@
-import { clockText, dayText } from '../../../lib/time.js';
+import { clockText, dayText, type TimeFormat } from '../../../lib/time.js';
 /**
  * Time to place on the roads. The days are in order and none is left out, but a day gets width by how much happened in it: a busy
  * evening has room for its marks, and a quiet weekend does not push them off the screen. Within a day time runs evenly.
@@ -21,14 +21,14 @@ const LABEL_WIDTH = 58;
 /** A part of the time with nothing in it is still seen to pass. */
 const QUIET = 0.35;
 
-const dayLabel = (at: Date) => dayText(at);
-type Unit = { ms: number; floor: (at: Date) => void; next: (at: Date) => void; label: (at: Date) => string };
+const dayLabel = (at: Date, chosen?: TimeFormat) => dayText(at, {}, chosen);
+type Unit = { ms: number; floor: (at: Date) => void; next: (at: Date) => void; label: (at: Date, chosen?: TimeFormat) => string };
 const hours = (n: number): Unit => ({
   ms: n * HOUR,
   floor: (at) => at.setHours(at.getHours() - (at.getHours() % n), 0, 0, 0),
   next: (at) => at.setHours(at.getHours() + n),
   // Midnight says which day begins, so hours over several days stay in their day.
-  label: (at) => (at.getHours() ? clockText(at) : dayLabel(at)),
+  label: (at, chosen) => (at.getHours() ? clockText(at, {}, chosen) : dayLabel(at, chosen)),
 });
 const days = (n: number): Unit => ({
   ms: n * DAY,
@@ -39,7 +39,7 @@ const days = (n: number): Unit => ({
 });
 const UNITS = [hours(1), hours(3), hours(6), days(1), days(2), days(7)];
 
-export function roadScale({ from, to, events, left, right }: { from: number; to: number; events: readonly number[]; left: number; right: number }): RoadScale {
+export function roadScale({ from, to, events, left, right, timeFormat }: { from: number; to: number; events: readonly number[]; left: number; right: number; timeFormat?: TimeFormat }): RoadScale {
   const end = Math.max(to, from + 60_000);
   const unit = UNITS.find((u) => (end - from) / u.ms <= 12) ?? UNITS[UNITS.length - 1]!;
   const knots = [from];
@@ -66,7 +66,7 @@ export function roadScale({ from, to, events, left, right }: { from: number; to:
   const marks = knots.slice(1, -1).map((at, i) => ({ at: new Date(at), x: places[i + 1]! })).filter(({ x }) => right - x >= LABEL_WIDTH * 0.75);
   // The days first, then the hours that fit between them.
   for (const { at, x } of [...marks.filter((m) => !m.at.getHours()), ...marks.filter((m) => m.at.getHours())]) {
-    if (ticks.every((tick) => Math.abs(tick.x - x) >= LABEL_WIDTH)) ticks.push({ x, at: at.getTime(), label: unit.label(at) });
+    if (ticks.every((tick) => Math.abs(tick.x - x) >= LABEL_WIDTH)) ticks.push({ x, at: at.getTime(), label: unit.label(at, timeFormat) });
   }
   ticks.sort((a, b) => a.x - b.x);
   return { left, right, x: (ms) => between(ms, knots, places), at: (x) => between(x, places, knots), ticks };

@@ -4,7 +4,7 @@ import type { RoadGoal, RoadSurprise, RoadsView } from '../../../../../src/share
 import { whoName } from '../../plan/planView.js';
 import { stepLabel, storyHeading } from '../areaStory.js';
 import { bigAt, type Moment } from './roadReplay.js';
-import { clockText, daysBefore, dayText } from '../../../lib/time.js';
+import { clockText, daysBefore, dayText, type TimeFormat } from '../../../lib/time.js';
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 export const fullTitle = (title: string) => stepLabel(title).title;
@@ -21,11 +21,11 @@ export const shortTitle = (title: string) => storyHeading(fullTitle(title).repla
 export const whoWithin = (by: string) => whoName(by).replace(/^The /, 'the ');
 
 /** "today", "yesterday", or the date. */
-function roadDay(iso: string, now: number): string {
+function roadDay(iso: string, now: number, timeFormat?: TimeFormat): string {
   const away = daysBefore(iso, now);
-  return away === 0 ? 'today' : away === 1 ? 'yesterday' : dayText(iso);
+  return away === 0 ? 'today' : away === 1 ? 'yesterday' : dayText(iso, {}, timeFormat);
 }
-export const momentText = (iso: string, now: number) => `${roadDay(iso, now)} at ${clockText(iso)}`;
+export const momentText = (iso: string, now: number, timeFormat?: TimeFormat) => `${roadDay(iso, now, timeFormat)} at ${clockText(iso, {}, timeFormat)}`;
 
 export const bigOf = (surprises: readonly RoadSurprise[]) => surprises.filter((s) => s.size === 'big');
 export const smallOf = (surprises: readonly RoadSurprise[]) => surprises.filter((s) => s.size === 'small');
@@ -58,7 +58,7 @@ export function storyLines(moments: readonly Moment[], passed: number): [string,
   ];
 }
 
-export function subline(roads: RoadsView, now: number): string {
+export function subline(roads: RoadsView, now: number, timeFormat?: TimeFormat): string {
   const steps = roads.goals.flatMap((g) => g.finished);
   const asked = steps.filter((s) => s.origin === 'asked').length;
   const added = steps.filter((s) => s.origin === 'added').length;
@@ -68,8 +68,8 @@ export function subline(roads: RoadsView, now: number): string {
     asked && `you asked for ${asked}`,
     added && `the agents added ${added}`,
   ].filter(Boolean) as string[];
-  const today = roadDay(roads.from, now) === 'today';
-  const since = `Since ${today ? clockText(roads.from) : roadDay(roads.from, now)}`;
+  const today = roadDay(roads.from, now, timeFormat) === 'today';
+  const since = `Since ${today ? clockText(roads.from, {}, timeFormat) : roadDay(roads.from, now, timeFormat)}`;
   if (!roads.goals.length) return `${since} nothing has changed.`;
   if (!parts.length) return `${since} the plan is as you know it.`;
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]!;

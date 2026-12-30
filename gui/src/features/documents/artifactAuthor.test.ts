@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setTimeFormat } from '../../lib/time.js';
 import {
   artifactActorName,
   artifactAuthorLabel,
@@ -11,6 +12,8 @@ import { workspaceArtifactRows } from './artifactGroups.js';
 
 describe('artifactAuthor helpers', () => {
   const now = new Date('2026-12-06T12:00:00.000Z');
+  beforeAll(() => setTimeFormat({ date: 'mdy' }));
+  afterAll(() => setTimeFormat({ date: 'auto' }));
 
   it('formats known tools, human names, and unknown authorship cleanly', () => {
     expect(artifactActorName('user')).toBe('you');

@@ -24,7 +24,7 @@ import { useWorkSummaries } from './useWorkSummaries.js';
 import { groupWorkspaces } from './workGroups.js';
 import type { WaitsFor } from './waitingWork.js';
 import { workState, type WorkState } from './workState.js';
-import { shortAge } from '../lib/time.js';
+import { shortAge, useTimeFormat } from '../lib/time.js';
 
 const META = 'text-xs text-muted-foreground';
 // A long list is not drawn at once.
@@ -111,6 +111,7 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
   onSelect: () => void;
 }) {
   const { data: summaries, isError: unknown } = useWorkSummaries(activeIds, attentive);
+  useTimeFormat();
   const terminals = useRunningTerminals().data;
   const { now: terminalsAt } = useLiveSessions();
   const activity = useSessionActivity();

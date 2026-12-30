@@ -31,6 +31,7 @@ import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceSh
 import { useWorktreeNavigationState } from './features/worktrees/worktreeStore.js';
 import { loadWhenShown } from './lib/loadWhenShown.js';
 import { perfMarkOnce } from './lib/perfMarks.js';
+import { useTimeFormat } from './lib/time.js';
 import { cn } from './lib/utils.js';
 
 const pageSpinner = (
@@ -67,6 +68,7 @@ const GettingStartedPage = page(() => import('./features/guide/GettingStartedPag
 
 function AppInner() {
   useEffect(() => { appShown = true; }, []);
+  useTimeFormat();
   const navigate = useNavigate();
   const location = useLocation();
   const onAllWorkRoute = isAllWorkPath(location.pathname);

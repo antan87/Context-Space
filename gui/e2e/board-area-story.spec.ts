@@ -109,6 +109,7 @@ async function setup(page: Page, size: { width: number; height: number }, split 
     try {
       localStorage.setItem('contextspace_board_nav_open_v1', 'closed');
       localStorage.setItem('contextspace_board_reader_layout_v1', 'side');
+      localStorage.setItem('ctxspace_time_format_v1', JSON.stringify({ clock: '24', date: 'dmy' }));
       if (splitMode) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
     } catch { /* no storage */ }
   }, split);
@@ -167,7 +168,7 @@ for (const size of SIZES) {
       const finished = entry(page, step(S.db4b));
       await expect(finished).toContainText('DB4b');
       await expect(finished).toContainText(DB4B_TITLE);
-      await expect(finished).toContainText(/7 things shown · 7 pictures · 1 commit · done \w{3} \d+/);
+      await expect(finished).toContainText(/7 things shown · 7 pictures · 1 commit · done \d+ \w{3}/);
       await expect(finished.locator('img')).toHaveCount(4);
       const lines = await finished.locator('.line-clamp-3').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
       expect(lines).toBeLessThanOrEqual(3);
