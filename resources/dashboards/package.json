@@ -1,0 +1,84 @@
+{
+  "dashboard": 1,
+  "name": "A package people use",
+  "about": "Downloads, stars and who helps, for something you publish.",
+  "widgets": [
+    {
+      "size": "L",
+      "vendor": "npm",
+      "title": "Downloads per day",
+      "about": "Downloads by people and by build servers. Weekends are always lower.",
+      "query": "/downloads/range/last-month/$package",
+      "everyMinutes": 360,
+      "shape": {
+        "rows": "downloads",
+        "columns": {
+          "day": "day",
+          "downloads": "downloads"
+        }
+      },
+      "draw": {
+        "kind": "line",
+        "label": "day",
+        "value": "downloads",
+        "good": "high"
+      }
+    },
+    {
+      "size": "M",
+      "vendor": "github",
+      "title": "Who contributes",
+      "query": "/repos/$owner/$repo/contributors?per_page=10",
+      "everyMinutes": 1440,
+      "shape": {
+        "rows": "",
+        "columns": {
+          "person": "login",
+          "commits": "contributions"
+        }
+      },
+      "draw": {
+        "kind": "bars",
+        "label": "person",
+        "value": "commits"
+      }
+    },
+    {
+      "size": "S",
+      "vendor": "github",
+      "title": "Stars",
+      "query": "/repos/$owner/$repo",
+      "everyMinutes": 60,
+      "shape": {
+        "rows": "",
+        "columns": {
+          "stars": "stargazers_count"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "stars",
+        "good": "high"
+      }
+    },
+    {
+      "size": "S",
+      "vendor": "github",
+      "title": "Open issues and pull requests",
+      "query": "/repos/$owner/$repo",
+      "everyMinutes": 15,
+      "shape": {
+        "rows": "",
+        "columns": {
+          "open": "open_issues_count"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "open",
+        "good": "low"
+      }
+    }
+  ],
+  "vendors": []
+}

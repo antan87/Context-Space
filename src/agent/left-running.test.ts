@@ -283,6 +283,11 @@ describe('commands an agent leaves running', () => {
     expect(command('other').lastSeconds).toBe(10);
     adapter.emit('activity', { ...run, id: 'other', title: 'npm run build', status: 'in_progress' });
     expect(command('other').lastSeconds).toBeUndefined();
+    // Codex tells the folder beside the command, and the same words in another one run other tests.
+    adapter.emit('activity', { ...run, id: 'there', title: 'npx vitest run a', folder: '/other', status: 'in_progress' });
+    expect(command('there').lastSeconds).toBeUndefined();
+    adapter.emit('activity', { ...run, id: 'here', title: 'npx vitest run a', folder: cwd, status: 'in_progress' });
+    expect(command('here').lastSeconds).toBe(10);
     // Only the end of a long output is kept, so failures before it would go untold.
     adapter.emit('activity', { ...run, id: 'long', title: 'npm test', status: 'in_progress' });
     adapter.emit('activity', { ...run, id: 'long', title: 'npm test', status: 'completed' });
@@ -320,6 +325,11 @@ describe('commands an agent leaves running', () => {
     report([first, second, { kind: 'agent', text: 'Looking.', createdAt: 2 }]);
     expect(shown()[0]!.tests).toEqual({ passed: 4, failed: 1 });
     expect(shown()[1]!.lastSeconds).toBe(60);
+    // Some steps say only later that they are a command.
+    const late = { ...second, outputId: 'out-3', id: 'late' };
+    report([first, second, { ...late, tool: 'other' }]);
+    report([first, second, late]);
+    expect(shown()[2]!.lastSeconds).toBe(60);
     report([first, { ...second, status: 'completed', endedAt: 75_000, output: 1 }], { id: 'out-2', text: 'Tests  5 passed (5)', replaces: true });
     await vi.waitFor(() => expect(shown()[1]).toMatchObject({ tests: { passed: 5, failed: 0 } }));
     expect(shown()[1]!.lastSeconds).toBeUndefined();

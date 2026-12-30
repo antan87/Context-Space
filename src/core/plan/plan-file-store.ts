@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { acquireLock } from '../../utils/locks.js';
-import { PLAN_FILE, PLAN_NOW_FILE, PlanFileError, parsePlanFile, planItems, workableSteps, type PlanCheckpoint, type PlanDecision, type PlanFile, type PlanStep } from './plan-file.js';
+import { PLAN_FILE, PLAN_NOW_FILE, PlanFileError, parsePlanFile, planItems, workableSteps, type PlanCheckpoint, type PlanDecision, type PlanFile, type PlanStep } from '../../shared/plan-file.js';
 import { planFileFromStore } from './plan-file-convert.js';
 import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile } from '../workspace/storage.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';

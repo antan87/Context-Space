@@ -7,7 +7,7 @@ import { enabledTools, findTool, INPUT_REQUEST_MAX_LENGTH, type ToolContext } fr
 import * as workspace from '../core/workspace/workspace.js';
 import { PRIMARY_MANIFEST_FILE, readWorkspaceChatMessages } from '../utils/constants.js';
 import { INPUT_REQUEST_HARNESS_LIMIT } from '../core/questions/attention.js';
-import { parsePlanFile } from '../core/plan/plan-file.js';
+import { parsePlanFile } from '../shared/plan-file.js';
 import { readPlanChanges } from '../core/plan/plan-file-store.js';
 import { ANSWERED_IN_CHAT, answerChatQuestionsInPlan, questionTitle } from '../core/plan/plan-questions.js';
 import type { NexusFlowConfig } from '../types.js';

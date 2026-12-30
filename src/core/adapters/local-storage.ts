@@ -13,7 +13,7 @@ import {
   storeDirFor,
   workspaceRepoIdentity,
   type RepoIdentity,
-} from '../knowledge/base-knowledge-store.js';
+} from './base-knowledge-store.js';
 
 const MIGRATION_PASS_TTL_MS = 10_000;
 const recentMigrationPasses = new Map<string, number>();

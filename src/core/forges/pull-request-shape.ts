@@ -1,5 +1,5 @@
 /**
- * @module core/commits/pull-request-shape
+ * @module core/forges/pull-request-shape
  * What a pull request looks like to the app, whichever host it comes from, and the two pure readers both hosts share:
  * a unified diff (`parseUnifiedDiff`) and a comment's text (`plainCommentBody`).
  */

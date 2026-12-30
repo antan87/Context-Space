@@ -31,10 +31,36 @@ This is a limited support report, not the full `doctor` analysis.
 
 Code, diffs, authored documents, workspace databases (`workspace.db`) and backups,
 `contextspace-data.json` exports, local document drafts (`<brand-home>/document-drafts/`),
+dashboard widgets (`dashboard/widgets/`), dashboard connections, saved keys
+(stored unencrypted in `<brand-home>/dashboard/connections.json` with `0700`/`0600`
+OS file permissions; choose an environment-variable reference to keep keys off
+disk), approvals, and custom vendor descriptions (`<brand-home>/dashboard/`),
+cached vendor answers,
 knowledge, transcripts, attachments, raw logs, arbitrary error text, full
 configuration/environment, credentials and Workroom databases are excluded. There is
 no raw-log option. This avoids relying on a pattern scanner to recognize every
 possible secret.
+
+When you let the agents in a workspace read with a dashboard connection, they can
+query that vendor without asking each time. They never get the key and can only
+read, but what they read goes to the AI company behind them. Switch it off under
+Insights, Data connections. The dashboards of the whole app share one such switch
+for the agents of all workspaces, under Dashboards, Sources.
+
+While the app runs, it reads each allowed number on those dashboards once a day,
+also when no dashboard is open, and keeps that one number in
+`<brand-home>/dashboard/boards/`. To suggest sources it looks at file names in the
+main folder of your projects and at their Git addresses. It does this on this computer.
+An agent that helps you connect a source can ask for this about the repositories of its own workspace,
+and for the names and states of your connections. What it gets goes to the AI company behind it.
+
+When you export a dashboard as a file (`dashboard: 1`), the file holds widget
+definitions, layout, and stripped descriptions of non-built-in vendors (never keys,
+connections, approvals, or saved readings). Export refuses if a known saved or
+environment-variable key appears in a widget, and warns if a value from a
+connection field appears. Previewing or importing a dashboard file makes no
+network requests and runs no query until you connect the source and allow each
+widget.
 
 For the CLI, capture a sanitized candidate, read the entire `content` in the JSON
 preview, and use its `digest` to confirm that exact captured report:
@@ -66,7 +92,7 @@ offline mode.
 
 ## Deletion and recovery are separate
 
-Workspace deletion removes its folder (including `.contextspace/workspace.db`, `.contextspace/backups/`, and `.contextspace/archive/`) and associated worktrees. It does not erase source repositories outside the workspace, Git remotes, global chat and approval storage, vendor histories, `<brand-home>/document-drafts/`, or every copy of Workroom data. Clearing a ContextSpace chat does not delete the original assistant's history. There is no secure-erasure promise for recovery copies, OS backups or deleted filesystem blocks.
+Workspace deletion removes its folder (including `.contextspace/workspace.db`, `.contextspace/backups/`, `.contextspace/archive/`, and `dashboard/widgets/`) and associated worktrees. It does not erase source repositories outside the workspace, Git remotes, global chat and approval storage, vendor histories, `<brand-home>/document-drafts/`, `<brand-home>/dashboard/`, or every copy of Workroom data. Removing a local dashboard connection deletes its saved key from this computer, but does not revoke the key at the vendor. Clearing a ContextSpace chat does not delete the original assistant's history. There is no secure-erasure promise for recovery copies, OS backups or deleted filesystem blocks.
 
 Database-backed workspaces attempt a first verified daily SQLite backup in `.contextspace/backups/workspace-YYYY-MM-DD.db` on migration and schedule one asynchronously after committed plan/board batches, imports, or Undo—not standalone `ctxspace plan check` verification writes (keeping up to 7 backups, at most one per local calendar day—so a day with only standalone check runs may have no daily backup, and once that day's copy exists, later edits on the same day do not overwrite or refresh it). They also retain replaced databases in `.contextspace/archive/replaced/` (or `.replaced-*`), keep pre-migration archives in `.contextspace/archive/pre-db-*` so `ctxspace plan restore <archive>` restores legacy files byte-for-byte, and write portable Git snapshots to `contextspace-data.json` plus `PLAN.md` exports. Normal `contextspace-data.json` exports capture the plan (blocks, decisions, and checks), board cards, and links, and omit canvas positions, the active Now step, per-row `rev`, change history, `seen` state, drafts, and check runs. If `.contextspace/workspace.db` is missing, `ctxspace plan migrate --from-backup <name>` restores a backup from `.contextspace/backups/` (while core `restoreBackup` / `restoreBackupForApp` restore a chosen daily backup over an existing database). Settings shows the maintained Data guide and local diagnostics preview/export. Workrooms also provide encrypted room export/import. Neither is a full profile backup, and diagnostic reports cannot restore your work; keep repository code, source documents, `.contextspace/workspace.db` (or legacy authored files), and tool-owned history backed up separately.
 

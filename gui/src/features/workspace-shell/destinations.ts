@@ -40,6 +40,7 @@ export const DESTINATIONS = {
   connections: { job: 'See the connection count and configure agents, sign-in and models', home: 'Menu → Connections → Inline card', live: false },
   steps: { sectionLabel: 'Steps', job: 'See what an agent did in one turn, step by step, with the command behind each', home: 'Conversation → the line under a reply', live: true },
   pulls: { sectionLabel: 'Pull requests', job: 'See the work’s pull request beside the chat: where it is, its code with the comments at their lines, the comments and the checks', home: 'Menu → Pull requests', live: true },
+  insights: { sectionLabel: 'Insights', job: 'Connect data sources and build monitoring widgets', home: 'Menu → Insights', live: true },
 } as const satisfies Record<string, Destination>;
 
 type DestinationId = keyof typeof DESTINATIONS;
@@ -111,6 +112,6 @@ export function shownSection(pathname: string, archived: boolean): WorkspaceSect
 }
 
 /** The menu opens today's working surfaces while their final layouts are built. */
-export function workspaceMenuPath(branch: string, entry: 'chat' | 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'sessions' | 'pulls'): string {
+export function workspaceMenuPath(branch: string, entry: 'chat' | 'goal' | 'plan' | 'documents' | 'browser' | 'overview' | 'skills' | 'sessions' | 'pulls' | 'insights'): string {
   return `/workspaces/${encodeURIComponent(branch)}/${entry === 'plan' ? 'board' : entry}`;
 }

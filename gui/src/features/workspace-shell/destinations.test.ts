@@ -5,7 +5,7 @@ describe('the layout migration', () => {
   it('enables the homes delivered by the workspace menu, All work and the chat with one destination', () => {
     expect(Object.entries(DESTINATIONS).filter(([, entry]) => entry.live).map(([id]) => id)).toEqual([
       'chat', 'overview', 'goal', 'documents', 'browser', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
-      'archived', 'notifications', 'newConversation', 'steps', 'pulls',
+      'archived', 'notifications', 'newConversation', 'steps', 'pulls', 'insights',
     ]);
   });
 
@@ -26,7 +26,7 @@ describe('the layout migration', () => {
 
 describe('workspace sections', () => {
   it('name every section once', () => {
-    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'browser', 'changes', 'chat', 'documents', 'goal', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills', 'steps']);
+    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'browser', 'changes', 'chat', 'documents', 'goal', 'insights', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills', 'steps']);
     expect(SECTION_LABELS.changes).toBe('Review');
   });
 
@@ -51,6 +51,7 @@ describe('workspace sections', () => {
   it('show an archived workspace only its record, board, and documents', () => {
     // A deep link to a working section of an archived workspace lands on its overview.
     expect(visibleSection('changes', true)).toBe('overview');
+    expect(visibleSection('insights', true)).toBe('overview');
     expect(visibleSection('sessions', true)).toBe('overview');
     // An archived workspace has no chat: a link with no section opens its board, and one to the chat shows its record.
     expect(visibleSection(parseSection(undefined), true)).toBe('board');

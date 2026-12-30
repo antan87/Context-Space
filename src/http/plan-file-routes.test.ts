@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { registerPlanFileRoutes } from './plan-file-routes.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { parsePlanFile } from '../core/plan/plan-file.js';
+import { parsePlanFile } from '../shared/plan-file.js';
 
 const check = vi.hoisted(() => ({ result: { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def' }] } as unknown }));
 vi.mock('../core/workspace/verify.js', () => ({ verifyWorkspace: vi.fn(async () => check.result) }));

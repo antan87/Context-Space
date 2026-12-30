@@ -11,7 +11,7 @@ import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
 import { BOARD_EVENTS_FILE, SCREEN_EVENTS_FILE, listBoardEvents } from '../core/board/screen-events.js';
 import { changePlanFile } from '../core/plan/plan-file-store.js';
-import { setDone } from '../core/plan/plan-file.js';
+import { setDone } from '../shared/plan-file.js';
 
 vi.mock('node:fs/promises', { spy: true });
 

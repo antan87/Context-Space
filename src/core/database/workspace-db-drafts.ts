@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { assertWorkspaceActive, isArchived } from '../workspace/archive-guard.js';
-import { PlanFileError } from '../plan/plan-file.js';
+import { PlanFileError } from '../../shared/plan-file.js';
 import { loadFeatureConfig } from '../workspace/workspace.js';
 import { storeOf } from './workspace-db-app.js';
 import { draftByDigest, draftDir, fileErrorCode, finishDraft, FORMER_EXPORT, keepDraft, pendingDrafts, readDraft, statOrNull } from './workspace-db-draft-files.js';

@@ -16,9 +16,9 @@ import {
   splitKnowledgeBlocks,
   storeDirName,
 } from './base-knowledge-store.js';
-import { addBaseKnowledge, insertUnderHeading, readBaseKnowledge, searchKnowledge } from './knowledge.js';
+import { addBaseKnowledge, insertUnderHeading, readBaseKnowledge, searchKnowledge } from '../knowledge/knowledge.js';
 import { runHoldingStoreLock } from './base-knowledge-store.js';
-import { resetMigrationPasses } from '../adapters/local-storage.js';
+import { resetMigrationPasses } from './local-storage.js';
 import { acquireLock } from '../../utils/locks.js';
 import { saveFeatureConfig } from '../workspace/workspace.js';
 import { deleteWorkspace } from '../../workspaces/create.js';

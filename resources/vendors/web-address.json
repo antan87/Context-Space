@@ -1,0 +1,17 @@
+{
+  "id": "web-address",
+  "name": "Any web address",
+  "description": "Your own service, or a vendor that is not listed, if it answers with JSON",
+  "icon": "globe",
+  "addresses": [],
+  "fields": [],
+  "signIn": {
+    "kind": "bearer",
+    "label": "Key",
+    "optional": true,
+    "help": "Sent as Authorization: Bearer. Leave it empty if the address needs none."
+  },
+  "language": "path",
+  "test": "/",
+  "starters": []
+}
