@@ -7,7 +7,7 @@
 
 import { changePlanDbForApp, planDbParts, type PlanDbRead } from './plan-db-app.js';
 import { storeOf } from '../database/workspace-db-app.js';
-import { PlanFileError, addToPlan, setDone, type PlanFile } from './plan-file.js';
+import { PlanFileError, addToPlan, setDone, type PlanFile } from '../../shared/plan-file.js';
 import { changePlanFile, readPlanChecks, readPlanFile, runPlanCheck } from './plan-file-store.js';
 import type { LifecycleStep, PlanEvidence, WorkspaceLifecycle } from '../../types.js';
 

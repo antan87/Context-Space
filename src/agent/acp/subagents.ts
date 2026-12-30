@@ -384,6 +384,7 @@ export class Subagents {
       paths: [...activity.paths],
       tool: activity.kind,
       ...(activity.description ? { description: activity.description } : {}),
+      ...(activity.folder ? { folder: activity.folder } : {}),
       ...(this.host.isReplaying() ? {} : stepTimes(before, activity.status, now)),
       ...(before?.output ? { output: before.output } : {}),
       createdAt: before?.createdAt ?? now,

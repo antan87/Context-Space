@@ -20,7 +20,7 @@ export function checkpoint(title: string, fields: Partial<PlanFileCheckpoint> = 
   return { key: keyOf(title), title, done: false, steps: [], ...fields, decisions };
 }
 
-/** A plan as the app reads it; the decisions that wait are worked out the way core/plan/plan-file does. */
+/** A plan as the app reads it; the decisions that wait are worked out the way shared/plan-file does. */
 export function planFile(fields: Partial<PlanFileView> = {}): PlanFileView {
   const checkpoints = fields.checkpoints ?? [];
   const decisions = fields.decisions ?? [];

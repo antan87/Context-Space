@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { Hono } from 'hono';
 import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { setActiveStorageProvider } from '../adapters/registry.js';
-import { addToPlan } from '../plan/plan-file.js';
+import { addToPlan } from '../../shared/plan-file.js';
 import { changePlanFile, readPlanFile, setPlanNow } from '../plan/plan-file-store.js';
 import { addChatQuestionToPlan } from '../plan/plan-questions.js';
 import { mutateWorkspaceState } from '../workspace/workspace-state.js';

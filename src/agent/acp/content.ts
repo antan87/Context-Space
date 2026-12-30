@@ -15,6 +15,8 @@ export interface AcpActivity {
   paths: string[];
   /** The agent's own few words for a command (Claude's `description`). */
   description?: string;
+  /** Where a command runs, when the agent tells it beside the command (Codex's `cwd`). */
+  folder?: string;
   /** The agent went on while this command still runs. Its status is then `in_progress`, whatever the agent said. */
   background?: true;
   /** Pictures in this update, base64. They are handed on once and not kept here. */
@@ -142,6 +144,12 @@ export function extractActivityPaths(locations: unknown): string[] {
   return paths;
 }
 
+function commandFolder(kind: acp.ToolKind, rawInput: unknown): string | undefined {
+  if (kind !== 'execute' || !rawInput || typeof rawInput !== 'object') return undefined;
+  const { cwd } = rawInput as Record<string, unknown>;
+  return typeof cwd === 'string' && cwd ? cwd : undefined;
+}
+
 /** Adds a step, or what changed about one. `null` when the agent changed a step it never described. */
 export function upsertActivity(
   activities: Map<string, AcpActivity>,
@@ -159,6 +167,7 @@ export function upsertActivity(
   if (update.sessionUpdate === 'tool_call') {
     const kind = normalizeToolKind(rawKind) ?? 'other';
     const description = commandDescription(kind, rawInput);
+    const folder = commandFolder(kind, rawInput);
     const activity: AcpActivity = {
       id: rawId,
       title: typeof rawTitle === 'string' ? rawTitle : '',
@@ -166,6 +175,7 @@ export function upsertActivity(
       status: normalizeToolStatus(rawStatus) ?? 'pending',
       paths: extractActivityPaths(rawLocations),
       ...(description ? { description } : {}),
+      ...(folder ? { folder } : {}),
     };
     activities.set(rawId, activity);
     return activity;
@@ -178,6 +188,7 @@ export function upsertActivity(
   const kind = normalizeToolKind(rawKind) ?? existing?.kind ?? 'other';
   // The input arrives in pieces, so a later update can bring the description, or leave it out.
   const description = commandDescription(kind, rawInput) ?? existing?.description;
+  const folder = commandFolder(kind, rawInput) ?? existing?.folder;
   const activity: AcpActivity = {
     id: rawId,
     title: hasTitle ? (rawTitle as string) : existing!.title,
@@ -185,6 +196,7 @@ export function upsertActivity(
     status: normalizeToolStatus(rawStatus) ?? existing?.status ?? 'pending',
     paths: Array.isArray(rawLocations) ? extractActivityPaths(rawLocations) : [...(existing?.paths ?? [])],
     ...(description ? { description } : {}),
+    ...(folder ? { folder } : {}),
   };
   activities.set(rawId, activity);
   return activity;

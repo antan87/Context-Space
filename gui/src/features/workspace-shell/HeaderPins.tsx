@@ -55,7 +55,7 @@ export interface HeaderPinsProps {
   activeSection: WorkspaceSection;
   artifactCatalog?: {
     queryKey: readonly unknown[];
-    fetch: (signal?: AbortSignal) => Promise<readonly HeaderArtifactItem[]>;
+    fetch: (signal?: AbortSignal) => Promise<{ items: readonly HeaderArtifactItem[] }>;
   };
   onOpenSession: (url: string, label: string) => void;
   onOpenArtifact: (path: string, repo?: string) => void;
@@ -106,14 +106,15 @@ export function HeaderPins({
 
   const catalogQuery = useQuery({
     queryKey: artifactCatalog?.queryKey ?? ['header-pins-artifacts', workspaceId],
-    queryFn: ({ signal }) => artifactCatalog ? artifactCatalog.fetch(signal) : Promise.resolve<readonly HeaderArtifactItem[]>([]),
+    queryFn: ({ signal }) => artifactCatalog ? artifactCatalog.fetch(signal) : Promise.resolve<{ items: readonly HeaderArtifactItem[] }>({ items: [] }),
     enabled: addOpen && Boolean(artifactCatalog),
     staleTime: 60_000,
     retry: false,
   });
 
   const matchingArtifacts = useMemo(() => {
-    const items = catalogQuery.data ?? [];
+    const rawItems = catalogQuery.data?.items;
+    const items = Array.isArray(rawItems) ? rawItems : [];
     const term = filterText.trim().toLowerCase();
     const filtered = term
       ? items.filter((item) => item.title.toLowerCase().includes(term) || item.path.toLowerCase().includes(term))
@@ -122,7 +123,7 @@ export function HeaderPins({
     return [...filtered]
       .sort((a, b) => rank(a.kind) - rank(b.kind) || b.modifiedAt.localeCompare(a.modifiedAt))
       .slice(0, 12);
-  }, [catalogQuery.data, filterText]);
+  }, [catalogQuery.data?.items, filterText]);
 
   const { visiblePins, overflowPins } = useMemo(() => {
     if (pins.length === 0) return { visiblePins: [] as WorkspacePin[], overflowPins: [] as WorkspacePin[] };

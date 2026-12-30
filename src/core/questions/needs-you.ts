@@ -8,7 +8,7 @@
 import { latestInputRequest } from './attention.js';
 import { readGoalReached } from './goal-reached.js';
 import { questionTitle } from '../plan/plan-questions.js';
-import { openDecisions, type PlanFile } from '../plan/plan-file.js';
+import { openDecisions, type PlanFile } from '../../shared/plan-file.js';
 import { readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, type PlanFileChange, type PlanNow } from '../plan/plan-file-store.js';
 import { readSwitch } from '../workspace-db-switch.js';
 import type { PlanEvidence } from '../../types.js';

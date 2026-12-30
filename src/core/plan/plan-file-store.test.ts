@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { LocalStorageAdapter } from '../adapters/local-storage.js';
 import { setActiveStorageProvider } from '../adapters/registry.js';
 import { changePlan } from './plan.js';
-import { addToPlan, answerDecision, setDone } from './plan-file.js';
+import { addToPlan, answerDecision, setDone } from '../../shared/plan-file.js';
 import { changePlanFile, clearPlanNow, movePlanToFile, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow } from './plan-file-store.js';
 import { loadWorkspaceState, mutateWorkspaceState } from '../workspace/workspace-state.js';
 

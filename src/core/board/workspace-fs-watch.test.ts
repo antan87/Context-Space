@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PLAN_FILE } from '../plan/plan-file.js';
+import { PLAN_FILE } from '../../shared/plan-file.js';
 import { serverEventBus } from '../app/event-bus.js';
 import { createWorkspaceDb } from '../workspace-db/index.js';
 import { switchPath } from '../workspace-db-switch.js';

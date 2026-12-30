@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planFileFromStore } from './plan-file-convert.js';
-import { openDecisions, parsePlanFile } from './plan-file.js';
+import { openDecisions, parsePlanFile } from '../../shared/plan-file.js';
 import type { PlanDocument, PlanItem } from './plan.js';
 
 const at = '2026-10-10T09:00:00.000Z';

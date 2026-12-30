@@ -42,8 +42,11 @@ function program(words: string[]): { variables: string[]; run: string[] } {
     if (/^\w+=/.test(first)) {
       variables.push(first);
       run = run.slice(1);
+    } else if (first === '-u') {
+      variables.push(`-u ${second}`);
+      run = run.slice(2);
     } else if (['do', 'then', 'else', '{', '!', 'time', 'command', 'env', 'export', 'npx', 'bunx', 'exec', 'nohup'].includes(first)) run = run.slice(1);
-    else if (first === '-u' || first === 'timeout') run = run.slice(2);
+    else if (first === 'timeout') run = run.slice(2);
     else if (/^python3?$/.test(first) && second === '-m') run = run.slice(2);
     else return { variables, run };
   }
@@ -84,7 +87,8 @@ export function testCommand(command: string): string | undefined {
 
 const WORDS = '(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?)';
 const PYTEST = new RegExp(`^(?:=+ )?(?:\\d+ ${WORDS}(?:, )?)+ in [\\d.]+s`);
-const count = (text: string, word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(text)?.[1] ?? 0);
+/** It starts only where a number does: trying every digit of a very long one would hold up the app. */
+const count = (text: string, word: string) => Number(new RegExp(`(?<!\\d)(\\d+) ${word}`).exec(text)?.[1] ?? 0);
 
 /** How the tests came out, by the summaries their programs write; several are added up. */
 export function testCounts(output: string): TestCounts | undefined {

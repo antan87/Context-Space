@@ -5,7 +5,7 @@ import { execa } from 'execa';
 import { readWorkspaceKnowledge } from '../core/knowledge/knowledge.js';
 import { readWorkspaceFile } from '../core/workspace/storage.js';
 import { PRIMARY_HANDOFF_FILE } from '../utils/constants.js';
-import { PLAN_FILE } from '../core/plan/plan-file.js';
+import { PLAN_FILE } from '../shared/plan-file.js';
 import { loadFeatureConfig, resolveRepoInfos } from '../core/workspace/workspace.js';
 import type { WorkroomPreview } from '../shared/workrooms.js';
 import type { Feature } from '../types.js';

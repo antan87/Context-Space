@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getStorageProvider, setActiveStorageProvider } from '../adapters/registry.js';
-import { migrateWorkspace } from '../database/plan-migrate.js';
+import { migrateWorkspace } from '../migration/plan-migrate.js';
 import { closeAppDb } from '../database/workspace-db-app.js';
 import { applyBatch, openWorkspaceDb, readDbId, readRevision, type Op } from '../workspace-db/index.js';
 import { roadsForApp } from './roads-app.js';
