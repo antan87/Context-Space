@@ -105,6 +105,11 @@ test.describe('desktop app', () => {
     // The preload bridge reports the backend port the window actually loaded.
     const port = await window.evaluate(() => (window.contextspaceBridge || window.nexusBridge)?.getServerPort());
     expect(port).toBeGreaterThan(0);
+
+    // Parallel startup must not treat a superseded startup-screen navigation as an error.
+    const bootLog = readFileSync(logPath, 'utf8');
+    expect(bootLog).not.toContain('could not display startup screen');
+    expect(bootLog).not.toContain('could not display startup error');
   });
 
   test('ships the startup screen alongside the desktop app', async () => {
@@ -151,6 +156,36 @@ test.describe('desktop app', () => {
     expect(await visible()).toBe(false);
     // The menu is only hidden, so its keys still work
     expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null)).toBe(true);
+  });
+
+  // Electron 44 made the clipboard asynchronous, and nothing else here would notice a copy that never arrives.
+  test('copies a link address from the right-click menu', async () => {
+    const link = 'https://example.com/copied-from-the-menu';
+    const copied = await app.evaluate(async ({ BrowserWindow, clipboard, Menu }, linkURL) => {
+      const before = await clipboard.readText();
+      const build = Menu.buildFromTemplate;
+      let template = [];
+      // The native menu cannot be clicked from a test, so take its items instead of showing it.
+      Menu.buildFromTemplate = (items) => { template = items; return { popup() {} }; };
+      try {
+        // The link may be on the clipboard already, and then a copy that does nothing would pass.
+        await clipboard.writeText('not copied yet');
+        BrowserWindow.getAllWindows()[0].webContents.emit('context-menu', {}, { linkURL });
+        const item = template.find(({ label }) => label === 'Copy link address');
+        if (!item) throw new Error('The menu has no "Copy link address".');
+        item.click();
+        let text = '';
+        for (let tries = 0; tries < 50 && text !== linkURL; tries += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          text = await clipboard.readText();
+        }
+        return text;
+      } finally {
+        Menu.buildFromTemplate = build;
+        await clipboard.writeText(before);
+      }
+    }, link);
+    expect(copied).toBe(link);
   });
 
   test('exposes a guarded updater IPC status', async () => {

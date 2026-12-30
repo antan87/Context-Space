@@ -1,7 +1,7 @@
 {
   "name": "contextspace-desktop",
   "desktopName": "contextspace",
-  "version": "2.78.0",
+  "version": "2.79.0",
   "type": "module",
   "main": "main.js",
   "scripts": {
@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
-    "electron": "^43.10.1",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "build": {
