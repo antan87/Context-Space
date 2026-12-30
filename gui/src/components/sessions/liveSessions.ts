@@ -4,7 +4,7 @@
  * developer never has to open a workspace to learn whether something is running in it.
  */
 
-import { harnessName } from '../../components/icons/HarnessIcon.js';
+import { harnessName } from '../icons/HarnessIcon.js';
 import type { RunningTerminal } from '../../lib/requests/terminals.js';
 
 /** Output this recent counts as working. A CLI at its prompt prints nothing; one that is thinking keeps printing. */

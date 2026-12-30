@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { harnessLook } from '../../harnesses/catalogue.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { formatElapsed } from './chatWork.js';
 import { useNow } from './useNow.js';
 

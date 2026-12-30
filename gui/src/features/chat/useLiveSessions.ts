@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { liveSessions, type LiveSessions } from './liveSessions.js';
+import { liveSessions, type LiveSessions } from '../../components/sessions/liveSessions.js';
 import { useChatAttention } from './useChatAttention.js';
 import { useRunningTerminals } from '../../lib/requests/useRunningTerminals.js';
 

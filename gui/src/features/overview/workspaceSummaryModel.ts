@@ -1,7 +1,7 @@
 import { harnessLook } from '../../harnesses/catalogue.js';
 import { repoName } from '../../lib/status.js';
 import type { AISession, OpenQuestion, RepoChangeListing, WorkspaceRepoVerification, WorkspaceVerificationReport } from '../../types.js';
-import type { LiveSessions } from '../chat/liveSessions.js';
+import type { LiveSessions } from '../../components/sessions/liveSessions.js';
 import { changeLine, type PlanFileView } from '../plan/planFile.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
 import type { NewsRepo } from '../plan/whatsNew.js';

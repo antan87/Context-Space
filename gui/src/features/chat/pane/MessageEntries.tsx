@@ -4,7 +4,7 @@ import {
 } from '../../../../../src/agent/conversation-types.js';
 import type { MarkdownDocumentLinks } from '../../../components/ChatMarkdown.js';
 import { needsSurface } from '../../../design/index.js';
-import { AgentSign } from '../AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 import { ChatMessage } from '../ChatMessage.js';
 import type { MadeFile } from '../chatFiles.js';
 import type { ChatItem, TurnWork } from '../chatWork.js';

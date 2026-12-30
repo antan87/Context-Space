@@ -8,8 +8,8 @@ import { Button, Dialog, DialogPopup, DialogTitle, IconButton, Menu, MenuItem, M
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
-import { workspaceTitle } from '../overview/workspaceTitle.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
+import { workspaceTitle } from '../../lib/content/workspaceTitle.js';
 import { boardApi, contentOf, createPointer, inPeriod, inWords, nextSize, PointerContext, withPast, helpText } from './boardData.js';
 import { BoardSources } from './BoardSources.js';
 import { BoardFiles, type FileAction } from './BoardFiles.js';

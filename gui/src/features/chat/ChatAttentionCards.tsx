@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { BellRing, X } from 'lucide-react';
 import { harnessName } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../components/ui/button.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { attentionStore } from './chatAttention.js';
 import { useFloatingChat } from '../../lib/places/floatingChatStore.js';
 import { useChatVisible } from '../../lib/places/dockPlacement.js';

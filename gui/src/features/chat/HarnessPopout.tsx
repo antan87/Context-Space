@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../design/index.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 
 export interface JoinOptions {
   agent: string;

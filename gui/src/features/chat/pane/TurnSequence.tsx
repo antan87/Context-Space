@@ -1,5 +1,5 @@
 import { Button } from '../../../design/index.js';
-import { AgentSign } from '../AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 import type { RoomView } from './roomView.js';
 import type { ConversationActions } from './useConversationActions.js';
 

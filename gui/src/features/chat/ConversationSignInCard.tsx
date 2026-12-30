@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { Check, ExternalLink, LoaderCircle } from 'lucide-react';
 import type { ConversationSignIn } from '../../../../src/agent/conversation-types.js';
 import { Button } from '../../design/index.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 
 /** The page opens in the person's own browser, never inside the app: the sign-in is between them and that site. */
 function openPage(url: string): void {

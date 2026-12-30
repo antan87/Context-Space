@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '../../lib/utils.js';
-import { AgentSign } from '../chat/AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { formatIn, windowTone } from '../chat/chatLimits.js';
 import { Meter, Muted, NOT_REPORTED, Plan, StatusWord, Sub } from './parts.js';
 import { checkedText, formatShare, formatTokens, isWaiting, skillTokens, sortRows, tightestWindow, type Sort, type SortKey, type ToolRow } from './tokenUsage.js';

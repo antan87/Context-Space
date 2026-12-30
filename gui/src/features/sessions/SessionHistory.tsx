@@ -1,5 +1,5 @@
-import { SessionActivity } from './SessionActivity.js';
-import { SessionKind, mainSessionFor } from './SessionKind.js';
+import { SessionActivity } from '../../components/sessions/SessionActivity.js';
+import { SessionKind, mainSessionFor } from '../../components/sessions/SessionKind.js';
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { chatPath } from '../../lib/places/chatRoute.js';

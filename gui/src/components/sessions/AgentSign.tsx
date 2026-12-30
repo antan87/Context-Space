@@ -1,4 +1,4 @@
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import { HarnessIcon } from '../icons/HarnessIcon.js';
 import { cn } from '../../lib/utils.js';
 import { harnessLook, PLAIN_SIGN } from '../../harnesses/catalogue.js';
 
