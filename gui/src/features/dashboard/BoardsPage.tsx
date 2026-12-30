@@ -210,12 +210,12 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
   /** Names the widgets and not their numbers: the helper reads those itself, and only from connections that agents may read. */
   function withPicked(text: string) {
     const chosen = (board?.widgets ?? []).filter(({ widget }) => picked.includes(widget.id)).map(({ widget }) => `“${widget.title}” (${widget.id})`);
-    setPicked([]);
     return chosen.length ? `${text}\n\nThis is about ${chosen.join(', ')}.` : text;
   }
   function ask(text = wish.trim()) {
     if (!text) return;
     askHelper(withPicked(text));
+    setPicked([]);
     setWish('');
   }
 
@@ -403,7 +403,7 @@ export function BoardsPage({ workspaces, customTitles }: Props) {
       </div>
       {helping && (
         <HelperPanel question={question} onTaken={(key) => setQuestion((before) => (before?.key === key ? null : before))}
-          prepare={async () => boardApi.onScreen(await needBoard())} onClose={() => setHelping(false)} asksPerson={Boolean(sourceCard)} onWritten={() => setSaid(null)} withPicked={withPicked}
+          prepare={async () => boardApi.onScreen(await needBoard())} onClose={() => setHelping(false)} asksPerson={Boolean(sourceCard)} onWritten={() => { setSaid(null); setPicked([]); }} withPicked={withPicked}
           about={picked.length > 0 && <div className="flex flex-wrap gap-1.5">{pickedChips}</div>}
           workspaces={workspaces.map((workspace) => ({ id: workspace.branchName, title: titleOf(workspace) }))}
           onSendTo={(id, text) => {
