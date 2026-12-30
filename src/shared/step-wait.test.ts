@@ -33,9 +33,22 @@ describe('stepWait', () => {
   it('reads commands as the shell does', () => {
     expect(run('until [ "$(gh pr checks 1 | grep -c pending)" = 0 ]; do sleep 30; echo "still waiting"; done')?.prs).toEqual([1]);
     expect(run('gh pr checks 733 \\\n  --watch')?.prs).toEqual([733]);
+    expect(run('/bin/bash -lc "gh pr checks \\"733\\" --watch"')).toMatchObject({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
+    expect(run("bash -c 'echo hi' && echo ' gh pr checks 733 --watch'")).toBeUndefined();
+    expect(run('gh pr view 100 --json title && gh pr checks 733 --watch')).toEqual({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
+    expect(run('for x in a b; do echo $x; done; while true; do gh pr checks 733 && break; sleep 30; done')).toMatchObject({ words: 'Waiting for CI on #733', ci: true, prs: [733] });
     expect(run('echo "gh pr checks 733"; gh pr checks --watch')).toEqual({ words: 'Waiting for CI', ci: true, prs: [], currentBranch: true });
     expect(run("echo 'it is \"open'; gh pr checks 5 --watch")?.prs).toEqual([5]);
     expect(run('echo "an open quote; gh pr checks 5 --watch')).toBeUndefined();
+  });
+
+  it('recognizes gh event listen waits', () => {
+    expect(run('gh event listen --resource https://github.com/a/b/pull/747 --event com.github.pull_request.check_suite.status.changed.v1'))
+      .toEqual({ words: 'Waiting for CI on #747', ci: true, prs: [747], repo: 'a/b' });
+    expect(run('gh event listen --resource https://github.com/a/b/pull/747 --event com.github.pull_request.review.submitted.v1'))
+      .toEqual({ words: 'Waiting for pull request #747', ci: false, prs: [] });
+    expect(run('echo "gh event listen --resource https://github.com/a/b/pull/747 --event com.github.pull_request.check_suite.status.changed.v1"'))
+      .toBeUndefined();
   });
 
   it('knows a wait for the current branch from one for something it cannot read', () => {
@@ -53,8 +66,10 @@ describe('stepWait', () => {
 
   it.each([
     'gh pr checks 733',
+    'gh pr checks 733 --watch=false',
     'sleep 5; gh run view 51 --json status',
     'for i in 1 2; do curl localhost; sleep 1; done; gh pr checks 733',
+    'for f in a b; do sleep 1; echo $f; done; gh pr checks 733; for x in 1 2; do echo $x; done',
     'grep -rnE "gh run watch|gh pr checks 1 --watch" src',
     "git commit -m 'for a gh pr checks 1 --watch'",
     "cat > watch.sh <<'E'\ngh pr checks 1 --watch\nE",
@@ -89,6 +104,7 @@ describe('waitsForCi', () => {
 
   it('is true beside a server the agent left running, which can run all day', () => {
     expect(chat('working', step('npm run dev', { background: true }), step(watch))).toBe(true);
+    expect(chat('ready', step('npm run dev', { background: true }), step(watch, { background: true }))).toBe(true);
   });
 
   it('is false while another agent works too', () => {

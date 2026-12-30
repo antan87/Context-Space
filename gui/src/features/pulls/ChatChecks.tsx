@@ -16,8 +16,8 @@ export function ChatChecks({ workspaceId, pr, active, onShow }: {
     // The line it is in can be pressed as a whole, for the steps: this lies above that.
     <button type="button" aria-label={`Show pull request #${pr.number}: ${passed} of ${total} checks passed${failed ? `, ${failed} failed` : ''}`}
       onClick={() => onShow({ repo: pr.repo, number: pr.number })}
-      className="relative z-10 inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm tabular-nums underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-      {passed} of {total} passed{failed > 0 && <span className="text-destructive">{failed} failed</span>}
+      className="relative z-10 inline-flex min-h-6 shrink-0 items-center rounded-sm tabular-nums underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+      {passed} of {total} passed{failed > 0 && <><span aria-hidden="true">{' · '}</span><span className="text-destructive">{failed} failed</span></>}
     </button>
   );
 }
