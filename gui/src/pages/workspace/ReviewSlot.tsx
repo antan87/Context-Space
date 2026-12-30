@@ -3,6 +3,7 @@ import { CodeWindowSlot } from '../../features/changes/CodeWindowSlot.js';
 import { chatLayout } from '../../lib/places/chatLayout.js';
 import { useFloatingChat } from '../../lib/places/floatingChatStore.js';
 import { focusWorkspaceChat } from '../../features/chat/focusChat.js';
+import { useChatAttention } from '../../features/chat/useChatAttention.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';
 import { openBoardStep } from '../../features/workspace-shell/openRequests.js';
 import type { Feature } from '../../types.js';
@@ -22,6 +23,7 @@ export function ReviewSlot({ workspace, section, cover, placement, roomBeside, a
 }) {
   const id = workspace.branchName;
   const inTerminal = useFloatingChat().modes[id] === 'cli';
+  const chatWaiting = useChatAttention().open.find((request) => request.workspaceId === id);
   const showChat = useCallback(() => {
     if (roomBeside) chatLayout.setHidden(false);
     // Also from the Terminal view: Review's entry stays behind a new one, so Browser Back returns to the parked Review
@@ -33,6 +35,7 @@ export function ReviewSlot({ workspace, section, cover, placement, roomBeside, a
       ws={workspace}
       cover={cover}
       chatPlacement={placement}
+      chatWaiting={chatWaiting}
       onShowChat={showChat}
       showToast={showToast}
       askInCLI={ask.askAbout}

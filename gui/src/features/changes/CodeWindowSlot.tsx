@@ -107,7 +107,7 @@ function isAtPendingBackOrigin(live: WindowHistorySnapshot, pending: PendingBack
  * in the Board, a path pressed in the terminal, or the old `/changes` link): then the window loads, and afterwards it stays
  * mounted, hidden while closed, so the file and its scroll are kept.
  */
-export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo, onOpenStep, chatPlacement, onShowChat }: Pick<WindowProps, 'cover' | 'showToast' | 'askAI' | 'askInCLI' | 'returnTo' | 'onOpenStep' | 'chatPlacement' | 'onShowChat'> & { ws: Feature }) {
+export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo, onOpenStep, chatPlacement, chatWaiting, onShowChat }: Pick<WindowProps, 'cover' | 'showToast' | 'askAI' | 'askInCLI' | 'returnTo' | 'onOpenStep' | 'chatPlacement' | 'chatWaiting' | 'onShowChat'> & { ws: Feature }) {
   const workspace = ws.branchName;
   const request = useCodeWindowRequest(workspace);
   const navigate = useNavigate();
@@ -446,6 +446,7 @@ export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo
       returnTo={returnTo}
       onOpenStep={onOpenStep}
       chatPlacement={chatPlacement}
+      chatWaiting={chatWaiting}
       onShowChat={onShowChat}
       onClose={close}
     />

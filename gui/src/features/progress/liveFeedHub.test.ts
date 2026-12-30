@@ -9,7 +9,7 @@ import { roadsKey } from '../../lib/requests/roadsKey.js';
 import { planDraftsKey } from '../plan/planDrafts.js';
 import { planFileKey } from '../plan/planFile.js';
 import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';
-import { EMPTY_FEED, REFRESH_DELAY_MS, createLiveFeedHub, type FeedState } from './liveFeedHub.js';
+import { EMPTY_FEED, REFRESH_DELAY_MS, createLiveFeedHub, registerLiveFeedReaction, type FeedState } from './liveFeedHub.js';
 import type { ScreenFeedOptions } from './screenFeed.js';
 
 const next = (id: string): ScreenEvent => ({ id, timestamp: '2026-10-23T10:00:00.000Z', harness: 'claude', event: 'next', payload: { title: id, reason: 'r' } });
@@ -273,5 +273,28 @@ describe('liveFeedHub', () => {
     unsubObserver();
     stop();
     realClient.clear();
+  });
+
+  it('invokes registered reactions and stops calling them after unregistering', () => {
+    const events: string[] = [];
+    const unregister = registerLiveFeedReaction({
+      onBoard: (ws) => events.push(`board:${ws}`),
+      onConnected: (ws) => events.push(`connected:${ws}`),
+    });
+    try {
+      listen();
+      fake.status(true);
+      fake.live({ type: 'board', timestamp: '2026-10-23T10:00:00.000Z', revision: 1 });
+      vi.advanceTimersByTime(REFRESH_DELAY_MS);
+      expect(events).toEqual(['connected:demo', 'board:demo']);
+    } finally {
+      unregister();
+    }
+    events.length = 0;
+    fake.status(false);
+    fake.status(true);
+    fake.live({ type: 'board', timestamp: '2026-10-23T10:00:01.000Z', revision: 2 });
+    vi.advanceTimersByTime(REFRESH_DELAY_MS);
+    expect(events).toEqual([]);
   });
 });

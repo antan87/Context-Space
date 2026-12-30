@@ -2,10 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AtSign, ChevronDown, FileCode, FileText, Film, Globe, Pin, Plus, X } from 'lucide-react';
 import { Button, IconButton, Input, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
-import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import { extractServiceUrls, normalizeAddressInput } from '../../lib/places/browserUrl.js';
-import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { useWorkspaceServices } from '../services/serviceRequests.js';
 import type { WorkspaceSection } from './destinations.js';
 import {
@@ -44,9 +42,21 @@ function PinKindIcon({ pin, running }: { pin: WorkspacePin; running: boolean }) 
   return <FileText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
+export interface HeaderArtifactItem {
+  path: string;
+  name: string;
+  title: string;
+  kind: string;
+  modifiedAt: string;
+}
+
 export interface HeaderPinsProps {
   workspaceId: string;
   activeSection: WorkspaceSection;
+  artifactCatalog?: {
+    queryKey: readonly unknown[];
+    fetch: (signal?: AbortSignal) => Promise<{ items: readonly HeaderArtifactItem[] }>;
+  };
   onOpenSession: (url: string, label: string) => void;
   onOpenArtifact: (path: string, repo?: string) => void;
   onCiteInChat: (citation: string) => void;
@@ -59,6 +69,7 @@ export interface HeaderPinsProps {
 export function HeaderPins({
   workspaceId,
   activeSection,
+  artifactCatalog,
   onOpenSession,
   onOpenArtifact,
   onCiteInChat,
@@ -94,17 +105,16 @@ export function HeaderPins({
   );
 
   const catalogQuery = useQuery({
-    queryKey: documentCatalogKey(workspaceId),
-    queryFn: async ({ signal }) => cleanDocumentCatalog(
-      await apiFetch<unknown>(`/api/workspace/${encodeURIComponent(workspaceId)}/documents/catalog`, { signal }),
-    ),
-    enabled: addOpen,
+    queryKey: artifactCatalog?.queryKey ?? ['header-pins-artifacts', workspaceId],
+    queryFn: ({ signal }) => artifactCatalog ? artifactCatalog.fetch(signal) : Promise.resolve<{ items: readonly HeaderArtifactItem[] }>({ items: [] }),
+    enabled: addOpen && Boolean(artifactCatalog),
     staleTime: 60_000,
     retry: false,
   });
 
   const matchingArtifacts = useMemo(() => {
-    const items = catalogQuery.data?.items ?? [];
+    const rawItems = catalogQuery.data?.items;
+    const items = Array.isArray(rawItems) ? rawItems : [];
     const term = filterText.trim().toLowerCase();
     const filtered = term
       ? items.filter((item) => item.title.toLowerCase().includes(term) || item.path.toLowerCase().includes(term))

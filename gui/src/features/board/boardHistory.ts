@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../../lib/api/client.js';
+import { registerLiveFeedReaction } from '../progress/liveFeedHub.js';
 import { progressFactsKey } from '../progress/progressRequests.js';
 import { planFileKey } from '../plan/planFile.js';
 import { newsKey } from '../plan/whatsNew.js';
@@ -45,6 +46,24 @@ export function finishedAreaOf(areas: Array<Pick<BoardArea, 'id' | 'checkpointKe
 
 export const boardHistoryKey = (workspace: string) => ['board-history', workspace] as const;
 const historyUrl = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/board/history`;
+
+function refreshBoardHistory(workspace: string, queryClient: QueryClient): void {
+  const queryKey = boardHistoryKey(workspace);
+  const state = queryClient.getQueryState(queryKey);
+  if (state?.fetchStatus === 'fetching' && state.data === undefined) {
+    // Invalidation alone reuses a cold fetch, even if its snapshot predates this event.
+    void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+  } else {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}
+
+registerLiveFeedReaction({
+  isDatabase: (workspace, queryClient) => queryClient.getQueryData<BoardHistory>(boardHistoryKey(workspace))?.store === 'database',
+  onBoard: refreshBoardHistory,
+  onPlan: refreshBoardHistory,
+  onDatabaseReconnect: refreshBoardHistory,
+});
 
 export function useBoardHistory(workspace: string, { enabled }: { enabled: boolean }) {
   return useQuery({
