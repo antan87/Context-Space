@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { FolderOpen, GitBranch, Plus, Search } from 'lucide-react';
 import type { RepoInfo } from '../types.js';
 import { Button, Input, Popover, PopoverTrigger, PopoverPopup } from '../design/index.js';
-import { desktopFolderPicker } from '../features/setup/setupApi.js';
+import { desktopFolderPicker } from '../lib/requests/setupApi.js';
 
 /** The content inside the AddRepo popover menu. */
 export function AddRepoPopupContent({

@@ -1,7 +1,7 @@
 import { useOpenChatFacts } from './attentionRequests.js';
 import type { Feature, ProgressFacts } from '../../types.js';
 import { threadSummary, type ThreadSummary } from './chatThreads.js';
-import { useFloatingChat } from './floatingChatStore.js';
+import { useFloatingChat } from '../../lib/places/floatingChatStore.js';
 import { useChatAttention } from './useChatAttention.js';
 
 /**

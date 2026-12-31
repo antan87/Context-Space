@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { loadWhenShown } from '../../lib/loadWhenShown.js';
-import { isAllWorkPath } from '../../app/allWorkPath.js';
+import { isAllWorkPath } from '../../lib/places/allWorkPath.js';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
+import { goToWorkspace, parseWorkspacePath } from '../../lib/places/chatRoute.js';
 import { oldAddressToday } from '../workspace-shell/destinations.js';
 import { acceptCodeWindowRequest, codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {
@@ -107,7 +107,7 @@ function isAtPendingBackOrigin(live: WindowHistorySnapshot, pending: PendingBack
  * in the Board, a path pressed in the terminal, or the old `/changes` link): then the window loads, and afterwards it stays
  * mounted, hidden while closed, so the file and its scroll are kept.
  */
-export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo, onOpenStep, chatPlacement, onShowChat }: Pick<WindowProps, 'cover' | 'showToast' | 'askAI' | 'askInCLI' | 'returnTo' | 'onOpenStep' | 'chatPlacement' | 'onShowChat'> & { ws: Feature }) {
+export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo, onOpenStep, chatPlacement, chatWaiting, onShowChat }: Pick<WindowProps, 'cover' | 'showToast' | 'askAI' | 'askInCLI' | 'returnTo' | 'onOpenStep' | 'chatPlacement' | 'chatWaiting' | 'onShowChat'> & { ws: Feature }) {
   const workspace = ws.branchName;
   const request = useCodeWindowRequest(workspace);
   const navigate = useNavigate();
@@ -446,6 +446,7 @@ export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo
       returnTo={returnTo}
       onOpenStep={onOpenStep}
       chatPlacement={chatPlacement}
+      chatWaiting={chatWaiting}
       onShowChat={onShowChat}
       onClose={close}
     />

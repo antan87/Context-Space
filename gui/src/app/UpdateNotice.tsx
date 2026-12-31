@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { BRAND_NAME } from '../brand.js';
+import { BRAND_NAME } from '../lib/brand.js';
 import { Popover, PopoverPopup, PopoverTrigger } from '../components/ui/popover.js';
 import { cn } from '../lib/utils.js';
 import type { UpdateActiveWork } from './useAppUpdate.js';

@@ -3,6 +3,7 @@ import { Search } from 'lucide-react';
 
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { Input } from '../../components/ui/input.js';
+import { dayText } from '../../lib/time.js';
 import { cn } from '../../lib/utils.js';
 import { entryKey } from './knowledgeIndex.js';
 import { matchesKnowledge, parseKnowledge, readableTitle, type KnowledgeKind } from './knowledgeEntries.js';
@@ -95,7 +96,7 @@ export function KnowledgeView({ markdown, focus }: {
               <article data-marked={marked === entryKey(entry) ? 'true' : undefined} className={cn('rounded-lg border bg-card px-3.5 py-3 transition-colors', marked === entryKey(entry) ? 'border-ring ring-2 ring-ring/50' : 'border-border')}>
                 <div className="flex items-center gap-2">
                   <span className="state-chip" data-tone={KIND_TONE[entry.kind]}>{KIND_LABEL[entry.kind]}</span>
-                  {entry.date && <time dateTime={entry.date} className="text-[11px] text-muted-foreground">{entry.date}</time>}
+                  {entry.date && <time dateTime={entry.date} className="text-[11px] text-muted-foreground">{dayText(entry.date, { year: true, utc: true }) || entry.date}</time>}
                 </div>
                 <h3 className="mt-1.5 text-sm font-semibold text-foreground">{readableTitle(entry.title)}</h3>
                 {entry.text && <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{entry.text}</p>}

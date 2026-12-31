@@ -4,8 +4,8 @@ import { hasReset, limitAttention } from '../../../../src/agent/usage-limits.js'
 import type { GlobalSkill, GlobalSkillsReport } from '../../../../src/shared/global-skills.js';
 import { allTokens, cacheShare, type TokenTotals, type TokenUsage, type TokenUsageReport, type UsageRange } from '../../../../src/shared/token-usage.js';
 import { HARNESSES_IN_ORDER, type HarnessId } from '../../harnesses/catalogue.js';
-import { agoText } from '../plan/whatsNew.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
+import { agoText, clockText, dayText, weekdayText } from '../../lib/time.js';
 
 export const RANGE_NAMES: Record<UsageRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
 
@@ -92,7 +92,7 @@ export function toolStatus(row: ToolRow, now: number, checking: boolean): { word
 /** "2 minutes ago": when the tool last told its limits. Null when it never did. */
 export const checkedText = ({ account }: ToolRow, now: number) => {
   const at = account?.limits?.reportedAt ?? account?.checkedAt;
-  return at === undefined ? null : agoText(new Date(at).toISOString(), new Date(now));
+  return at === undefined ? null : agoText(at, now);
 };
 
 export const skillTokens = (skills: readonly GlobalSkill[], measure: 'indexTokens' | 'fullTokens') => skills.reduce((sum, skill) => sum + skill[measure], 0);
@@ -167,10 +167,10 @@ export function bucketName(bucket: { start: number; end: number }, range: UsageR
   if (range === '24h') {
     const hour = new Date(start);
     hour.setMinutes(0, 0, 0);
-    const time = hour.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    return long ? `${start.toLocaleDateString(undefined, { weekday: 'short' })} ${time}` : time;
+    const time = clockText(hour);
+    return long ? `${weekdayText(start)} ${time}` : time;
   }
-  return start.toLocaleDateString(undefined, { ...(long ? { weekday: 'short' as const } : {}), month: 'short', day: 'numeric' });
+  return dayText(start, long ? { weekday: 'short' } : {});
 }
 
 export { allTokens };

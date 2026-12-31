@@ -1,11 +1,12 @@
 import { harnessLook } from '../../harnesses/catalogue.js';
 import { repoName } from '../../lib/status.js';
 import type { AISession, OpenQuestion, RepoChangeListing, WorkspaceRepoVerification, WorkspaceVerificationReport } from '../../types.js';
-import type { LiveSessions } from '../chat/liveSessions.js';
+import type { LiveSessions } from '../../components/sessions/liveSessions.js';
 import { changeLine, type PlanFileView } from '../plan/planFile.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
 import type { NewsRepo } from '../plan/whatsNew.js';
 import { workspaceHappening, workspaceStatusLine } from './workspaceCards.js';
+import { clockText, dateTimeText } from '../../lib/time.js';
 
 export type SummarySource<T> = { state: 'ready'; data: T } | { state: 'loading' } | { state: 'error' };
 type RepoProof = WorkspaceVerificationReport['repos'][number] & Partial<Pick<WorkspaceRepoVerification, 'freshness' | 'freshnessReason'>>;
@@ -42,14 +43,10 @@ export interface SummaryInput {
 const dataOf = <T>(source: SummarySource<T>) => source.state === 'ready' ? source.data : undefined;
 const newestFirst = (left: string, right: string) => (Date.parse(right) || 0) - (Date.parse(left) || 0);
 
-const activityDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
-const activityTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-
 export function summaryTime(at: string, timeOnly = false) {
   const instant = Date.parse(at);
   if (!Number.isFinite(instant) || instant <= 0) return '';
-  const time = activityTime.format(instant);
-  return timeOnly ? time : `${activityDate.format(instant)}, ${time}`;
+  return timeOnly ? clockText(instant) : dateTimeText(instant);
 }
 
 export function summarySource<T>(query: {

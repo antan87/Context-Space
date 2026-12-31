@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { isChatToggleKey } from '../../app/chatToggleKey.js';
-import { chatLayout } from '../../features/chat/chatLayout.js';
+import { isChatToggleKey } from '../../lib/keys/chatToggleKey.js';
+import { chatLayout } from '../../lib/places/chatLayout.js';
 import type { WorkspaceSection } from '../../features/workspace-shell/destinations.js';
 
 /**

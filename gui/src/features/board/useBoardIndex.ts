@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { isTypingTarget } from '../../app/typingTarget.js';
+import { isTypingTarget } from '../../lib/keys/typingTarget.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import type { BoardArea } from './areas/types.js';
 import {

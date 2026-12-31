@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { Card, Skeleton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature, WorkspaceStatus } from '../../types.js';
-import { chatPath } from '../chat/chatRoute.js';
-import type { LiveSessions } from '../chat/liveSessions.js';
+import { chatPath } from '../../lib/places/chatRoute.js';
+import type { LiveSessions } from '../../components/sessions/liveSessions.js';
 import { usePlanFile } from '../plan/planFile.js';
 import { workspaceBackLabel, type WorkspacePlaces, workspaceSwitchPath } from '../workspace-shell/workspacePlaces.js';
 import {

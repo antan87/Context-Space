@@ -284,7 +284,7 @@ test('an AI waiting in the chat is a plain Waiting for you: no questions row and
   // Owner, 19 Dec: "Can we remove them from overview"
   await expect(left(page).getByText(/questions? waiting for you/)).toHaveCount(0);
   await expect(summary(page).getByText(questionText, { exact: false })).toHaveCount(0);
-  await expect(activity(page).getByText(/Claude chat · waiting for your answer · asked \d\d:\d\d/)).toBeVisible();
+  await expect(activity(page).getByText(/Claude chat · waiting for your answer · asked \d{1,2}:\d\d/)).toBeVisible();
   await expect(summary(page).getByText('plan done, 2 things left below')).toBeVisible();
   await activity(page).getByRole('button', { name: 'Open chat', exact: true }).click();
   await expect(page).toHaveURL(/\/chat$/);

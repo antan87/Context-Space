@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
 import { Check, ChevronRight } from 'lucide-react';
 import { Skeleton } from '../../design/index.js';
-import { whenText, whoName } from '../plan/planView.js';
+import { whoName } from '../plan/planView.js';
 import { summarizeNeeds, type useNeedsYou } from './needsYou.js';
+import { agoText } from '../../lib/time.js';
 
 /*
  * Home no longer lists every open question with an answer box (owner, 18 Dec: "i hate the questions on the
@@ -46,7 +47,7 @@ export function FinishedLatelyOverview({ query, titles }: {
                   <span className="font-medium text-foreground">{whoName(entry.by)}</span> {CLOSE_WORDS[entry.action] ?? entry.action} &ldquo;{entry.title}&rdquo;
                   {entry.note && <span className="text-muted-foreground">: {entry.note}</span>}
                   <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {title(entry.workspaceId)}{whenText(entry.at) ? ` · ${whenText(entry.at)}` : ''}
+                    {title(entry.workspaceId)}{agoText(entry.at) ? ` · ${agoText(entry.at)}` : ''}
                   </span>
                 </span>
                 <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />

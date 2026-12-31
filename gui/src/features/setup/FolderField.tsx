@@ -3,7 +3,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Spinner } from '../../components/ui/spinner.js';
 import { cn } from '../../lib/utils.js';
-import { desktopFolderPicker, type FolderCheck } from './setupApi.js';
+import { desktopFolderPicker, type FolderCheck } from '../../lib/requests/setupApi.js';
 
 interface FolderFieldProps {
   id: string;

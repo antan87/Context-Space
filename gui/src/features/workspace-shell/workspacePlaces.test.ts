@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   boardPlaceOf, boardPlacePath, readWorkspacePlaces, recordWorkspacePlace, WORKSPACE_PLACE_LIMIT,
   workspaceBackLabel, workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces,
 } from './workspacePlaces.js';
+import { setTimeFormat } from '../../lib/time.js';
 
 const alpha = { branchName: 'feat/alpha' };
 const beta = { branchName: 'beta' };
 const empty: WorkspacePlaces = new Map();
+
+beforeAll(() => setTimeFormat({ clock: '24', date: 'dmy' }));
+afterAll(() => setTimeFormat({ clock: 'auto', date: 'auto' }));
 
 describe('workspace places', () => {
   it('records and reloads a separate address and time for each workspace', () => {

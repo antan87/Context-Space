@@ -84,6 +84,8 @@ npm link
 
 After linking, the `ctxspace` (and aliases `contextspace`, `cs`, `nexusflow`) commands are available system-wide.
 
+On a Mac you need macOS 13.5 or newer: Node 24 does not support older versions.
+
 ## 🚀 Quick Start
 
 ### Desktop (recommended)

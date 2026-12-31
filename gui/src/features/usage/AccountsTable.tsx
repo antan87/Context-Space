@@ -1,10 +1,11 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '../../lib/utils.js';
-import { AgentSign } from '../chat/AgentSign.js';
-import { formatIn, windowTone } from '../chat/chatLimits.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
+import { windowTone } from '../chat/chatLimits.js';
 import { Meter, Muted, NOT_REPORTED, Plan, StatusWord, Sub } from './parts.js';
 import { checkedText, formatShare, formatTokens, isWaiting, skillTokens, sortRows, tightestWindow, type Sort, type SortKey, type ToolRow } from './tokenUsage.js';
+import { formatIn } from '../../lib/time.js';
 
 const COLUMNS: readonly { key: SortKey; name: string; right?: boolean }[] = [
   { key: 'name', name: 'AI tool' }, { key: 'plan', name: 'Plan' }, { key: 'limit', name: 'Fullest limit' },

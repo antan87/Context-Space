@@ -1,4 +1,4 @@
-import { whenText } from '../plan/planView.js';
+import { agoText } from '../../lib/time.js';
 
 export const GO_TO_FILE_COMMAND = {
   id: 'contextspace.goToFile',
@@ -430,7 +430,7 @@ export function recordRecentFile(
 
 export function formatFactLine(
   fact: GoToFileFact | undefined,
-  formatWhen: (at: string) => string = whenText,
+  formatWhen: (at: string) => string = agoText,
 ): string {
   if (!fact) return '';
   const parts: string[] = [];

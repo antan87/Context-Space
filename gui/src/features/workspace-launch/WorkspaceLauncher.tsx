@@ -46,6 +46,7 @@ import { useConfig } from '../../lib/api/config.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import type { AISession, WorkspaceLaunchIcon, WorkspaceLaunchTarget } from '../../types.js';
+import { fullTimeText } from '../../lib/time.js';
 
 const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -183,7 +184,7 @@ function RecentSessionButton({
           {direct
             ? `Open this existing task in ${appName}`
             : 'Resume in Claude Code, then type /desktop'}
-          {' · '}{new Date(session.updatedAt).toLocaleString()}
+          {' · '}{fullTimeText(session.updatedAt)}
         </span>
       </span>
     </button>

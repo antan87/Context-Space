@@ -29,7 +29,7 @@ import {
 import { useAgents } from './agentRequests.js';
 import { useHarnesses } from '../../lib/api/tools.js';
 import { useRefreshWorkspace } from '../../lib/api/workspaces.js';
-import { CONFIG_DIR } from '../../brand.js';
+import { CONFIG_DIR } from '../../lib/brand.js';
 import { repoName } from '../../lib/status.js';
 import type { Feature, SkillItem } from '../../types.js';
 import { AddToLibraryButton, BuiltInSkills } from './BuiltInSkills.js';

@@ -21,7 +21,7 @@ import type { PlanFileChange, PlanItemKind, PlanNow } from './plan-file-store.js
 import { readAppDb, writeAppDb } from '../database/workspace-db-app.js';
 import { publishExports } from '../database/workspace-db-exports.js';
 import { WorkspaceMovedError } from '../workspace-db-switch.js';
-import { runDbWrite, type DbBatchOptions } from '../database/workspace-db-write.js';
+import { runBatchWithCapture, runDbWrite, type BatchCaptureHandler, type DbBatchOptions } from '../database/workspace-db-write.js';
 import {
   WorkspaceDbError, exportPlan, getRevision, parseDetail, readDbId, readHeld, readRequestReplay,
   type BatchResult, type Issue, type Op, type WorkspaceDb,
@@ -161,6 +161,11 @@ function withRevs<T extends { key: string }>(item: T, revs: Map<string, number>)
 }
 
 /** Everything the Plan tab shows, from the database: the shape of `planFileForApp`, plus ids, revs and the poll token. */
+const PLAN_BATCH_CAPTURE: BatchCaptureHandler<PlanFileView> = {
+  capture: (snapshot) => readPlanView(snapshot),
+  worker: { module: 'plan/plan-db-app.js', exportName: 'readPlanView' },
+};
+
 export function readPlanView(view: WorkspaceDb): PlanFileView {
   const read = readPlanDb(view);
   const base = planViewOf({ text: read.text, plan: read.plan, source: 'file' }, checksOf(view, read.plan), planChangesOf(view, 15), nowOf(view, read.plan));
@@ -403,9 +408,7 @@ export async function changePlanDbForApp(root: string, change: PlanFileAppChange
         if (replay) return { message, ...replay };
       }
       const write = async (ops: Op[], guards: { dbId: string; ifRevision: number; strictRevision?: boolean }) => {
-        const { result, plan } = await runDbWrite(root, {
-          type: 'plan-batch', ops, options: { ...guards, by, requestId, requestSource },
-        });
+        const { result, view: plan } = await runBatchWithCapture(root, ops, { ...guards, by, requestId, requestSource }, PLAN_BATCH_CAPTURE);
         if (!result.ok) throw refusalOf(result, personWords);
         return { message, key: result.newIds.at(-1), plan, requestId };
       };

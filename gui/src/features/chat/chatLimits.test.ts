@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSnapshot, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
-import {
-  describeWindow, formatIn, formatReset, handoverOptions, limitAnnouncement, limitedIds, memoryNotice, memoryShare, memoryTone,
-  recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageHeadline, usageLine, windowTone,
-} from './chatLimits.js';
+import { describeWindow, formatReset, handoverOptions, limitAnnouncement, limitedIds, memoryNotice, memoryShare, memoryTone, recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageHeadline, usageLine, windowTone } from './chatLimits.js';
+import { formatIn } from '../../lib/time.js';
 
 const now = new Date(2026, 11, 18, 10, 0).getTime();
 const at = (days: number, hour: number) => new Date(2026, 11, 18 + days, hour, 0).getTime();
-const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { timeStyle: 'short' });
 const limits = (fiveHour: number, status: ConversationLimits['status'] = 'ok'): ConversationLimits => ({
   status, resetsAt: at(0, 15), windows: [
     { label: 'Five-hour limit', usedPercent: fiveHour, resetsAt: at(0, 15), status },

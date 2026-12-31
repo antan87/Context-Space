@@ -10,7 +10,6 @@ import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { IconButton, Spinner } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { useDiffTokens } from './useDiffTokens.js';
-import { whenText } from '../plan/planView.js';
 import {
   hostLabel, askAboutText, countChecks, mergeStateFor, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
@@ -21,6 +20,7 @@ import { pullRequestRequests, usePullRequestRequest, type OpenRequest, type Pull
 import { resolvePullRequestTarget } from './pullRequestLinks.js';
 import { pullRequestNewsSeen } from './commentNews.js';
 import type { PullRequestTab } from '../../../../src/shared/screen.js';
+import { agoText } from '../../lib/time.js';
 /** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
 type Spot = { line: number; side: 'LEFT' | 'RIGHT' } | null;
 type GoTo = (path: string, spot: Spot) => void;
@@ -335,7 +335,7 @@ function Status({ merge, pr, counts, open, canMerge }: { merge: ReturnType<typeo
   if (pr.state === 'MERGED') {
     return (
       <div className={box} data-testid="pull-request-status">
-        <span className="inline-flex items-center gap-1.5" title={`Merged ${whenText(pr.mergedAt ?? undefined)}`}><GitMerge className="size-4 text-primary" aria-hidden="true" /><span className="sr-only">Merged </span>{whenText(pr.mergedAt ?? undefined) || 'merged'}</span>
+        <span className="inline-flex items-center gap-1.5" title={`Merged ${agoText(pr.mergedAt ?? undefined)}`}><GitMerge className="size-4 text-primary" aria-hidden="true" /><span className="sr-only">Merged </span>{agoText(pr.mergedAt ?? undefined) || 'merged'}</span>
         {mergeProblem && <span role="alert" className="min-w-0 flex-1 text-xs text-destructive">{mergeProblem}</span>}
       </div>
     );
@@ -569,7 +569,7 @@ function Comment({ comment, lead, extra, action }: { comment: PullRequestThread[
     <div className="space-y-1">
       <div className="flex items-center gap-1.5">
         {lead}
-        <p className="min-w-0 flex-1 text-xs text-muted-foreground"><b className="font-medium text-foreground">{comment.author}</b> · {whenText(comment.at)}{extra}</p>
+        <p className="min-w-0 flex-1 text-xs text-muted-foreground"><b className="font-medium text-foreground">{comment.author}</b> · {agoText(comment.at)}{extra}</p>
         {long && <IconButton aria-expanded={all} label={all ? 'Show less of this comment' : 'Show all of this comment'} icon={all ? <ChevronUp /> : <ChevronDown />} onClick={() => setAll(!all)} />}
         {action}
       </div>
@@ -626,7 +626,7 @@ function Comments({ pr, onGoTo, onAsk, highlightedCommentUrl, scrollSeq }: { pr:
             data-highlighted={highlighted ? 'true' : undefined}
             open={highlighted || i === 0}
           >
-            <summary className="min-h-6 cursor-pointer text-xs text-muted-foreground"><b className="font-medium text-foreground">{r.author}</b> · {whenText(r.at)}{r.state === 'changes_requested' ? ' · asked for changes' : r.state === 'approved' ? ' · approved' : ''}</summary>
+            <summary className="min-h-6 cursor-pointer text-xs text-muted-foreground"><b className="font-medium text-foreground">{r.author}</b> · {agoText(r.at)}{r.state === 'changes_requested' ? ' · asked for changes' : r.state === 'approved' ? ' · approved' : ''}</summary>
             <div className="mt-2"><ChatMarkdown content={r.body} compact localImagesOnly /></div>
           </details>
         );

@@ -4,11 +4,11 @@ import { Link } from 'react-router-dom';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import type { WorkspaceAgentMessage, WorkspaceAgentMessagesResponse } from '../../../../src/shared/goal.js';
 import { Button } from '../../design/index.js';
-import { chatPath } from '../chat/chatRoute.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { chatPath } from '../../lib/places/chatRoute.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { conversationPath } from '../chat/useConversationView.js';
-import { whenText } from '../plan/planView.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
+import { agoText, fullTimeText } from '../../lib/time.js';
 
 const PREVIEW = 240;
 const LATEST = 4;
@@ -25,7 +25,7 @@ function Message({ workspace, item }: { workspace: string; item: WorkspaceAgentM
         {item.status === 'waiting' && <span className="text-xs font-medium text-state-needs">Waits for you in chat</span>}
         {item.status === 'denied' && <span className="text-xs text-muted-foreground">Denied</span>}
         {item.status === 'cancelled' && <span className="text-xs text-muted-foreground">Cancelled</span>}
-        {at && <time dateTime={at} title={new Date(at).toLocaleString()} className="ml-auto text-xs text-muted-foreground">{whenText(at)}</time>}
+        {at && <time dateTime={at} title={fullTimeText(at)} className="ml-auto text-xs text-muted-foreground">{agoText(at)}</time>}
       </div>
       <p className="whitespace-pre-wrap leading-relaxed">{long && !expanded ? item.text.slice(0, PREVIEW).trimEnd() + '…' : item.text}</p>
       <div className="flex items-center gap-3 text-xs">

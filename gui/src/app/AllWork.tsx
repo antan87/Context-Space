@@ -2,26 +2,26 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, Check, Ellipsis, MessageSquare, Pin, RefreshCw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { ALL_WORK_PATH } from './allWorkPath.js';
+import { ALL_WORK_PATH } from '../lib/places/allWorkPath.js';
 import { Button, ContextRing, IconButton, Input, Menu, MenuItem, MenuPopup, MenuTrigger, Textarea, Tooltip, TooltipPopup, TooltipTrigger } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { cn } from '../lib/utils.js';
-import { GITHUB_REPO_URL } from '../brand.js';
+import { GITHUB_REPO_URL } from '../lib/brand.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { usePlanFile } from '../features/plan/planFile.js';
 import { focusOf } from '../features/plan/focus.js';
 import { workspaceHappening, workspaceRecency, workspaceStatusLine } from '../features/overview/workspaceCards.js';
-import { workspaceTitle } from '../features/overview/workspaceTitle.js';
-import { useFloatingChat } from '../features/chat/floatingChatStore.js';
+import { workspaceTitle } from '../lib/content/workspaceTitle.js';
+import { useFloatingChat } from '../lib/places/floatingChatStore.js';
 import type { ThreadSummary } from '../features/chat/chatThreads.js';
 import { useChatThreads } from '../features/chat/useChatThreads.js';
-import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
+import { useRunningTerminals } from '../lib/requests/useRunningTerminals.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
-import type { LiveSessions } from '../features/chat/liveSessions.js';
-import { LiveDot } from '../features/chat/LiveMarker.js';
+import type { LiveSessions } from '../components/sessions/liveSessions.js';
+import { LiveDot } from '../components/sessions/LiveMarker.js';
 import { cycleKeysLabel, isApplePlatform, sessionModifierName } from '../features/workspace-shell/sessionShortcuts.js';
 import { sessionToFocusAfterClose } from '../features/workspace-shell/sessionFocus.js';
-import { parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { parseWorkspacePath } from '../lib/places/chatRoute.js';
 import { workspaceSwitchPath, type WorkspacePlace } from '../features/workspace-shell/workspacePlaces.js';
 import type { Feature } from '../types.js';
 import { COLOR_THEMES, useTheme } from './ThemeProvider.js';
@@ -229,7 +229,7 @@ export function AllWork({
                 <MenuTrigger render={<IconButton label="Global menu" icon={<Ellipsis />} />} />
                 <MenuPopup align="end" className="w-48">
                   {[
-                    ['Home', '/overview'], ['Projects', '/projects'], ['Workrooms', '/workrooms'],
+                    ['Home', '/overview'], ['Dashboards', '/dashboards'], ['Projects', '/projects'], ['Workrooms', '/workrooms'],
                     ['Skills & agents', '/skills'], ['Agents', '/agents'], ['Settings', '/settings'], ['Guide', '/guide'],
                   ].map(([label, path]) => <MenuItem key={path} render={<Link to={path!} onClick={event => {
                     if (event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) onGlobalNavigate();

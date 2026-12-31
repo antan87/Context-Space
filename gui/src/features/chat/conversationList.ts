@@ -4,7 +4,7 @@ import { waitingKey } from '../../app/waitingWork.js';
 import { isEventBusConnected } from '../../lib/api/eventBus.js';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 import { postConversationAction } from './conversationAction.js';
 import { conversationPath } from './useConversationView.js';
 import type { ConversationListItem } from '../../../../src/agent/conversation-summary.js';

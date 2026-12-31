@@ -476,6 +476,7 @@ const ROW_SURFACE_SPECS = [
   'e2e/board-incoming.spec.ts',
   'e2e/coherent-artifacts.spec.ts',
   'e2e/documents-page.spec.ts',
+  'e2e/dashboards.spec.ts',
   'e2e/accessibility.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
@@ -543,8 +544,8 @@ const FOLDER_ROWS = [
     safety: 'Independent reader drawer, fullscreen/docked views, Knowledge view, and line-notes integration; verified by all specs opening the Board Reader.',
   },
   {
-    folder: 'src/features/board/ReaderPage',
-    path: 'gui/src/features/board/ReaderPage.tsx',
+    folder: 'src/features/documents/ReaderPage',
+    path: 'gui/src/features/documents/ReaderPage.tsx',
     bareNames: ['ReaderPage', 'ReaderPage.tsx'],
     specs: [
       'e2e/board-reader.spec.ts',
@@ -902,8 +903,8 @@ const FOLDER_ROWS = [
     folder: 'src/design/Pill',
     path: 'gui/src/design/Pill.tsx',
     bareNames: ['Pill', 'Pill.tsx'],
-    specs: DESIGN_PIECE_SPECS,
-    safety: 'A state in a word, used for pull request states and shown on the design page.',
+    specs: [...DESIGN_PIECE_SPECS, 'e2e/dashboards.spec.ts'],
+    safety: 'A state in a word, used for pull request states, dashboards, and shown on the design page.',
   },
   {
     folder: 'src/design/KindLabel',

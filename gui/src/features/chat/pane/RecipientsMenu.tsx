@@ -3,7 +3,7 @@ import type { RoomParticipantSnapshot, RoomTurnMode } from '../../../../../src/a
 import { limitAttention, newestLimits } from '../../../../../src/agent/usage-limits.js';
 import { Button, Checkbox, IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../../design/index.js';
 import { accessLook, chosenMode } from '../agentLook.js';
-import { AgentSign } from '../AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 import { formatReset } from '../chatLimits.js';
 import { AgentTalkMenu } from './AgentTalkMenu.js';
 import { toggleRecipient } from './messageTargets.js';

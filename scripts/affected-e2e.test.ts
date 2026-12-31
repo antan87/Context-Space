@@ -640,6 +640,8 @@ describe('affected e2e specs', () => {
       'gui/src/features/chat/QueuedMessages.tsx',
       'gui/src/features/chat/pane/AgentPicker.tsx',
       'gui/src/features/chat/pane/MessageBox.tsx',
+      'gui/src/features/dashboard/DashboardPage.tsx',
+      'gui/src/features/dashboard/WidgetEditor.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(usesDesignPieces("import { Composer } from '../../design/index.js';", ['Composer'])).toBe(true);
@@ -744,7 +746,7 @@ describe('affected e2e specs', () => {
       'e2e/board-incoming.spec.ts',
     ]));
 
-    expect(getAffectedSpecs(['gui/src/features/board/ReaderPage.tsx'])).toEqual(expect.arrayContaining([
+    expect(getAffectedSpecs(['gui/src/features/documents/ReaderPage.tsx'])).toEqual(expect.arrayContaining([
       'e2e/board-document-links.spec.ts',
       'e2e/board-workspace-files.spec.ts',
       'e2e/board-files.spec.ts',

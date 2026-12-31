@@ -8,11 +8,11 @@ import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../../lib/api/client.js';
 import { changeLine, type PlanFileChange } from './planFile.js';
-import { whenText } from './planView.js';
 import type { LineNote } from '../../../../src/shared/board.js';
 import type {
   IncomingCommitsReport, NewsCommitNote as NewsCommitNoteView, NewsRepo, WhatsNew,
 } from '../../../../src/shared/plan.js';
+import { agoText } from '../../lib/time.js';
 export type {
   IncomingCommit as IncomingCommitView, IncomingCommitsReport, IncomingHost, IncomingRepo as IncomingRepoView, IncomingState,
   NewsCommitNote as NewsCommitNoteView, NewsIncomingRepo as NewsIncomingRepoView, NewsCommit, NewsDocument, NewsIncomingGroup as NewsIncomingGroupView, NewsKnowledge,
@@ -411,13 +411,6 @@ export function useMarkNewsSeen(workspace: string) {
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** "just now" for under a minute, else "2 h ago", "yesterday", "Oct 7". Empty when the time is unknown. */
-export function agoText(at: string | undefined, now: Date = new Date()): string {
-  const then = at ? Date.parse(at) : NaN;
-  if (Number.isFinite(then) && Math.abs(now.getTime() - then) < 60_000) return 'just now';
-  return whenText(at, now);
-}
 
 export function formatIncomingNewsLine(repo: string, count: number, author: string, host: { name: string } | null | undefined): string {
   const noun = count === 1 ? 'commit' : 'commits';

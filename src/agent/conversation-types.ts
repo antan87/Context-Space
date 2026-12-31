@@ -431,6 +431,8 @@ export interface RoomEntryMeta {
   updatedAt?: number;
   /** Here the agent began a turn by itself, such as when a command it left running ended. */
   ownTurn?: true;
+  /** It came from a saved session of the agent, which does not say when it was written: `createdAt` is when it was read. */
+  replayed?: true;
   /** The exchange a message between agents belongs to. */
   exchangeId?: string;
   /** On the notice that one agent took over from another that a usage limit stopped. */

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { USAGE_RANGES, type UsageRange } from '../../../src/shared/token-usage.js';
 import { Alert, AlertDescription, AlertTitle, Button, chipClass, Spinner, Tabs, TabsList, TabsPanel, TabsTab } from '../design/index.js';
-import { formatIn, usageAttention, usageLine } from '../features/chat/chatLimits.js';
+import { usageAttention, usageLine } from '../features/chat/chatLimits.js';
 import { AccountsTable } from '../features/usage/AccountsTable.js';
 import { useAccountUsage } from '../features/usage/accountUsage.js';
 import { Activity } from '../features/usage/Activity.js';
@@ -15,6 +15,7 @@ import { ToolDetails } from '../features/usage/ToolDetails.js';
 import { harnessOf } from '../harnesses/catalogue.js';
 import { useAiDetect } from '../lib/api/tools.js';
 import { cn } from '../lib/utils.js';
+import { formatIn } from '../lib/time.js';
 
 function Figure({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (

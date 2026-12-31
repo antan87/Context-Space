@@ -6,7 +6,7 @@
 import { CircleHelp, Code2, ListPlus, Plus, StickyNote } from 'lucide-react';
 import { Button, IconButton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { filesChangedText } from '../changes/changeSummary.js';
+import { filesChangedText } from '../../lib/content/changeSummary.js';
 
 export function NoteButton({ onPress, inArea = false }: { onPress: () => void; inArea?: boolean }) {
   if (inArea) {

@@ -1115,6 +1115,20 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         }
         return { stopReason: 'end_turn' };
       }
+      if (prompt === 'Watch the checks' || prompt === 'Leave the checks watched') {
+        const title = 'cd app && gh pr checks 733 --watch --interval 30';
+        const step = { toolCallId: prompt, kind: 'execute', title, rawInput: { command: title } };
+        await reply(client, 'The pull request is open.');
+        await update(client, { sessionUpdate: 'tool_call', ...step, status: 'in_progress', _meta: { terminal_info: { terminal_id: prompt } } });
+        if (prompt === 'Watch the checks') {
+          while (!cancelled) await wait(25);
+          return { stopReason: 'cancelled' };
+        }
+        await update(client, { sessionUpdate: 'tool_call_update', toolCallId: prompt, _meta: { claudeCode: { toolName: 'Bash', toolResponse: { stdout: '', backgroundTaskId: 'b3' } } } });
+        await update(client, { sessionUpdate: 'tool_call_update', toolCallId: prompt, status: 'completed', _meta: { claudeCode: { toolName: 'Bash' } } });
+        await reply(client, 'I will merge it when the checks pass.');
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Look around') {
         const steps = [
           { toolCallId: 'look-read', kind: 'read', title: 'Read the draft code', locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/store.ts' }] },

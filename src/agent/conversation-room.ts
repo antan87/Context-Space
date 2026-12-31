@@ -263,6 +263,7 @@ export function appendEntry(
     ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
     ...(meta.exchangeId ? { exchangeId: meta.exchangeId } : {}),
     ...(meta.handover ? { handover: meta.handover } : {}),
+    ...(meta.replayed ? { replayed: true as const } : {}),
   };
   const turn = meta.participantId ? room.participants.get(meta.participantId)?.inFlightTurn : undefined;
   if (turn && !turn.userEntryId && !room.entryMeta.slice(turn.replyStart).some((other) => other.ownTurn && other.participantId === meta.participantId)) {

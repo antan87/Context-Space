@@ -32,7 +32,7 @@ describe('the questions in the strip', () => {
     expect(planQuestionFor(plan, chat('Which branch?'))?.id).toBe('which-branch');
     expect(planQuestionsForYou(plan, [chat('Which branch?')]).map((question) => question.id)).toEqual(['ship-behind-a-flag']);
     const [branch, flag] = planQuestionsForYou(plan, []);
-    expect(branch).toMatchObject({ title: 'Which branch?', context: 'Claude asked now · holds up Reader', detail: 'Suggested answers: main · release' });
+    expect(branch).toMatchObject({ title: 'Which branch?', context: 'Claude asked just now · holds up Reader', detail: 'Suggested answers: main · release' });
     expect(flag).toMatchObject({ context: 'Waits for you', detail: "If you don't answer: no flag" });
     expect(planQuestionsForYou(undefined, [])).toEqual([]);
   });

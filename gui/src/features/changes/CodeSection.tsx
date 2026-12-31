@@ -1,6 +1,6 @@
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { type ReviewOrigin } from './reviewHistory.js';
-import type { LineRange } from '../board/lineNotes.js';
+import type { LineRange } from '../../lib/content/lineNotes.js';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -21,7 +21,7 @@ import { usePaneHotkey } from '../terminal/usePaneHotkey.js';
 import { codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, setCodeWindowFile, useCodeRequest, type CodeRequest, type ReferenceTarget, type RepoFile } from '../workspace-shell/openRequests.js';
 import { openReferenceTarget } from '../workspace-shell/useOpenFileReference.js';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { parseWorkspacePath } from '../chat/chatRoute.js';
+import { parseWorkspacePath } from '../../lib/places/chatRoute.js';
 import { inferKindFromPath } from '../documents/documentsCatalog.js';
 import { CommitReviewPanel } from './CommitReviewPanel.js';
 import { FinishPanel } from './FinishPanel.js';
@@ -31,7 +31,7 @@ import { OpenFilePane, fileKey, type OpenFile } from './OpenFilePane.js';
 import { buildRepoScope, isUnchangedFile, repoCountText, repoDescription, repoLineParts, tabLabels, withTab } from './reviewScope.js';
 import { FileTree, buildCompactedTree, filterTreeFiles, flattenTreeFiles, getAllDirectoryPaths } from './FileTree.js';
 import { fileTypeGlyph } from './fileTypeGlyph.js';
-import { plusMinusText, totalLine } from './changeSummary.js';
+import { plusMinusText, totalLine } from '../../lib/content/changeSummary.js';
 import { useCommitDraft } from './commitDraftStore.js';
 import type { DiffViewMode } from '../cockpit/cockpitStore.js';
 import { OPENED_UNLISTED, withOpenedFile } from './openedFileRow.js';

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { apiFetch } from '../../lib/api/client.js';
 import { parseFileReference } from '../../lib/fileReference.js';
-import { chatLayout } from '../chat/chatLayout.js';
-import { browserPath, goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
-import { isWebOrDomain, normalizeWebUrl } from '../terminal/webLinks.js';
+import { chatLayout } from '../../lib/places/chatLayout.js';
+import { browserPath, goToWorkspace, parseWorkspacePath } from '../../lib/places/chatRoute.js';
+import { isWebOrDomain, normalizeWebUrl } from '../../lib/content/webLinks.js';
 import { closeCodeWindow, codeRequests, describeOpener, documentRequests, invalidateReferenceIntent, openCodeWindow, referenceIntentIsCurrent, type OpenerTarget, type ReferenceTarget } from './openRequests.js';
 
 export interface FileReferenceClick {

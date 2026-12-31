@@ -1,8 +1,8 @@
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { IconButton } from '../../design/index.js';
-import { chatLayout } from '../../features/chat/chatLayout.js';
-import { stepsReturnSection, stepsReturnToReview } from '../../features/chat/chatRoute.js';
+import { chatLayout } from '../../lib/places/chatLayout.js';
+import { stepsReturnSection, stepsReturnToReview } from '../../lib/places/chatRoute.js';
 import { focusWorkspaceChat } from '../../features/chat/focusChat.js';
 import { parseSection, type WorkspaceSection } from '../../features/workspace-shell/destinations.js';
 import { reopenCodeWindow } from '../../features/workspace-shell/openRequests.js';

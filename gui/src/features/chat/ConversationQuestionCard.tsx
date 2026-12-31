@@ -7,7 +7,7 @@ import {
   type ConversationQuestion,
   type ConversationQuestionField,
 } from '../../../../src/agent/conversation-types.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { Button, Checkbox, Input, Label, Radio, RadioGroup } from '../../design/index.js';
 
 const MAX_STRING_LENGTH = 4_000;

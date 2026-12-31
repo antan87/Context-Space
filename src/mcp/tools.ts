@@ -1,4 +1,5 @@
 import { planTools, planningTools } from './planning-tools.js';
+import { dashboardTools } from './dashboard-tools.js';
 import { screenTools } from './screen-tools.js';
 import { boardTools } from './board-tools.js';
 import { commitNoteTools } from './commit-note-tools.js';
@@ -148,6 +149,7 @@ export const tools: NexusFlowTool[] = [
   ...planningTools,
   ...screenTools,
   ...boardTools,
+  ...dashboardTools,
   ...commitNoteTools,
   ...roomTools,
   {
@@ -1555,6 +1557,9 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'read_plan',
     'read_work_document',
     'board_read',
+    'dashboard_read',
+    'dashboard_query',
+    'dashboard_sources',
     'notes_on_commit',
     'list_room_agents',
   ],
@@ -1577,6 +1582,9 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'read_plan',
     'read_work_document',
     'board_read',
+    'dashboard_read',
+    'dashboard_query',
+    'dashboard_sources',
     'notes_on_commit',
     'list_room_agents',
     'message_agent',
@@ -1599,6 +1607,8 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'read_plan',
     'read_work_document',
   ],
+  /** The dashboard helper, which is in no workspace. */
+  dashboards: ['dashboard_read', 'dashboard_query', 'dashboard_sources', 'dashboard_save_widget', 'dashboard_add_ready_made', 'dashboard_ask_source'],
   developer: ['*'],
   interactive: ['*'],
   full: ['*'],

@@ -7,12 +7,13 @@ import { harnessLook } from '../../../harnesses/catalogue.js';
 import { cn } from '../../../lib/utils.js';
 import { AgentCard } from '../AgentCard.js';
 import { accessLook, chosenMode } from '../agentLook.js';
-import { AgentSign } from '../AgentSign.js';
-import { formatIn, formatReset, memoryShare, memoryTone, usageLine } from '../chatLimits.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
+import { formatReset, memoryShare, memoryTone, usageLine } from '../chatLimits.js';
 import { toggleRecipient } from './messageTargets.js';
 import { RecipientsMenu } from './RecipientsMenu.js';
 import type { RoomView } from './roomView.js';
 import type { ConversationActions } from './useConversationActions.js';
+import { formatIn } from '../../../lib/time.js';
 
 const RING = 2 * Math.PI * 13;
 const RING_TONES = { normal: 'stroke-muted-foreground', warning: 'stroke-state-needs', danger: 'stroke-destructive' };

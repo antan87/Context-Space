@@ -1,0 +1,87 @@
+{
+  "dashboard": 1,
+  "name": "An app in production",
+  "about": "Is it healthy, how busy is it, and did the last builds pass?",
+  "widgets": [
+    {
+      "size": "M",
+      "vendor": "new-relic",
+      "title": "Requests",
+      "query": "SELECT count(*) AS requests FROM Transaction TIMESERIES SINCE $since_ms UNTIL $until_ms",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.actor.account.nrql.results",
+        "columns": {
+          "time": "beginTimeSeconds",
+          "requests": "requests"
+        }
+      },
+      "draw": {
+        "kind": "line",
+        "label": "time",
+        "value": "requests"
+      }
+    },
+    {
+      "size": "M",
+      "vendor": "cloudflare",
+      "title": "Share of requests that fail",
+      "query": "query Workers($accountTag: string!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 50, filter: {datetime_geq: $since, datetime_leq: $until}) { sum { requests errors subrequests } dimensions { scriptName } } } } }",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.viewer.accounts.0.workersInvocationsAdaptive",
+        "columns": {
+          "script": "dimensions.scriptName",
+          "requests": "sum.requests",
+          "errors": "sum.errors"
+        }
+      },
+      "draw": {
+        "kind": "bars",
+        "label": "script",
+        "formula": "errors / requests * 100",
+        "unit": "%"
+      }
+    },
+    {
+      "size": "M",
+      "vendor": "new-relic",
+      "title": "Slowest transactions",
+      "query": "SELECT average(duration) AS seconds FROM Transaction FACET name SINCE $since_ms UNTIL $until_ms LIMIT 10",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.actor.account.nrql.results",
+        "columns": {
+          "name": "name",
+          "seconds": "seconds"
+        }
+      },
+      "draw": {
+        "kind": "bars",
+        "label": "name",
+        "value": "seconds",
+        "unit": "s"
+      }
+    },
+    {
+      "size": "M",
+      "vendor": "github",
+      "title": "Latest workflow runs",
+      "query": "/repos/$owner/$repo/actions/runs?per_page=10",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "workflow_runs",
+        "columns": {
+          "workflow": "name",
+          "branch": "head_branch",
+          "result": "conclusion",
+          "started": "run_started_at"
+        }
+      },
+      "draw": {
+        "kind": "table"
+      }
+    }
+  ],
+  "vendors": []
+}

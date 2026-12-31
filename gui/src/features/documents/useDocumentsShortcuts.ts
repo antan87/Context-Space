@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react';
-import { isTypingTarget } from '../../app/typingTarget.js';
-import type { DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
-import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
+import { isTypingTarget } from '../../lib/keys/typingTarget.js';
+import type { DocumentViewerNavigation } from './DocumentViewer.js';
+import { ESCAPE_MESSAGE } from '../../lib/content/previewPolicy.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { hasVisibleOverlay } from './elementFocus.js';
 

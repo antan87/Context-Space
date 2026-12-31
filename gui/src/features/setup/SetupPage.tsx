@@ -8,10 +8,10 @@ import { Spinner } from '../../components/ui/spinner.js';
 import { RepoChecklist } from '../../components/RepoChecklist.js';
 import { useRepos } from '../../lib/api/repos.js';
 import { StartupAura } from '../../design/index.js';
-import { BRAND_NAME } from '../../brand.js';
+import { BRAND_NAME } from '../../lib/brand.js';
 import type { ContextSpaceConfig, StorageAdapterMeta } from '../../types.js';
 import { FolderField } from './FolderField.js';
-import { checkFolders, folderErrors, folderExamples, repoSummary, saveConfig, type ConfigPathsReport, type FolderKey } from './setupApi.js';
+import { checkFolders, folderErrors, folderExamples, repoSummary, saveConfig, type ConfigPathsReport, type FolderKey } from '../../lib/requests/setupApi.js';
 
 interface SetupPageProps {
   initialConfig: ContextSpaceConfig;

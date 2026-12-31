@@ -27,6 +27,7 @@ import { Button } from '../../components/ui/button.js';
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../components/ui/menu.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import type { WorkroomParticipant, WorkroomSnapshot, WorkflowStepProgress } from '../../types.js';
+import { clockText, fullTimeText } from '../../lib/time.js';
 
 export type WorkroomTool = 'overview' | 'context' | 'resources' | 'workflow' | 'members' | 'activity' | 'security';
 
@@ -68,13 +69,13 @@ const toolItems: Array<{ tool: WorkroomTool; label: string; icon: typeof Activit
 function formatTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
+  return clockText(date);
 }
 
 function formatDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return fullTimeText(date);
 }
 
 function displayRole(participant: WorkroomParticipant): string {

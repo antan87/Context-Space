@@ -11,10 +11,10 @@ import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/ne
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
 import { olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
-import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import { workspaceTitle } from '../lib/content/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
 import { useChatAttention } from '../features/chat/useChatAttention.js';
-import { useFloatingChat } from '../features/chat/floatingChatStore.js';
+import { useFloatingChat } from '../lib/places/floatingChatStore.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useClockTick } from '../lib/useClockTick.js';
 

@@ -5,14 +5,14 @@ import { ArchiveWorkspaceDialog } from '../components/ArchiveWorkspaceDialog.js'
 import { DeleteWorkspaceDialog } from '../components/DeleteWorkspaceDialog.js';
 import { lineNoteDraftStore } from '../features/changes/lineNoteDrafts.js';
 import { dropConversationDrafts } from '../features/chat/conversationDrafts.js';
-import { floatingChatStore } from '../features/chat/floatingChatStore.js';
-import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
+import { floatingChatStore } from '../lib/places/floatingChatStore.js';
+import { RUNNING_TERMINALS_KEY } from '../lib/requests/useRunningTerminals.js';
 import { endWorkspaceSession } from '../features/workspace-shell/endWorkspaceSession.js';
 import { apiFetch } from '../lib/api/client.js';
 import { API_BASE } from '../lib/apiBase.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { Feature } from '../types.js';
-import { onArchiveRequest } from './archiveRequest.js';
+import { onArchiveRequest } from '../lib/places/archiveRequest.js';
 import type { ShowToast } from './useToasts.js';
 
 /** Archiving, restoring and deleting a workspace, with the dialogs that ask first. */

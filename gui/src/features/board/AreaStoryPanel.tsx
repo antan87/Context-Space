@@ -16,7 +16,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-re
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { Badge, Button, FreshDot, StepCheck } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { askCard } from './askText.js';
+import { askCard } from '../../lib/content/askText.js';
 import { BoardActionsContext, cardLinks } from './boardActions.js';
 import type { BoardArea } from './areas/types.js';
 import type { WorkspaceFileEntry } from './boardData.js';
@@ -31,7 +31,8 @@ import { BoardFile } from './cards/FileCard.js';
 import { BoardNote } from './cards/NoteCard.js';
 import { DecisionNoticeScope } from './cards/DecisionCards.js';
 import { AnchorsContext } from './cards/cardParts.js';
-import { dayText, isDocumentRow, isPictureItem, STORY_LIST_WIDTH, storyColumns, type AreaStoryView, type StoryEntry, type StoryGroup, type StorySection } from './areaStory.js';
+import { isDocumentRow, isPictureItem, STORY_LIST_WIDTH, storyColumns, type AreaStoryView, type StoryEntry, type StoryGroup, type StorySection } from './areaStory.js';
+import { dayText } from '../../lib/time.js';
 
 /** How long the pointer rests on an entry before it is shown. */
 const PEEK_MS = 220;

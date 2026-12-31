@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildBoardAreas, extractFreshSets } from '../board/areas/build.js';
-import { boardNews, agoText, newsCounts, newsEntries, newsGroups, newsHeading, newsSummary, newsTotal, sameNewsItems, type WhatsNewView } from './whatsNew.js';
+import { boardNews, newsCounts, newsEntries, newsGroups, newsHeading, newsSummary, newsTotal, sameNewsItems, type WhatsNewView } from './whatsNew.js';
+import { agoText } from '../../lib/time.js';
 
 const NOW = new Date('2026-06-17T12:00:00.000Z');
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();

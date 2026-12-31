@@ -1,4 +1,4 @@
-import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import { workspaceTitle } from '../lib/content/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { chatHomeTarget } from '../features/chat/chatHomeTarget.js';

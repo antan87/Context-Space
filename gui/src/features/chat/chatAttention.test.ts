@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CHAT_ATTENTION_STORAGE_KEY } from '../../brand';
+import { CHAT_ATTENTION_STORAGE_KEY } from '../../lib/brand';
 import type { InputRequest } from '../../types.js';
 import { MAX_REMEMBERED_WORKSPACES, createAttentionStore, openRequests, pendingRequests } from './chatAttention.js';
 

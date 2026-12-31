@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
-import type { RunningTerminal } from '../features/terminal/client.js';
-import { ago, terminalWorkAt, workState } from './workState.js';
+import type { RunningTerminal } from '../lib/requests/terminals.js';
+import { terminalWorkAt, workState } from './workState.js';
+import { shortAge } from '../lib/time.js';
 
 const NOW = Date.parse('2026-12-24T10:00:00Z');
 const minutes = (count: number) => NOW - count * 60_000;
@@ -28,6 +29,7 @@ describe('what goes on in a workspace', () => {
     expect(said(minutes(3))?.icon).toBe('Stopped');
     expect(said(minutes(6), { waitingFor: 'question' })?.icon).toBe('Question');
     expect(said(minutes(6), { status: 'working' })?.icon).toBe('Running');
+    expect(said(minutes(6), { status: 'ready', waitsForCi: true })).toMatchObject({ group: 'working', icon: 'Waiting for CI' });
     expect(workState(null, [], undefined, NOW, goal)?.icon).toBe('Goal reached');
     expect(workState(null, [], undefined, NOW, { ...goal, at: '' })).toBeUndefined();
   });
@@ -82,7 +84,7 @@ describe('what goes on in a workspace', () => {
   it('says how long ago in the largest whole unit', () => {
     const cases = [[0, 'now', 'just now'], [1, '1 min', '1 minute ago'], [59, '59 min', '59 minutes ago'], [60, '1 h', '1 hour ago'], [1439, '23 h', '23 hours ago'],
       [2880, '2 d', '2 days ago'], [10080 * 60, '60 w', '60 weeks ago']] as const;
-    for (const [count, short, long] of cases) expect(ago(minutes(count), NOW)).toEqual({ short, long });
-    expect(ago(NOW + 5000, NOW).short).toBe('now');
+    for (const [count, short, long] of cases) expect(shortAge(minutes(count), NOW)).toEqual({ short, long });
+    expect(shortAge(NOW + 5000, NOW).short).toBe('now');
   });
 });

@@ -7,7 +7,7 @@ import type {
 } from '../../../../src/agent/conversation-types.js';
 import { Button, IconButton, questionSurface } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { recipientLimitText, usageNow } from './chatLimits.js';
 import type { MessageHandoff } from './messageHandoff.js';
 

@@ -2,7 +2,7 @@ import { devices, type Locator, type Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
-import type { LineNote } from '../src/features/board/lineNotes';
+import type { LineNote } from '../src/lib/content/lineNotes';
 
 import { boardWithChat, boardAlone } from './workspaceMenu';
 const workspace = { id: 'demo', branchName: 'demo', name: 'Point and ask', description: 'Reader notes', repos: [], assistants: [], workspacePath: '/tmp/pa1-demo', createdAt: '2026-10-01T00:00:00Z' };

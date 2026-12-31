@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PlanFileStep } from '../plan/planFile.js';
 import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
@@ -15,12 +15,16 @@ import {
   workspaceRepoCountText,
   workspaceStatusLine,
 } from './workspaceCards.js';
+import { setTimeFormat } from '../../lib/time.js';
 
 const steps: PlanFileStep[] = [
   { key: 'done', text: 'Write the query', done: true },
   { key: 'first', text: 'Export results', done: false },
   { key: 'current', text: 'Review the report', done: false },
 ];
+
+beforeAll(() => setTimeFormat({ clock: '24', date: 'dmy' }));
+afterAll(() => setTimeFormat({ clock: 'auto', date: 'auto' }));
 
 describe('workspace cards', () => {
   it('orders visits by recency, then fills with the newest workspaces up to six', () => {
@@ -51,7 +55,7 @@ describe('workspace cards', () => {
     expect(lastOpenedText(new Date(2026, 11, 1, 20, 51).getTime(), now)).toBe('Last opened 20:51');
     expect(lastOpenedText(new Date(2026, 10, 30, 1).getTime(), now)).toBe('Last opened yesterday');
     const before = new Date(2026, 10, 29);
-    expect(lastOpenedText(before.getTime(), now)).toBe(`Last opened ${before.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
+    expect(lastOpenedText(before.getTime(), now)).toBe('Last opened 29 Nov');
   });
 
   it('counts checkpoints first and counts all steps, including loose steps, separately', () => {
@@ -150,9 +154,7 @@ describe('workspace card recency, repo count, and file review status', () => {
     expect(workspaceRecency(undefined, new Date(now - 24 * 3_600_000).toISOString(), now)?.text).toBe('yesterday');
     expect(workspaceRecency(undefined, new Date(now - 2 * 86_400_000).toISOString(), now)?.text).toBe('2 days ago');
     const oldDate = new Date(2026, 9, 7, 12, 0);
-    expect(workspaceRecency(undefined, oldDate.toISOString(), now)?.text).toBe(
-      oldDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }),
-    );
+    expect(workspaceRecency(undefined, oldDate.toISOString(), now)?.text).toBe('7 Oct');
     expect(workspaceRecency(undefined, '', now)).toBeNull();
     expect(workspaceRecency(undefined, 'not-a-date', now)).toBeNull();
   });

@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { permissionHeading, type ConversationPermission } from '../../../../src/agent/conversation-types.js';
 import { Button } from '../../design/index.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 
 const answerText = {
   denied: 'You said no. It did not run.',

@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConversationSnapshot } from '../../../../../src/agent/conversation-types.js';
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, reopenCodeWindow } from '../../workspace-shell/openRequests.js';
 import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
-import { goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from '../chatRoute.js';
+import { goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from '../../../lib/places/chatRoute.js';
+import { stepWait, type StepWait } from '../../../../../src/shared/step-wait.js';
 import { currentStep, isAtWork, stepLabel, turnWork, type TurnWork } from '../chatWork.js';
 import type { RoomView } from './roomView.js';
 
@@ -57,8 +58,10 @@ export function useTurnSteps(workspaceId: string, snapshot: ConversationSnapshot
 export type TurnSteps = ReturnType<typeof useTurnSteps>;
 
 /** What the working line says about a turn: the step it is at and when that step began, else the helpers it waits for. */
-export function runningStep(turn: TurnWork | undefined): { startedAt?: number; words?: string; waits?: boolean } {
+export function runningStep(turn: TurnWork | undefined): { startedAt?: number; words?: string; waits?: boolean; wait?: StepWait } {
   const step = turn && currentStep(turn.steps)?.step;
+  const wait = step?.status === 'in_progress' ? stepWait(step) : undefined;
+  if (step && wait) return { startedAt: step.startedAt, words: wait.words, waits: true, wait };
   if (step) return { startedAt: step.startedAt, words: stepLabel(step) };
   const helpers = turn?.helpers.filter(isAtWork) ?? [];
   if (!helpers.length) return {};

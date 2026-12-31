@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { allTokens, type UsageRange } from '../../../../src/shared/token-usage.js';
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { AgentSign } from '../chat/AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { limitsWithoutWindows } from '../chat/chatLimits.js';
 import { LimitRow } from '../chat/UsagePanel.js';
 import { NOT_REPORTED, Plan, StatusWord } from './parts.js';

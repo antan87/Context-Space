@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationActivity, ConversationEntry, ConversationSubagent, RoomEntryMeta } from '../../../../src/agent/conversation-types.js';
-import { currentStep, formatElapsed, groupWork, helperNow, helperSeconds, stillAtWork, helperWork, stepLabel, stepRows, stepSeconds, summarizeWork, turnWork, workCount, type TurnWork } from './chatWork.js';
+import { currentStep, groupWork, helperNow, helperSeconds, stillAtWork, helperWork, stepLabel, stepRows, stepSeconds, summarizeWork, turnWork, workCount, type TurnWork } from './chatWork.js';
+import { formatElapsed } from '../../lib/time.js';
 
 const step = (id: string, tool: string | undefined, paths: string[] = [], status: ConversationActivity['status'] = 'completed'): ConversationActivity =>
   ({ kind: 'activity', id, title: id, status, paths, ...(tool ? { tool } : {}) });

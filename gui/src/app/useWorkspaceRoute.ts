@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { KNOWLEDGE_FILE } from '../brand.js';
+import { KNOWLEDGE_FILE } from '../lib/brand.js';
 import { knowledgeRedirect, parseSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { documentRequests } from '../features/workspace-shell/openRequests.js';
 

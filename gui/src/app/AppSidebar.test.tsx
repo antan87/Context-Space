@@ -5,10 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppSidebar } from './AppSidebar.js';
-import { floatingChatStore } from '../features/chat/floatingChatStore.js';
-import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
+import { floatingChatStore } from '../lib/places/floatingChatStore.js';
+import { RUNNING_TERMINALS_KEY } from '../lib/requests/useRunningTerminals.js';
 import { needsYouKey } from '../features/overview/needsYou.js';
-import type { RunningTerminal } from '../features/terminal/client.js';
+import type { RunningTerminal } from '../lib/requests/terminals.js';
 import type { Feature } from '../types.js';
 
 const originalDocument = globalThis.document;
@@ -121,7 +121,7 @@ function renderSidebar(
 describe('workspace menu', () => {
   it('shows the workspace, its live destinations, and its repository count', () => {
     const html = renderSidebar();
-    for (const label of ['All work', 'Conversation', 'New conversation', 'Goal', 'Plan', 'Artifacts', 'Browser', 'Review', 'Pull requests', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
+    for (const label of ['All work', 'Conversation', 'New conversation', 'Goal', 'Plan', 'Artifacts', 'Browser', 'Review', 'Pull requests', 'Insights', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
       expect(html).toContain(label);
     }
     expect(html).toContain('href="/workspaces/feat%2Falpha/goal"');
@@ -129,13 +129,14 @@ describe('workspace menu', () => {
     expect(html).toContain('href="/workspaces/feat%2Falpha/documents"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/browser"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/pulls"');
+    expect(html).toContain('href="/workspaces/feat%2Falpha/insights"');
     expect(html).toContain('1 repo');
   });
 
   it('keeps archive destinations and removes actions that require a live workspace', () => {
     const html = renderSidebar({ workspaces: [{ ...mockWorkspaces[0]!, archivedAt: '2026-10-10' }] });
     for (const label of ['Record', 'Plan', 'Artifacts']) expect(html).toContain(label);
-    for (const label of ['New conversation', 'Connections', 'Pull requests', 'Browser']) expect(html).not.toContain(label);
+    for (const label of ['New conversation', 'Connections', 'Pull requests', 'Browser', 'Insights']) expect(html).not.toContain(label);
     expect(html).not.toContain('href="/workspaces/feat%2Falpha/goal"');
   });
 
@@ -143,7 +144,7 @@ describe('workspace menu', () => {
     const html = renderSidebar();
     const tools = /<div role="group" aria-label="Tools".*?<\/div>/.exec(html)![0];
     expect([...tools.matchAll(/aria-label="([^"]+)"/g)].map(match => match[1])).toEqual(
-      ['Tools', 'Goal', 'Plan', 'Artifacts', 'Browser', 'Review', 'Pull requests', 'Overview', 'Skills', 'Connections']);
+      ['Tools', 'Goal', 'Plan', 'Artifacts', 'Browser', 'Review', 'Pull requests', 'Insights', 'Overview', 'Skills', 'Connections']);
     expect(tools).not.toMatch(/>[^<]+</);
   });
 

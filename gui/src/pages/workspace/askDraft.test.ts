@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pointAndAskText } from '../../features/board/lineNotes.js';
+import { pointAndAskText } from '../../lib/content/lineNotes.js';
 import { askDraft } from './askDraft.js';
 
 describe('what the chat message starts with', () => {

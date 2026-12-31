@@ -1,4 +1,4 @@
-import type { LineNote } from './lineNotes.js';
+import type { LineNote } from '../../lib/content/lineNotes.js';
 /**
  * The Now line: the one line above the Board that says what is happening and what waits for you. What it shows, and where each part
  * goes, is decided here from the plan's focus, the Areas and the news, so that it is tested without the screen.
@@ -7,12 +7,13 @@ import type { LineNote } from './lineNotes.js';
 import type { Focus } from '../plan/focus.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import { planFocusLine, type PlanFocusLine } from '../plan/planLabels.js';
-import { agoText, newsEntries, newsTotal, type NewsEntry, type WhatsNewView } from '../plan/whatsNew.js';
+import { newsEntries, newsTotal, type NewsEntry, type WhatsNewView } from '../plan/whatsNew.js';
 import type { BoardArea } from './areas/types.js';
 import { authorName } from './boardLayout.js';
 import { newsEntryKey } from '../knowledge/knowledgeIndex.js';
 import type { KnowledgeEntry } from '../knowledge/knowledgeEntries.js';
 import { buildBoardNav, type NavItem } from './boardNav.js';
+import { agoText } from '../../lib/time.js';
 
 export interface NowLineParts extends PlanFocusLine {
   canJump: boolean;

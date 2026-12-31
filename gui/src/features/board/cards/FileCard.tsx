@@ -6,7 +6,7 @@ import { HtmlThumbnail } from '../../../components/HtmlThumbnail.js';
 import { Button, CardFrame, CARD_BRICK as BRICK, CARD_FOCUS, KIND_ICON, KindLabel } from '../../../design/index.js';
 import { cn } from '../../../lib/utils.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, firstControl, pictureSrc } from '../boardActions.js';
-import { askCard, fileAskCard } from '../askText.js';
+import { askCard, fileAskCard } from '../../../lib/content/askText.js';
 import { imageAlt, type FileNode, type FileType } from '../boardLayout.js';
 import { Anchors, AskCompact, brickPress, CardMark, CardText, hasDragSelection, ReadAll, TITLE_BUTTON, useCut } from './cardParts.js';
 

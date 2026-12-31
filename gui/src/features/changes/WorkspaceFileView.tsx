@@ -1,4 +1,4 @@
-import type { LineRange } from '../board/lineNotes.js';
+import type { LineRange } from '../../lib/content/lineNotes.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch } from '../../lib/api/client.js';
 import { loadWhenShown } from '../../lib/loadWhenShown.js';

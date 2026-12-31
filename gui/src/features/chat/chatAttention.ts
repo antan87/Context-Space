@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { CHAT_ATTENTION_STORAGE_KEY } from '../../brand';
+import { CHAT_ATTENTION_STORAGE_KEY } from '../../lib/brand';
 import type { InputRequest } from '../../types.js';
 
 /**

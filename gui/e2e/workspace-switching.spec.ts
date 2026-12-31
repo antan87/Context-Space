@@ -252,7 +252,7 @@ test('quick switch lists Recent first, returns there on Enter, and searches all 
   const second = group.getByRole('option').nth(1);
   await expect(results.getByRole('option').first()).toHaveAccessibleName(new RegExp(BETA));
   await expect(first).toContainText('Back to: Chat');
-  await expect(first).toContainText(/Opened \d{2}:\d{2}/);
+  await expect(first).toContainText(/Opened \d{1,2}:\d{2}/);
   await expect(first).toHaveAttribute('aria-selected', 'true');
   await expect(second).toContainText(ALPHA);
   await expect(second).toContainText('Back to: Board · ' + AREA);

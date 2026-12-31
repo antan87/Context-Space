@@ -10,7 +10,7 @@
  * size: Level 0 is cards when they fit at that size, and one-line rows when they do not (`../overview/plan.ts`).
  */
 
-import type { RepoChangeSummary } from '../../changes/changeSummary.js';
+import type { RepoChangeSummary } from '../../../lib/content/changeSummary.js';
 import type { Node } from '@xyflow/react';
 import type { WorkDocument } from '../../../types.js';
 import type { Focus } from '../../plan/focus.js';
