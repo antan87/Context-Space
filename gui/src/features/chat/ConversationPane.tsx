@@ -52,7 +52,7 @@ import { useWaitingQuestion } from './pane/useWaitingQuestion.js';
 import { WorkingLines } from './pane/WorkingLines.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { useConversationAgents } from './useConversationAgents.js';
-import { conversationPath, useConversationView } from './useConversationView.js';
+import { conversationPath, useConversationView, lastKnownView } from './useConversationView.js';
 import { useNewestFirst } from './useNewestFirst.js';
 
 const NO_ENTRIES: ConversationSnapshot['entries'] = [];
@@ -79,9 +79,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const [error, setError] = useState('');
   const statusId = useId();
 
+  // A pane drawn again starts from what it last showed, until the server answers.
   // Keep a visited pane's stream while the dock retains it. Hidden panes can
   // skip rendering incoming changes and pick up the latest view when shown.
-  const [lastView, setLastView] = useState<ReturnType<typeof useConversationView>>();
+  const [lastView, setLastView] = useState<ReturnType<typeof useConversationView> | undefined>(() => lastKnownView(path));
   const liveView = useConversationView(active || lastView?.known ? path : null, active);
   if (active && liveView.known && liveView !== lastView) setLastView(liveView);
   const known = active && liveView.known;
@@ -152,7 +153,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     openPullRequest: pullRequests.show,
   });
   const from = useNewestFirst(list, snapshot?.id ?? null, items.length, active);
-  const { follow, ...scrolling } = useFollowNewest(list, snapshot, active, selecting);
+  const { follow, ...scrolling } = useFollowNewest(list, snapshot, active, selecting, from);
   // Entries that arrive while the conversation is open rise into place; the ones it opened with do not.
   const [opened, setOpened] = useState<{ id: string; entries: number }>();
   if (snapshot && opened?.id !== snapshot.id) setOpened({ id: snapshot.id, entries: entries.length });
@@ -350,7 +351,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
         </AgentPicker>
       ) : (
         <>
-          <div ref={list} {...scrolling} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          {/* While earlier messages are still being added above, the scrollbar would shrink step by step. */}
+          <div ref={list} {...scrolling} className={`min-h-0 flex-1 overflow-y-auto px-4 py-4 ${from > 0 ? '[&::-webkit-scrollbar-thumb]:!bg-transparent' : ''}`}>
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
@@ -375,7 +377,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               {snapshot && !archived && <GoalReachedCard workspaceId={id} active={active} busy={snapshot.status === 'working'} saidAt={lastSaidAt(snapshot)} onNotDone={() => composer.current?.focus()} />}
               {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
               {connected && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {room.name}…</p>}
-              {connected && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} renderChecks={pullRequests.checksFor} />}
+              {connection !== 'offline' && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} renderChecks={pullRequests.checksFor} />}
               <OtherDrafts draft={draft} ended={room.ended} canUse={snapshot !== null && !room.ended} />
               {(!snapshot || room.ended) && <EarlierDrafts draft={draft} />}
               {snapshot && room.ended && (

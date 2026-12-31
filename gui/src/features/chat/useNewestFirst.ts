@@ -1,3 +1,4 @@
+import { readingPlace } from './chatMemory.js';
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /** What a chat opens with: more than a screen, also when every message is one line. */
@@ -21,7 +22,7 @@ function whenIdle(run: () => void): () => void {
  */
 export function useNewestFirst(list: RefObject<HTMLElement | null>, chat: string | null, items: number, active: boolean): number {
   const newest = Math.max(0, items - FIRST_DRAWN);
-  const [drawn, setDrawn] = useState({ chat, from: newest });
+  const [drawn, setDrawn] = useState(() => ({ chat, from: readingPlace(chat ?? undefined)?.from ?? newest }));
   if (drawn.chat !== chat) setDrawn({ chat, from: newest });
   // A chat that lost messages must still show its end.
   const from = Math.min(drawn.from, newest);
