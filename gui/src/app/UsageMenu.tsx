@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
-import { Gauge, X } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronRight, CircleAlert, Ellipsis, Gauge, PanelsTopLeft, X } from 'lucide-react';
 import { LoadFailed } from '../components/LoadFailed.js';
-import { IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
+import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { useAccountUsage } from '../features/usage/accountUsage.js';
 import { loadWhenShown } from '../lib/loadWhenShown.js';
 import { cn } from '../lib/utils.js';
@@ -13,35 +14,60 @@ const UsageMenuContents = loadWhenShown(() => import('./UsageMenuContents.js').t
   failed: <LoadFailed />,
 });
 
-/** Usage without a chat, in the top bar. The agents are asked for their limits only when this is opened. */
-export function UsageMenu({ onNavigate }: { onNavigate: () => void }) {
+export function HeaderMoreMenu({ dashboardsCurrent, onNavigate }: {
+  dashboardsCurrent: boolean;
+  onNavigate: () => void;
+}) {
   const headingRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const usageId = useId();
   const usage = useAccountUsage();
-  const button = usageButton(usage.accounts, usage.now);
+  const summary = usageButton(usage.accounts, usage.now);
+  const attention = summary.tone !== 'normal';
+  const attentionColor = summary.tone === 'reached' ? 'text-destructive' : 'text-warning-foreground';
+
+  function navigate() {
+    setOpen(false);
+    setUsageOpen(false);
+    onNavigate();
+  }
 
   return (
     <Popover open={open} onOpenChange={(next) => {
       setOpen(next);
-      if (next) usage.checkIfOld();
+      if (!next) setUsageOpen(false);
     }}>
-      <PopoverTrigger
-        data-usage-button={button.tone}
-        className={cn('flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium tabular-nums hover:bg-accent data-popup-open:bg-accent max-sm:px-1',
-          button.tone === 'near' && 'bg-warning/10 text-warning-foreground',
-          button.tone === 'reached' && 'bg-destructive/10 text-destructive')}
-      >
-        <Gauge size={16} className="max-[440px]:hidden" />
-        {/* A narrow window keeps the colour and drops the words, which the popup says in full. */}
-        <span className={button.tone === 'normal' ? undefined : 'max-sm:sr-only'}>{button.text}</span>
-        {button.tone !== 'normal' && <span aria-hidden="true" className="sm:hidden">Usage</span>}
-      </PopoverTrigger>
-      <PopoverPopup initialFocus={headingRef} align="end" aria-label="Usage" className="w-80 max-w-[calc(100vw-1rem)]" viewportClassName="py-0">
+      <PopoverTrigger render={<IconButton size="sm"
+        label={attention ? `More · ${summary.text}` : 'More'}
+        icon={<span className="relative">
+          <Ellipsis />
+          {attention && <CircleAlert className={cn('absolute -top-1 -right-1.5 size-3 rounded-full bg-card', attentionColor)} />}
+        </span>}
+        className="shrink-0 data-popup-open:bg-accent" />} />
+      <PopoverPopup initialFocus={headingRef} align="end" className="w-80 max-w-[calc(100vw-1rem)]" viewportClassName="py-0">
         <div tabIndex={-1} ref={headingRef} className="flex items-center justify-between border-b py-2 outline-none">
-          <PopoverTitle className="text-base">Usage</PopoverTitle>
-          <PopoverClose render={<IconButton label="Close usage" icon={<X />} />} />
+          <PopoverTitle className="text-base">More</PopoverTitle>
+          <PopoverClose render={<IconButton label="Close menu" icon={<X />} />} />
         </div>
-        <UsageMenuContents usage={usage} onLeave={() => { setOpen(false); onNavigate(); }} />
+        <div className="space-y-1 py-2">
+          <Button variant="ghost" size="sm" className="w-full justify-start"
+            render={<Link to="/dashboards" aria-current={dashboardsCurrent ? 'page' : undefined} onClick={navigate} />}>
+            <PanelsTopLeft /> Dashboards
+          </Button>
+          <Button variant="ghost" size="sm" className="w-full justify-start" aria-expanded={usageOpen} aria-controls={usageId}
+            onClick={() => {
+              if (!usageOpen) usage.checkIfOld();
+              setUsageOpen(!usageOpen);
+            }}>
+            <Gauge /> Usage
+            {attention && <span className={cn('ml-auto truncate text-xs tabular-nums', attentionColor)} title={summary.text}>{summary.text}</span>}
+            <ChevronRight className={cn(!attention && 'ml-auto', usageOpen && 'rotate-90')} />
+          </Button>
+          <div id={usageId} hidden={!usageOpen}>
+            {usageOpen && <UsageMenuContents usage={usage} onLeave={navigate} />}
+          </div>
+        </div>
       </PopoverPopup>
     </Popover>
   );

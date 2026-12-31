@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, MessageCircleQuestion, X } from 'lucide-react';
+import { CircleCheck, Inbox, X } from 'lucide-react';
 import { InlinePlanMarkdown } from '../components/InlinePlanMarkdown.js';
-import { Button, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, SheetTrigger } from '../design/index.js';
+import { Button, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, SheetTrigger, Tooltip, TooltipPopup, TooltipTrigger } from '../design/index.js';
 import { useAnswerDecision } from '../features/plan/planFile.js';
 import { AnswerBox } from '../features/plan/AnswerBox.js';
 import { alsoText, heldAnswers, heldVerb, useAnswerHeld } from '../features/plan/heldChange.js';
@@ -10,7 +10,6 @@ import { questionWhy } from '../features/plan/planView.js';
 import { ConversationQuestionCard } from '../features/chat/ConversationQuestionCard.js';
 import { ConversationActionError, postConversationAction } from '../features/chat/conversationAction.js';
 import { conversationPath, useConversationView } from '../features/chat/useConversationView.js';
-import { cn } from '../lib/utils.js';
 import { waitingKey, type WaitingItem } from './waitingWork.js';
 import { dateTimeText } from '../lib/time.js';
 
@@ -88,14 +87,18 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
   const [expanded, setExpanded] = useState<string>();
   const count = new Set(items.map(item => item.branch)).size;
   return <Sheet onOpenChange={open => { if (!open) setExpanded(undefined); }}>
-    <SheetTrigger className={cn('flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-accent max-sm:px-1',
-      count > 0 && 'bg-warning/10 text-warning-foreground')}>
-      <MessageCircleQuestion size={16} className="max-[440px]:hidden" />
-      Waiting for you
-      <span aria-live="polite" aria-atomic="true" className={count ? 'rounded-full bg-warning-foreground px-1.5 text-background' : 'sr-only'}>
-        {count || ''}<span className="sr-only">{count === 1 ? ' workspace' : count ? ' workspaces' : ''}</span>
-      </span>
-    </SheetTrigger>
+    <Tooltip>
+      <TooltipTrigger render={
+        <SheetTrigger className="flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+          <Inbox size={16} aria-hidden="true" />
+          <span className="max-md:sr-only">Waiting for you</span>
+          <span aria-live="polite" aria-atomic="true" className={count ? 'rounded-full bg-warning/15 px-1.5 text-warning-foreground tabular-nums' : 'sr-only'}>
+            {count || ''}<span className="sr-only">{count === 1 ? ' workspace' : count ? ' workspaces' : ''}</span>
+          </span>
+        </SheetTrigger>
+      } />
+      <TooltipPopup side="bottom">Waiting for you{count > 0 && ` · ${count} ${count === 1 ? 'workspace' : 'workspaces'}`}</TooltipPopup>
+    </Tooltip>
     <SheetPopup initialFocus={headingRef} className="w-full max-w-[26rem]" showCloseButton={false} backdrop={false}>
       <div tabIndex={-1} ref={headingRef} className="flex items-center justify-between border-b px-4 py-3 outline-none">
         <SheetTitle>Waiting for you</SheetTitle>

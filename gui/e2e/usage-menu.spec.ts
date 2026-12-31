@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-test('the top bar asks for limits only when Usage is opened, and says when one is close', async ({ page }) => {
+test('the More menu checks limits only when Usage is opened, and says when one is close', async ({ page }) => {
   const account = () => ({ agent: 'claude', name: 'Claude', reported: true, limits: {
     status: 'ok', resetsAt: null, reportedAt: Date.now(),
     windows: [{ label: 'Five-hour limit', usedPercent: 91, resetsAt: Date.now() + 38 * 60_000, status: 'ok' }],
@@ -10,14 +10,17 @@ test('the top bar asks for limits only when Usage is opened, and says when one i
   await page.route('**/api/usage/check', (route) => { checks += 1; return route.fulfill({ json: [account()] }); });
   await page.goto('/');
 
-  const button = page.locator('[data-usage-button]');
-  await expect(button).toContainText('Usage');
+  const button = page.getByRole('banner').getByRole('button', { name: /^More( ·|$)/ });
+  const popup = page.getByRole('dialog', { name: 'More', exact: true });
   expect(checks).toBe(0);
   await button.click();
-  const popup = page.getByRole('dialog', { name: 'Usage' });
+  const usage = popup.getByRole('button', { name: /^Usage/ });
+  await expect(usage).toHaveAttribute('aria-expanded', 'false');
+  expect(checks).toBe(0);
+  await usage.click();
   await expect(popup.getByText('91% used')).toBeVisible();
   await expect(popup.getByText('Checked just now')).toBeVisible();
-  await expect(button).toContainText('Claude 5-hour 91%');
+  await expect(button).toHaveAccessibleName('More · Claude 5-hour 91%');
   expect(checks).toBe(1);
   await popup.getByRole('button', { name: 'Check again' }).click();
   await expect.poll(() => checks).toBe(2);
@@ -44,8 +47,12 @@ test('the app stays when the contents of Usage cannot be loaded', async ({ page 
   await page.route('**/api/usage', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/usage/check', (route) => route.fulfill({ json: [] }));
   await page.goto('/');
-  await page.locator('[data-usage-button]').click();
-  await expect(page.getByRole('dialog', { name: 'Usage' }).getByRole('button', { name: 'Reload' })).toBeVisible();
+  const button = page.getByRole('banner').getByRole('button', { name: /^More( ·|$)/ });
+  await button.click();
+  const popup = page.getByRole('dialog', { name: 'More', exact: true });
+  await popup.getByRole('button', { name: 'Usage' }).click();
+  await expect(popup.getByRole('button', { name: 'Reload' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-usage-button]')).toBeVisible();
+  await expect(popup).toBeHidden();
+  await expect(button).toBeVisible();
 });
