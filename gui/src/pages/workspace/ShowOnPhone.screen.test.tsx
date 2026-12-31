@@ -31,12 +31,14 @@ function show(start: PhoneAccessShown | null, after: PhoneAccessShown | string =
 }
 const button = page.getByRole('button', { name: 'Show on phone' });
 
-it('lets the phone use this workspace with one click, and then goes away', async () => {
+it('lets the phone use this workspace with one click, shows a tick, and then goes away', async () => {
   const seen = show(state(phone('Pixel', ['shop'])), state(phone('Pixel', ['shop', 'docs'])));
   await button.click();
   await expect.element(button).not.toBeInTheDocument();
   expect(seen.calls).toEqual(['POST /api/phones/pixel/workspaces {"workspace":"docs"}']);
-  expect(seen.toast).toHaveBeenCalledExactlyOnceWith('Pixel can now use this workspace. Change it in Settings, Phones.', 'success');
+  await expect.element(page.getByRole('status')).toHaveTextContent('On Pixel');
+  await expect.element(page.getByRole('status'), { timeout: 3_000 }).not.toBeInTheDocument();
+  expect(seen.toast).not.toHaveBeenCalled();
 });
 
 it('asks which one when several phones cannot see it', async () => {
