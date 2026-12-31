@@ -20,7 +20,7 @@ const absDir = z
  * The GUI posts the whole config object back rather than a diff, so keys outside this schema are
  * dropped silently (zod strips unknown keys) instead of rejected: the stored value stays as it was.
  * That covers the server-owned keys (`version` and the update-check fields) and anything the GUI
- * only echoes (`plugins`, `excludePatterns`). Those change through the CLI or by editing the file.
+ * only echoes (`plugins`, `excludePatterns`, `phonePreview`). Those change through the CLI or by editing the file.
  */
 export const configPatchSchema = z
   .object({
@@ -56,6 +56,7 @@ const PERSISTED_CONFIG_KEYS: Record<keyof NexusFlowConfig, true> = {
   latestDownloadUrl: true,
   latestReleaseNotes: true,
   continueAtReset: true,
+  phonePreview: true,
 };
 
 /** The config reduced to the keys that may be stored. Keeps the original key order. */

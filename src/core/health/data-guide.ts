@@ -3,9 +3,12 @@ import { DATA_INVENTORY } from './data-inventory.js';
 import { resolveBrandHomeDir, resolveUserStorePath, resolveWorkspaceFilePathSync } from '../../utils/constants.js';
 import { backupsDir, dbFilePath } from '../workspace-db/index.js';
 
-export function getDataGuide(workspacePath?: string) {
+/** Somebody without the part for phones reads nothing about it, since none of it happens there. */
+const classesFor = (phones: boolean) => DATA_INVENTORY.filter(({ id }) => phones || id !== 'phones');
+
+export function getDataGuide(workspacePath?: string, phones = false) {
   return {
-    classes: DATA_INVENTORY,
+    classes: classesFor(phones),
     locations: {
       profile: resolveBrandHomeDir(),
       config: resolveUserStorePath('config'),
@@ -25,8 +28,8 @@ export function getDataGuide(workspacePath?: string) {
   };
 }
 
-export function renderDataGuide(): string {
-  return '# ContextSpace data and privacy\n\n' + DATA_INVENTORY.map(entry =>
+export function renderDataGuide(phones = false): string {
+  return '# ContextSpace data and privacy\n\n' + classesFor(phones).map(entry =>
     `## ${entry.title}\n\nOwner: ${entry.owner}\nStorage: ${entry.storage}\nNetwork: ${entry.network}\nRetention: ${entry.retention}\nControls: ${entry.controls}\nRecovery: ${entry.recovery}`,
   ).join('\n\n') + '\n';
 }

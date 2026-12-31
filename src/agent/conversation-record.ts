@@ -890,6 +890,11 @@ export class ConversationRecords {
         const { url: _url, ...rest } = entry;
         return rest;
       }
+      // Only needed to answer it, and it may hold whole files.
+      if (entry.kind === 'permission' && 'full' in entry) {
+        const { full: _full, ...kept } = entry;
+        return kept;
+      }
       return entry;
     });
     const payload: PersistedRoomRecord = {

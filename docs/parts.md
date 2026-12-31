@@ -23,10 +23,11 @@ something from a later part, move the piece you need to an earlier one, or let t
 | diagnostics | `src/diagnostics` | The data guide and the problem report | shared utils core |
 | workrooms | `src/workrooms` | Rooms that people on different computers share | shared utils resources core |
 | agent | `src/agent` | The chat: starts assistants, and carries messages, questions and permissions | shared utils harnesses resources core |
+| mobile | `src/mobile` | Lets a phone in, and keeps the connection to it locked | shared utils |
 | terminal | `src/terminal` | Terminals in the app | shared utils harnesses core workspaces agent |
 | mcp | `src/mcp` | The tools an assistant can use while it works in a workspace | shared utils harnesses resources core generators workspaces agent workrooms |
-| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent terminal |
-| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils core workspaces diagnostics workrooms agent terminal http |
+| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent mobile terminal |
+| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils core workspaces diagnostics workrooms agent mobile terminal http |
 | commands | `src/commands` | The `ctxspace` commands | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent mcp server |
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |

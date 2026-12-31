@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Folder, FolderOpen, GitBranch, Monitor, NotebookPen, Settings, X, Zap } from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen, GitBranch, Monitor, NotebookPen, Settings, Smartphone, X, Zap } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
 import { useEditorDetect } from '../lib/api/tools.js';
 import { DefaultFields } from '../features/settings/DefaultFields.js';
@@ -62,6 +62,9 @@ export function SettingsMenu({ branch, title, defaults, onNavigate }: {
         <Link to="/settings" className={row} onClick={() => navigate(true)}>
           <Folder size={16} /> Folders, storage and all app settings <ChevronRight size={15} />
         </Link>
+        {defaults?.config.phonePreview?.on === true && <Link to="/settings#phones" className={row} onClick={() => navigate(true)}>
+          <Smartphone size={16} /> Phones <ChevronRight size={15} />
+        </Link>}
       </section>
       {branch && <section className="border-t py-3">
         <h3 className={heading}><FolderOpen size={16} /><span className="shrink-0">Workspace settings</span>

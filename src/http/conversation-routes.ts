@@ -40,7 +40,7 @@ const findListedSession: FindResumableSession = async (root, agent, sessionId) =
  * An agent reads its instructions and tools once, when it starts. So a workspace an older version wrote is brought up to this
  * one first, as for a terminal. That can take a while, and the workspace may have been archived meanwhile.
  */
-async function prepareForAgent(root: string): Promise<void> {
+export async function prepareForAgent(root: string): Promise<void> {
   if (isDashboardHelper(root)) return;
   await upgradeWorkspaceToRunningVersion(root);
   assertWorkspaceActive(await loadWorkspaceManifest(root), 'start assistant sessions');

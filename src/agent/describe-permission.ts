@@ -11,6 +11,10 @@ type AccessLevel = 'none' | 'read' | 'write';
 
 const MAX_TOOL_ARG_LINES = 6;
 const MAX_TOOL_ARG_CHARS = 160;
+const MAX_FULL_CHARS = 4_000;
+/** Says which tool it is, or what the person is asked, but not what the tool is given. */
+const TOOL_LABELS: ReadonlySet<string> = new Set(['server', 'serverName', 'tool', 'toolName', 'description', 'message', 'schema']);
+const NEW_TEXT_RE = /^(content|new_?(string|text|source)|(unified_?)?diff|patch)$/i;
 const LINE_BREAK_RE = /(?:\r\n|[\r\n\v\f\u0085\u2028\u2029])+/g;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -407,4 +411,92 @@ export function describePermission(
     return describe('access', safeAccessDetails);
   }
   return describe('other', paths);
+}
+
+/** Whether another kind of value would look the same: the text `false`, and false itself. */
+function looksLikeValue(text: string): boolean {
+  try {
+    return JSON.stringify(JSON.parse(text)) === text;
+  } catch {
+    return false;
+  }
+}
+
+/** One field in full. Its further lines are indented, so none of them can pass for a field of its own. */
+function fullLine(key: string, value: unknown): string {
+  const text = typeof value === 'string' && !looksLikeValue(value) ? value : JSON.stringify(value) ?? String(value);
+  return `${/^[\w.-]+$/.test(key) ? key : JSON.stringify(key)}: ${text.replace(/\n/g, '\n    ')}`;
+}
+
+/** The files whose new text is in the input itself, or in its list of edits. One without a name belongs to `target`. */
+function filesWithNewText(input: Record<string, unknown>, target: string | undefined): string[] {
+  const steps = [input.edits, input.changes].flatMap((list) => (Array.isArray(list) ? list.filter(isPlainObject) : []));
+  return [input, ...steps].flatMap((step) => {
+    const file = rawText(step.file_path) ?? rawText(step.path) ?? target;
+    return file && Object.entries(step).some(([key, text]) => NEW_TEXT_RE.test(key) && typeof text === 'string') ? [file] : [];
+  });
+}
+
+/**
+ * Everything a request holds, except the command that is shown beside it. See `ConversationPermission.full`. It says things
+ * twice rather than work out what was said already: whatever is left out here, someone allows without knowing.
+ */
+export function fullPermission(
+  request: Pick<RequestPermissionRequest, 'toolCall' | '_meta'>,
+  { operation, detailKind, detail, command, unknown }: PermissionDescription,
+): string | null | undefined {
+  const { name, title, kind, rawInput, content, locations } = request.toolCall;
+  if (unknown) return undefined;
+  const fields: (readonly [string, unknown])[] = isPlainObject(rawInput)
+    ? Object.entries(rawInput).filter(([, value]) => value !== undefined) : rawInput == null ? [] : [['input', rawInput]];
+  if (operation === 'tool') {
+    if (rawInput == null) return undefined;
+    const isApproval = request._meta?.is_mcp_tool_approval === true;
+    if (!name?.startsWith('mcp__') && (isApproval || fields.length > 0) && fields.every(([key]) => TOOL_LABELS.has(key))) return undefined;
+  }
+  const shownCommand = detailKind === 'command' ? detail : command;
+  const described = detailKind === 'command' ? [] : detail.split('\n');
+  const files = operation === 'edit' || operation === 'other' ? described : [];
+  // Of a tool only its name: what it is given follows whole.
+  const lines = operation === 'tool' ? described.slice(0, 1) : [...described];
+  const isNamed = operation === 'tool' ? name === lines[0] || name === `mcp__${lines[0].replace(': ', '__')}` : name === 'Bash' && shownCommand !== undefined;
+  if (name && !isNamed) lines.push(fullLine('tool', name));
+  if (operation === 'edit' || operation === 'other') {
+    if (kind && kind !== 'edit') lines.push(fullLine('kind', kind));
+    if (title) lines.push(fullLine('title', title));
+  }
+  for (const [key, value] of fields) {
+    if (key === 'command' && value === shownCommand) continue;
+    // With several files the name of the field tells which is which.
+    if ((key === 'file_path' || key === 'path') && files.length === 1 && files[0] === value) continue;
+    lines.push(fullLine(key, value));
+  }
+  for (const { path, line } of locations ?? []) {
+    if (line != null) lines.push(fullLine('location', `${path}, line ${line}`));
+    else if (!files.includes(path)) lines.push(fullLine('location', path));
+  }
+  const input = record(rawInput);
+  const told = new Set(filesWithNewText(input, files.length === 1 ? files[0] : undefined));
+  for (const part of content ?? []) {
+    if (part.type === 'diff') {
+      const { path, oldText, newText, _meta } = part;
+      if (typeof newText === 'string') told.add(path);
+      const isInput = path === input.file_path && typeof newText === 'string' && newText === (input.new_string ?? input.content);
+      if (!isInput) lines.push(fullLine('file', path));
+      if (oldText && !(isInput && oldText === input.old_string)) lines.push(fullLine('old', oldText));
+      if (!isInput) lines.push(fullLine('new', newText));
+      if (_meta) lines.push(fullLine('about', _meta));
+    } else if (part.type === 'content' && part.content.type === 'text') {
+      const { text } = part.content;
+      // Every field is on screen already, so its exact text again tells nothing more.
+      if (!fields.some(([, value]) => value === text)) lines.push(fullLine('note', text));
+    } else if (part.type !== 'terminal') {
+      // A terminal is only where output will appear.
+      lines.push(fullLine('content', part));
+    }
+  }
+  const untold = operation === 'edit' ? files.filter((file) => !told.has(file)) : [];
+  if (untold.length) lines.push(`The request does not say what changes in ${untold.join(', ')}`);
+  const full = lines.join('\n');
+  return full.length > MAX_FULL_CHARS ? null : full;
 }

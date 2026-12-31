@@ -347,6 +347,11 @@ export class Conversations {
     return live?.snapshot ?? this.records.getRoomSnapshotFromRecord(cwd, id);
   }
 
+  /** Like `get`, but only while it is open. Reads no files, so every workspace can be asked for often. */
+  getOpen(cwd: string, id?: string): ConversationSnapshot | null {
+    return (id === undefined ? this.rooms.get(cwd) : this.rooms.find(cwd, id))?.snapshot ?? null;
+  }
+
   /** What a step of any of the workspace's conversations wrote; null when nothing is kept. */
   stepOutput(cwd: string, entryId: string): StepOutput | null {
     return this.outputs.read(cwd, entryId);
@@ -541,7 +546,7 @@ export class Conversations {
     agent: ConversationAgent,
     previous: string | null,
     resume?: ConversationResume,
-    options?: { model?: string; effort?: string; firstMessage?: string },
+    options?: { model?: string; effort?: string; firstMessage?: string; /** False: it asks before it changes files. */ canEdit?: boolean },
   ): string {
     this.assertOpenFor(cwd);
     const current = this.get(cwd);
@@ -609,7 +614,7 @@ export class Conversations {
     this.rooms.show(cwd, room.id);
     this.publish(cwd, room);
     this.closeIdle(cwd);
-    void this.connectParticipant(cwd, room, participant, 'workspace-write', replaced, resume, false, true);
+    void this.connectParticipant(cwd, room, participant, options?.canEdit === false ? 'review' : 'workspace-write', replaced, resume, false, true);
     return room.id;
   }
 
