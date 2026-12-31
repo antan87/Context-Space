@@ -4,13 +4,14 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import { loadConfig } from '../core/workspace/config.js';
+import { isDashboardHelper } from '../core/dashboard/helper.js';
 import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
 import { ConversationFileError, readConversationFile, saveConversationFileAsync } from '../agent/conversation-files.js';
 import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
 import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
-import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
+import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import type { WorkSummary } from '../agent/conversation-summary.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
@@ -40,6 +41,7 @@ const findListedSession: FindResumableSession = async (root, agent, sessionId) =
  * one first, as for a terminal. That can take a while, and the workspace may have been archived meanwhile.
  */
 export async function prepareForAgent(root: string): Promise<void> {
+  if (isDashboardHelper(root)) return;
   await upgradeWorkspaceToRunningVersion(root);
   assertWorkspaceActive(await loadWorkspaceManifest(root), 'start assistant sessions');
 }
@@ -103,7 +105,8 @@ export function registerConversationRoutes(
     const cwd = await resolveWorkspace(c.req.param('id'));
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
-      const items = await listAgents(c.req.query('refresh') === '1');
+      const all = await listAgents(c.req.query('refresh') === '1');
+      const items = isDashboardHelper(cwd) ? all.filter((item) => isConversationAgent(item.id) && CHAT_HARNESSES[item.id].mcp?.onlyServerMeta) : all;
       const installed = new Set(items.filter(item => item.installed).map(item => item.id));
       const last = conversations.lastAgent(cwd, installed);
       const first = last ?? (await loadConfig({ quiet: true })).defaultAssistant;
@@ -290,6 +293,10 @@ export function registerConversationRoutes(
         if (effort !== undefined && (typeof effort !== 'string' || !effort.trim())) {
           return c.json({ error: 'Invalid effort.' }, 400);
         }
+        if (body.firstMessage !== undefined && (typeof body.firstMessage !== 'string' || body.firstMessage.length > maxMessageLength)) {
+          return c.json({ error: 'Invalid first message.' }, 400);
+        }
+        const firstMessage = body.firstMessage;
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
           const sessionId = (body.resume as { sessionId?: unknown } | null)?.sessionId;
@@ -304,7 +311,7 @@ export function registerConversationRoutes(
         // Read right before the start, serialized against queued room writes so another window's start/show cannot race.
         const result = await conversations.withSerializedRecords(cwd, () => {
           const before = conversations.get(cwd);
-          const id = conversations.start(cwd, agent, previousId, resume, resume ? undefined : { model, effort });
+          const id = conversations.start(cwd, agent, previousId, resume, resume ? undefined : { model, effort, firstMessage });
           return { id, ...(before && isUnusedConversation(before) ? { replacedId: before.id } : {}) };
         });
         return c.json(result, 202);

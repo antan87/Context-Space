@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, ChartColumn, ChartLine, Check, CodeXml, Ellipsis, Hash, MessageSquare, Pencil, RefreshCw, Scaling, ShieldCheck, Table2, Trash2 } from 'lucide-react';
 import type { DashboardRange, DayReading, Vendor, WidgetDrawing, WidgetResult, WidgetSize, WidgetView } from '../../../../src/shared/dashboard.js';
@@ -27,13 +27,14 @@ interface Props {
   picked: boolean;
   /** The person is arranging: the widget can be dragged, and moved with the arrow keys. */
   moving: boolean;
+  /** The helper just added it. */
+  arrived?: boolean;
   onAction: (action: WidgetAction) => void;
   onDropped: (from: string) => void;
   /** Tells the page what the widget shows now, so that a question can take it along. */
-  onData: (id: string, result: WidgetResult | undefined) => void;
 }
 
-export function BoardWidget({ board, view, size, range, readings, vendor, picked, moving, onAction, onDropped, onData }: Props) {
+export function BoardWidget({ board, view, size, range, readings, vendor, picked, moving, arrived, onAction, onDropped }: Props) {
   const { widget, allowed, digest, connection } = view;
   const { id, title } = widget;
   const KindIcon = KIND_ICON[widget.draw.kind];
@@ -49,8 +50,6 @@ export function BoardWidget({ board, view, size, range, readings, vendor, picked
     },
   });
   const result = data.data, wrong = data.error?.message ?? result?.problem?.message;
-  useEffect(() => onData(id, result), [id, result, onData]);
-  useEffect(() => () => onData(id, undefined), [id, onData]);
 
   const keys = (event: KeyboardEvent) => {
     if (!moving || event.target !== event.currentTarget) return;
@@ -70,6 +69,7 @@ export function BoardWidget({ board, view, size, range, readings, vendor, picked
         'group relative flex min-w-0 flex-col overflow-hidden rounded-card border border-border bg-card px-4 pt-3.5 pb-3 transition-[border-color,box-shadow] duration-150 focus-within:z-10 hover:z-10 [@media(hover:hover)]:hover:border-border-hover [@media(hover:hover)]:hover:shadow-card-hover',
         SPAN[size],
         picked && 'z-10 border-primary bg-row-hover-now-soft ring-1 ring-primary/40',
+        arrived && 'border-primary ring-1 ring-primary',
         moving && 'cursor-grab border-dashed border-primary/60 focus-visible:outline-2 focus-visible:outline-ring [&_input]:pointer-events-none',
       )}
     >

@@ -129,18 +129,97 @@ test('widgets say what is unusual, share the day you point at, and can be sized,
   expect((await boards.view('shop')).layout[0]).toEqual({ widget: 'refunds', size: 'M' });
 });
 
-test('a question goes to the chat unsent, with the data of the widgets you picked', async ({ page }, info) => {
+/** The helper's chat, on a connection that stays open as the server's does. Returns what the page asked for. */
+async function helperChat(page: Page, snapshot: object | null = null) {
+  const asked: Record<string, unknown>[] = [];
+  await page.addInitScript((first) => {
+    const at = window as unknown as { helperTells: (chat: unknown) => void };
+    const open = new Set<ReadableStreamDefaultController<Uint8Array>>(), plain = window.fetch;
+    let shown: unknown = first;
+    const line = () => new TextEncoder().encode(`data: ${JSON.stringify(shown)}\n\n`);
+    at.helperTells = (chat) => { shown = chat; for (const one of open) one.enqueue(line()); };
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.endsWith('dashboards/conversation') || (init?.method ?? 'GET') !== 'GET') return plain(input, init);
+      let mine: ReadableStreamDefaultController<Uint8Array>;
+      return new Response(new ReadableStream<Uint8Array>({ start(one) { mine = one; open.add(one); one.enqueue(line()); }, cancel() { open.delete(mine); } }));
+    };
+  }, snapshot);
+  await page.route('**/api/workspace/*dashboards/conversation', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    asked.push(body);
+    await route.fulfill({ status: 202, json: { id: 'chat-1' } });
+    const answered = chat([{ kind: 'user', text: body.firstMessage ?? body.text }, { kind: 'agent', text: 'Refunds jumped to **40** today.' }]);
+    await page.evaluate((next) => (window as unknown as { helperTells: (chat: unknown) => void }).helperTells(next), answered);
+  });
+  return asked;
+}
+const chat = (entries: object[], status = 'ready') => ({ id: 'chat-1', agent: 'claude', agentName: 'Claude', status, entries, ...(status === 'working' ? { turnId: 'turn-1' } : {}) });
+
+test('the helper answers beside the dashboard without a workspace, and hands a question over', async ({ page }, info) => {
+  const asked = await helperChat(page);
   await openDashboards(page, info, true);
   await expect(page.getByRole('article', { name: 'Refunds' })).toContainText('40');
   await page.getByRole('button', { name: 'Ask about Refunds' }).click();
   await page.getByPlaceholder('Ask about this').fill('Why the jump?');
-  await page.getByRole('button', { name: 'Ask in alpha work' }).click();
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  const helper = page.getByRole('complementary', { name: 'Dashboard helper' });
+  await expect(helper).toContainText('Refunds jumped to 40 today.');
+  // It names the widget and leaves the numbers to the helper, which may read only what agents may read.
+  expect(asked).toEqual([{ action: 'start', agent: 'claude', id: null, firstMessage: 'Why the jump?\n\nThis is about “Refunds” (refunds).' }]);
+  await expect(page.getByRole('article', { name: 'Refunds' })).toBeInViewport();
+  await expect(page).toHaveURL(/dashboards/);
+  await page.screenshot({ path: info.outputPath('helper.png') });
+  await helper.getByRole('button', { name: 'Send to a workspace' }).click();
   await page.getByRole('menuitem', { name: 'beta work' }).click();
-  await page.getByRole('button', { name: 'Open in chat' }).click();
   await expect(page).toHaveURL(/workspaces\/beta/);
   const message = page.getByRole('textbox').filter({ hasText: 'Why the jump?' });
-  await expect(message).toHaveValue(/Refunds \(Shop system, read .*\nUnusual\. Normally 3 to 5[\s\S]*: 40/);
-  await expect(message).not.toHaveValue(/Open orders/);
+  await expect(message).toHaveValue(/The dashboard helper answered this[\s\S]*Refunds jumped[\s\S]*dashboard "shop"/);
+});
+
+test.describe('without any workspace', () => {
+  test.use({ workspacesData: [[], { option: true }] });
+  test('the first question makes a dashboard and reaches the helper', async ({ page }, info) => {
+    const asked = await helperChat(page);
+    const { boards } = await openDashboards(page, info);
+    await page.getByRole('button', { name: 'Ask: What should I track?' }).click();
+    const helper = page.getByRole('complementary', { name: 'Dashboard helper' });
+    await expect(helper).toContainText('Refunds jumped');
+    expect(asked).toMatchObject([{ action: 'start', firstMessage: 'What should I track?' }]);
+    expect((await boards.list()).boards).toHaveLength(1);
+    await helper.getByRole('button', { name: 'Close the helper' }).click();
+    await expect(page.getByRole('textbox', { name: 'Ask the helper, or say what you want to see' })).toBeVisible();
+  });
+});
+
+test('after connecting what the helper asked for, the helper goes on by itself', async ({ page }, info) => {
+  const asked = await helperChat(page, chat([{ kind: 'user', text: 'Show stars' }, { kind: 'agent', text: 'Connect GitHub below.' }]));
+  const { boards } = await openDashboards(page, info, true);
+  await page.getByPlaceholder('Ask, or say what you want to see').fill('Hello');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  const helper = page.getByRole('complementary', { name: 'Dashboard helper' });
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(helper.getByRole('button', { name: 'Send to a workspace' })).toBeVisible();
+  await boards.askForSource('shop', null, { why: 'Stars', vendor: 'github', filled: { fields: { owner: 'acme', repo: 'site' } }, readyMade: ['stars'] });
+  const card = helper.getByRole('form', { name: 'To show “Stars”, an agent needs GitHub' });
+  await expect(card).toBeVisible();
+  await expect(helper.getByRole('button', { name: 'Send to a workspace' })).toBeHidden();
+  await card.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect.poll(() => asked.at(-1)?.text).toBe('I connected GitHub. Already on the dashboard: Stars. Go on.');
+  await expect(page.getByRole('article', { name: 'Stars' })).toBeVisible();
+});
+
+test('what the page asks while the helper works waits in its text box, and what it adds is marked', async ({ page }, info) => {
+  const asked = await helperChat(page, chat([{ kind: 'user', text: 'Show stock' }], 'working'));
+  const { boards, dashboards, connection } = await openDashboards(page, info, true);
+  await page.getByPlaceholder('Ask, or say what you want to see').fill('And parcels');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  const helper = page.getByRole('complementary', { name: 'Dashboard helper' });
+  await expect(helper.getByRole('textbox')).toHaveValue('And parcels');
+  await expect(helper.getByRole('button', { name: 'Send', exact: true })).toBeHidden();
+  expect(asked).toEqual([]);
+  await dashboards.addStarters((await boards.root('shop'))!, connection, ['open']);
+  await expect(page.locator('[data-widget].ring-1')).toHaveCount(1);
 });
 
 test('an agent asks for a source, and the person sees the address and decides', async ({ page }, info) => {
@@ -180,6 +259,7 @@ test('an agent fills in what it knows, and the person checks it and gives the ke
 });
 
 test('an agent can be asked for help from the card, also after a failed try, without the error text or the key', async ({ page }, info) => {
+  const asked = await helperChat(page);
   await openDashboards(page, info, true);
   await page.getByRole('button', { name: 'Sources' }).click();
   await page.getByRole('dialog', { name: 'Sources' }).getByRole('button', { name: 'Connect Cloudflare' }).click();
@@ -192,9 +272,9 @@ test('an agent can be asked for help from the card, also after a failed try, wit
   await page.screenshot({ path: info.outputPath('help-card.png') });
   await card.getByRole('button', { name: 'Ask an agent what went wrong' }).click();
   await expect(card).toBeHidden();
-  const draft = page.getByRole('textbox').filter({ hasText: 'Help me connect Cloudflare. I tried, and it did not work.' });
-  await expect(draft).toContainText('dashboard_sources');
-  await expect(draft).not.toContainText('wrong');
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0].firstMessage).toMatch(/^Help me connect Cloudflare\. I tried, and it did not work\.[\s\S]*dashboard_sources/);
+  expect(JSON.stringify(asked)).not.toContain('wrong');
   await page.screenshot({ path: info.outputPath('help-chat.png') });
 });
 
