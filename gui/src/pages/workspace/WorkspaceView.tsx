@@ -12,6 +12,8 @@ import { PageLookingIcon } from '../../app/OnlyLooking.js';
 import { WorkspaceHeader } from '../../features/workspace-shell/WorkspaceHeader.js';
 import { branchDrifts, switchBackCommand } from '../../features/worktrees/branchDrift.js';
 import type { WorktreeTitleOverride } from '../../features/worktrees/worktreeStore.js';
+import { useConfig } from '../../lib/api/config.js';
+import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { perfMark } from '../../lib/perfMarks.js';
 import type { Feature, WorkspaceStatus } from '../../types.js';
 import { arrangePanes } from './arrangePanes.js';
@@ -33,6 +35,9 @@ import { useRestore } from './useRestore.js';
 import { useWorkspaceChecks } from './useWorkspaceChecks.js';
 import { WorkspaceMenuItems } from './WorkspaceMenuItems.js';
 import { WorkspacePanel } from './WorkspacePanel.js';
+
+// Only for who turned phones on, so nobody else loads it. Without it the header just has one button less.
+const ShowOnPhone = loadWhenShown(() => import('./ShowOnPhone.js').then((module) => module.ShowOnPhone), { failed: null });
 
 export interface WorkspaceViewProps {
   customTitles: Record<string, WorktreeTitleOverride>;
@@ -59,6 +64,7 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
   section: WorkspaceSection;
 }) {
   const id = workspace.branchName;
+  const phones = useConfig().data?.config.phonePreview?.on === true;
   const archived = Boolean(workspace.archivedAt);
   const status = workspaceStatuses[id];
   const reviewOpen = useCodeWindowOpen(id);
@@ -136,6 +142,7 @@ export function WorkspaceView({ workspace, section, customTitles, workspaces, wo
         )}
         actions={!archived && <>
           <OpenInEditor workspaceId={id} showToast={showToast} />
+          {phones && <ShowOnPhone key={workspace.id} workspaceId={workspace.id} showToast={showToast} />}
           <DockSecondWorkspace workspaceId={id} workspaces={workspaces} titleOf={titleOf} />
         </>}
         menuItems={<WorkspaceMenuItems workspace={workspace} restore={restore} onArchive={page.handleArchiveWorkspace}

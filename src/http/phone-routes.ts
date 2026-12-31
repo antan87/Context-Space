@@ -14,6 +14,7 @@ import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } 
 const workspaces = z.union([z.literal('all'), z.array(z.string().min(1).max(200)).min(1).max(500)]);
 const turnInput = z.strictObject({ on: z.boolean() });
 const workspacesInput = z.strictObject({ workspaces });
+const workspaceInput = z.strictObject({ workspace: z.string().min(1).max(200) });
 const pairingInput = z.strictObject({ workspaces, approves: z.boolean().optional() });
 const phoneInput = z.union([workspacesInput, z.strictObject({ approves: z.boolean() })]);
 const acceptInput = z.strictObject({ checkNumber: z.string().regex(/^\d{6}$/) });
@@ -69,6 +70,11 @@ export function registerPhoneRoutes(app: Hono, access: PhoneAccess, session = da
     const input = await read(c, phoneInput);
     const id = c.req.param('id');
     return input ? answer(c, () => ('approves' in input ? access.setApproves(id, input.approves) : access.setWorkspaces(id, input.workspaces))) : c.json({ error: 'Choose at least one workspace.' }, 400);
+  });
+  /** One more workspace, from inside that workspace. */
+  app.post('/api/phones/:id/workspaces', async (c) => {
+    const input = await read(c, workspaceInput);
+    return input ? answer(c, () => access.addWorkspace(c.req.param('id'), input.workspace)) : c.json({ error: 'Choose a workspace.' }, 400);
   });
   app.delete('/api/phones/:id', (c) => answer(c, () => access.remove(c.req.param('id'))));
 }

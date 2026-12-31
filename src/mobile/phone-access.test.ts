@@ -262,6 +262,19 @@ describe('phone access over a real connection', () => {
     expect(later.workspacesOf(id)).toEqual([]);
   });
 
+  it('lets a phone use one more workspace, next to what it already may', async () => {
+    const access = makeAccess();
+    await access.turn(true);
+    const { id } = (await pair(access)).shown.phones[0]!;
+    await Promise.all([access.addWorkspace(id, 'docs'), access.addWorkspace(id, 'blog'), access.addWorkspace(id, 'docs')]);
+    expect(access.workspacesOf(id)).toEqual(['shop', 'docs', 'blog']);
+    await access.setWorkspaces(id, 'all');
+    await access.addWorkspace(id, 'docs');
+    expect(access.workspacesOf(id)).toBe('all');
+    await access.remove(id);
+    await expect(access.addWorkspace(id, 'docs')).rejects.toThrow('no longer connected');
+  });
+
   it('needs a network to make a code', async () => {
     const access = new PhoneAccess({ dir: () => dir, computerName: 'PC', port: 0, address: async () => null, handle: async () => null });
     cleanUp.push(() => access.close());

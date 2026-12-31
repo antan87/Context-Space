@@ -10,7 +10,7 @@ function setup(session = true, onThisComputer = true) {
   const state = { on: true, phones: [], pairing: { step: 'closed' } };
   const access = {
     state: vi.fn(async () => state), turn: vi.fn(async () => state), turnAway: vi.fn(async () => state), startPairing: vi.fn(async () => state), accept: vi.fn(async () => state),
-    cancelPairing: vi.fn(() => state), setWorkspaces: vi.fn(async () => state), setApproves: vi.fn(async () => state), remove: vi.fn(async () => state),
+    cancelPairing: vi.fn(() => state), setWorkspaces: vi.fn(async () => state), addWorkspace: vi.fn(async () => state), setApproves: vi.fn(async () => state), remove: vi.fn(async () => state),
   };
   registerPhoneRoutes(app, access as unknown as PhoneAccess, { validate: () => session } as unknown as typeof dashboardSessionAccess, undefined, async () => onThisComputer);
   const send = (method: string, path = '', body?: unknown, site = 'same-origin') => app.request(`/api/phones${path}`, {
@@ -21,7 +21,7 @@ function setup(session = true, onThisComputer = true) {
 
 const everything = [
   ['GET', ''], ['POST', '', { on: true }], ['POST', '/away', { on: true }], ['POST', '/pairing', { workspaces: ['shop'] }], ['POST', '/pairing/accept', { checkNumber: '123456' }],
-  ['DELETE', '/pairing'], ['PUT', '/p1', { workspaces: ['shop'] }], ['DELETE', '/p1'],
+  ['DELETE', '/pairing'], ['PUT', '/p1', { workspaces: ['shop'] }], ['POST', '/p1/workspaces', { workspace: 'docs' }], ['DELETE', '/p1'],
 ] as const;
 
 describe('phone routes', () => {
@@ -54,6 +54,7 @@ describe('phone routes', () => {
     expect(access.accept).toHaveBeenCalledExactlyOnceWith('123456');
     expect(access.cancelPairing).toHaveBeenCalledTimes(1);
     expect(access.setWorkspaces).toHaveBeenCalledExactlyOnceWith('p1', ['shop']);
+    expect(access.addWorkspace).toHaveBeenCalledExactlyOnceWith('p1', 'docs');
     expect(access.remove).toHaveBeenCalledExactlyOnceWith('p1');
   });
 
@@ -64,6 +65,7 @@ describe('phone routes', () => {
     expect((await send('POST', '/pairing', { workspaces: [] })).status).toBe(400);
     expect((await send('POST', '/pairing/accept', { checkNumber: '12' })).status).toBe(400);
     expect((await send('PUT', '/p1')).status).toBe(400);
+    expect((await send('POST', '/p1/workspaces', { workspace: '' })).status).toBe(400);
     expect((await send('PUT', '/p1', { workspaces: 'some' })).status).toBe(400);
     expect((await send('PUT', '/p1', { workspaces: 'all' })).status).toBe(200);
     expect((await send('PUT', '/p1', { approves: 'yes' })).status).toBe(400);
