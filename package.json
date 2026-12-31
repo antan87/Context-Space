@@ -73,6 +73,7 @@
     "@hono/node-server": "^2.1.13",
     "@inquirer/prompts": "^10.0.2",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "@noble/ciphers": "^2.5.0",
     "@openai/codex-sdk": "0.179.0",
     "@vscode/tree-sitter-wasm": "^0.3.1",
     "chalk": "^6.0.0",

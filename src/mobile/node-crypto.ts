@@ -1,11 +1,13 @@
 /**
  * @module mobile/node-crypto
- * Node's own ciphers in the shape `shared/noise` asks for.
+ * Node's own keys and hashes in the shape `shared/noise` asks for. The cipher is a library's, the one the phone app uses:
+ * the desktop app runs in Electron, whose Node has no ChaCha20-Poly1305.
  */
 
-import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync } from 'node:crypto';
+import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync } from 'node:crypto';
 
-import { NOISE_KEY_BYTES, NOISE_TAG_BYTES, type NoiseCrypto, type NoiseKeyPair } from '../shared/noise.js';
+import { NOISE_KEY_BYTES, type NoiseCrypto, type NoiseKeyPair } from '../shared/noise.js';
 
 // Node reads a raw X25519 key only inside its DER wrapping, which is the same for every key.
 const PRIVATE_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
@@ -36,16 +38,6 @@ export const nodeNoiseCrypto: NoiseCrypto = {
   },
   sha256: (data) => new Uint8Array(createHash('sha256').update(data).digest()),
   hmacSha256: (key, data) => new Uint8Array(createHmac('sha256', key).update(data).digest()),
-  encrypt(key, nonce, ad, plaintext) {
-    const cipher = createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: NOISE_TAG_BYTES });
-    cipher.setAAD(ad, { plaintextLength: plaintext.length });
-    return new Uint8Array(Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]));
-  },
-  decrypt(key, nonce, ad, ciphertext) {
-    const end = ciphertext.length - NOISE_TAG_BYTES;
-    const decipher = createDecipheriv('chacha20-poly1305', key, nonce, { authTagLength: NOISE_TAG_BYTES });
-    decipher.setAAD(ad, { plaintextLength: end });
-    decipher.setAuthTag(ciphertext.subarray(end));
-    return new Uint8Array(Buffer.concat([decipher.update(ciphertext.subarray(0, end)), decipher.final()]));
-  },
+  encrypt: (key, nonce, ad, plaintext) => chacha20poly1305(key, nonce, ad).encrypt(plaintext),
+  decrypt: (key, nonce, ad, ciphertext) => chacha20poly1305(key, nonce, ad).decrypt(ciphertext),
 };
