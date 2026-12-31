@@ -18,9 +18,10 @@ function QrCode({ text }: { text: string }) {
     const { size, data } = encode(text, { ecc: 'M', border: 4 });
     return { size, path: data.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join('') };
   }, [text]);
+  // A path is black unless something colours it.
   return (
-    <svg role="img" aria-label="Code for your phone" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="size-56 shrink-0 rounded-card border border-border bg-white text-black">
-      <path d={path} fill="currentColor" />
+    <svg role="img" aria-label="Code for your phone" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="w-56 shrink-0 rounded-card border border-border bg-white">
+      <path d={path} />
     </svg>
   );
 }
@@ -178,7 +179,7 @@ export function PhonesPanel({ workspaces }: { workspaces: readonly Workspace[] }
       {canAdd && pairing?.step === 'code' && (
         <div className="flex flex-wrap items-start gap-6">
           <QrCode text={pairing.code} />
-          <div className="min-w-0 flex-1 basis-56 space-y-3 text-sm">
+          <div className="min-w-0 flex-1 basis-52 space-y-3 text-sm">
             <p className="font-medium">Scan this with the ContextSpace app on your phone</p>
             <p className="text-muted-foreground">It works once, until {clockText(pairing.expiresAt)}. Your phone must be on the same Wi-Fi. You approve it here before it can connect.</p>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => endPairing('/pairing', 'DELETE')}>Cancel</Button>
