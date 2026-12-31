@@ -163,6 +163,11 @@ export class PhoneAccess {
     return this.shown();
   }
 
+  async addWorkspace(phoneId: string, workspace: string): Promise<PhoneAccessShown> {
+    await this.known().phones.addWorkspace(phoneId, workspace);
+    return this.shown();
+  }
+
   /** Whether a phone may allow what an agent asks permission for now. */
   mayApprove(phoneId: string): boolean {
     return this.opened?.phones.mayApprove(phoneId) ?? false;

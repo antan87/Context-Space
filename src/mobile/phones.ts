@@ -203,6 +203,11 @@ export class Phones {
     await this.changeOne(phoneId, (phone) => ({ ...phone, workspaces: once(workspaces) }));
   }
 
+  /** Next to what the phone has when this is saved, so a choice made elsewhere meanwhile stays. */
+  async addWorkspace(phoneId: string, workspace: string): Promise<void> {
+    await this.changeOne(phoneId, (phone) => (phone.workspaces === 'all' ? phone : { ...phone, workspaces: once([...phone.workspaces, workspace]) }));
+  }
+
   async setRing(phoneId: string, ring: RingTarget | null): Promise<void> {
     const now = this.data.phones.find(({ id }) => id === phoneId)?.ring;
     if (now?.token === ring?.token && now?.service === ring?.service) return;

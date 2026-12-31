@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import type { PhoneAccessShown } from '../../../../src/shared/phone-access.js';
+import type { PhoneAccessShown, PhoneShown } from '../../../../src/shared/phone-access.js';
 import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 const phonesKey = ['phones'];
@@ -19,6 +19,22 @@ async function request({ method, path = '', body }: PhoneChange | { method: 'GET
   const answer = await response.json().catch(() => ({})) as PhoneAccessShown & { error?: string };
   if (!response.ok) throw new Error(answer.error ?? 'ContextSpace did not answer. Try again.');
   return answer;
+}
+
+/** The phones that may use some workspaces but not this one, and letting one of them use it too. */
+export function usePhonesWithout(workspaceId: string) {
+  const client = useQueryClient();
+  const { data } = useQuery({ queryKey: phonesKey, queryFn: ({ signal }) => request({ method: 'GET' }, signal), retry: false });
+  const { mutate, isPending } = useMutation({
+    mutationFn: ({ id }: PhoneShown) => request({ method: 'POST', path: `/${encodeURIComponent(id)}/workspaces`, body: { workspace: workspaceId } }),
+    onSuccess: async (now) => {
+      await client.cancelQueries({ queryKey: phonesKey });
+      client.setQueryData(phonesKey, now);
+    },
+    onError: () => client.invalidateQueries({ queryKey: phonesKey }),
+  });
+  const phones = data?.on ? data.phones.filter(({ workspaces, removalNotSaved }) => !removalNotSaved && workspaces !== 'all' && !workspaces.includes(workspaceId)) : [];
+  return { phones, add: mutate, adding: isPending };
 }
 
 /** The phones that may reach this computer, and changing that. Every change answers with how it is now. */
