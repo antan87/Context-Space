@@ -50,9 +50,7 @@ export function SettingsMenu({ branch, title, defaults, onNavigate }: {
     onNavigate(global);
   }
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger className="flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium hover:bg-accent data-popup-open:bg-accent max-sm:px-1">
-      <Settings size={16} className="max-[380px]:hidden" /> Settings
-    </PopoverTrigger>
+    <PopoverTrigger render={<IconButton label="Settings" icon={<Settings />} size="sm" className="shrink-0 data-popup-open:bg-accent" />} />
     <PopoverPopup initialFocus={headingRef} align="end" className="w-[26rem] max-w-[calc(100vw-1rem)]" viewportClassName="py-0">
       <div tabIndex={-1} ref={headingRef} className="flex items-center justify-between border-b py-2 outline-none">
         <PopoverTitle className="text-base">Settings</PopoverTitle>

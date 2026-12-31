@@ -681,6 +681,25 @@ test('Waiting for you counts workspaces, keeps the draft and scroll position, an
   await expect(page).toHaveURL(/alpha\/chat$/);
 });
 
+test('the waiting control keeps its name and count when the header gets narrow', async ({ page }) => {
+  const question = { id: 'format', title: 'Choose a format', holdsUp: ['Release reports'] };
+  await page.route('**/api/needs-you?*', route => route.fulfill({ json: { workspaces: [
+    { workspaceId: 'beta', questions: [question], proposals: [], closedByAi: [], failedChecks: [] },
+  ] } }));
+  await page.goto('/#/overview');
+  const waiting = page.getByRole('banner').getByRole('button', { name: /Waiting for you.*1 workspace/ });
+  const label = waiting.getByText('Waiting for you', { exact: true });
+  await expect(label).toHaveCSS('position', 'static');
+
+  await page.setViewportSize({ width: 420, height: 800 });
+  await expect(label).toHaveCSS('position', 'absolute');
+  await expect(waiting.getByText('1 workspace', { exact: true })).toBeVisible();
+  await waiting.focus();
+  await expect(page.locator('[data-slot="tooltip-popup"]')).toHaveText('Waiting for you · 1 workspace');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Waiting for you' })).toContainText('Choose a format');
+});
+
 test('Settings separates app defaults from the active workspace and opens its brief', async ({ page }) => {
   await page.route('**/api/editor-detect', route => route.fulfill({ json: [{ name: 'VS Code', command: 'code', detected: true }] }));
   await page.route('**/api/workspace/alpha/sessions', route => route.fulfill({ json: { sessions: [] } }));

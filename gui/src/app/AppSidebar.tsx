@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, Globe, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, PanelsTopLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
-import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, Tooltip, TooltipPopup, TooltipTrigger, useMediaQuery } from '../design/index.js';
+import { ArrowLeft, ArrowLeftRight, Cable, ChartSpline, CornerUpLeft, FileDiff, FolderOpen, GitPullRequest, Globe, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, Target, X, Zap } from 'lucide-react';
+import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../lib/brand.js';
 import { AllWork } from './AllWork.js';
@@ -45,7 +45,7 @@ import { MenuTool } from './MenuTool.js';
 import { useWorkedElsewhere } from './workedElsewhere.js';
 import { OtherWorkspaces } from './OtherWorkspaces.js';
 import { WaitingMenu } from './WaitingMenu.js';
-import { UsageMenu } from './UsageMenu.js';
+import { HeaderMoreMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
 import { waitingWork, waitsText, useWaitingPrompts } from './waitingWork.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
@@ -321,7 +321,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     </Link>
   );
 
-  const menuActions = <>
+  const waitingAction = (
     <WaitingMenu items={waiting} title={id => {
       const entry = workspaces.find(ws => ws.branchName === id);
       return entry ? titleOf(entry) : id;
@@ -338,18 +338,15 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         reveal(id);
         navigate(chatPath(id));
       }} />
-    <Tooltip>
-      <TooltipTrigger render={<Link to="/dashboards" aria-label="Dashboards" aria-current={pathname.startsWith('/dashboards') ? 'page' : undefined}
-        onClick={() => { setSheet(false); leaveForGlobalDestination(); }}
-        className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary max-sm:hidden"><PanelsTopLeft size={16} /></Link>} />
-      <TooltipPopup>Dashboards</TooltipPopup>
-    </Tooltip>
-    <UsageMenu onNavigate={() => { setSheet(false); leaveForGlobalDestination(); }} />
+  );
+  const menuActions = <>
     <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
       onNavigate={global => {
         setSheet(false);
         if (global) leaveForGlobalDestination();
       }} />
+    <HeaderMoreMenu dashboardsCurrent={pathname.startsWith('/dashboards')}
+      onNavigate={() => { setSheet(false); leaveForGlobalDestination(); }} />
   </>;
 
   const menu = workspace && <nav aria-label="This work" className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-[var(--divider)] bg-card">
@@ -413,18 +410,17 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
           {!docked && <span className="max-[380px]:sr-only">{workspace ? 'Menu' : 'All work'}</span>}
         </button>}
         {narrow && <span className="min-w-0 flex-1 truncate text-sm font-semibold max-[540px]:invisible" title={title}>{title ?? BRAND_NAME}</span>}
-        {(!sheet || docked) && <button type="button" ref={findButton} onClick={() => find()} aria-keyshortcuts="Control+k Meta+k"
-          className={cn('flex min-h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs hover:bg-accent',
-            !narrow && 'mx-auto min-w-0 w-full max-w-sm shrink border border-border text-muted-foreground')} aria-label="Find">
-          <Search size={14} /> <span className="max-sm:sr-only truncate">{narrow ? 'Find' : 'Find workspaces, files and conversations'}</span>
-          {!narrow && <kbd className="ml-auto shrink-0 whitespace-nowrap">Ctrl K</kbd>}
-        </button>}
         {!narrow && !docked && !sheet && goalShortcut}
         {!narrow && workspace && !docked && <Button variant="ghost" size="sm" disabled={!previous}
           onClick={switchBack} aria-keyshortcuts="Alt+J" title={previous && titleOf(previous)}>
           <ArrowLeft size={14} /> Switch back <kbd>Alt J</kbd>
         </Button>}
-        {(!sheet || docked) && menuActions}
+        {(!sheet || docked) && <div className="ml-auto flex shrink-0 items-center gap-1">
+          {waitingAction}
+          <IconButton ref={findButton} label="Find" shortcut="Ctrl K" icon={<Search />} size="sm"
+            onClick={() => find()} aria-keyshortcuts="Control+k Meta+k" />
+          {menuActions}
+        </div>}
         {props.updateNotice && <div aria-label={props.updateFailed ? "Update needs attention" : "Update available"}>{props.updateNotice}</div>}
       </header>
       {workspace && !archived && narrow && <nav inert={sheet || undefined} aria-label="Workspace shortcuts"
@@ -468,7 +464,10 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
           initialFocus={menuFirst} className={narrow ? 'w-full max-w-none' : 'w-[min(280px,88vw)]'}>
           <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-3">
             <SheetTitle className="sr-only">Workspace menu</SheetTitle>
-            {sheet && !docked && menuActions}
+            {sheet && !docked && <div className="flex min-w-0 items-center gap-1">
+              {waitingAction}
+              {menuActions}
+            </div>}
             <SheetClose render={<IconButton label="Close menu" icon={<X />} />} />
           </div>
           {menu}
