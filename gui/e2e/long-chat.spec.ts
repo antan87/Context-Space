@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 
 const alpha = {
@@ -51,6 +52,79 @@ test('switches between open conversations without flashing another chat or losin
   await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeVisible();
   expect(new Set(frames.map(({ header }) => header))).toEqual(new Set(['alpha', 'beta']));
   expect(frames.filter(({ header, chat, working }) => header !== chat || !working)).toEqual([]);
+});
+
+const gamma = { ...alpha, id: 'gamma', branchName: 'gamma', name: 'Gamma', workspacePath: '/ws/gamma' };
+
+test.describe('a chat the dock has let go', () => {
+  test.use({ workspacesData: [[alpha, beta, gamma], { option: true }] });
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const opened = new Set<string>();
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const workspace = /^\/api\/workspace\/(\w+)\/conversation$/.exec(new URL(url, location.href).pathname)?.[1];
+        if (!workspace || (init?.method ?? 'GET') !== 'GET') return originalFetch(input, init);
+        // The second answer is slow, so what is drawn before it arrives can be seen.
+        if (opened.has(workspace)) await new Promise((resolve) => setTimeout(resolve, 600));
+        opened.add(workspace);
+        const chat = {
+          id: `room-${workspace}`, agent: 'claude', agentName: 'Claude', status: 'working', turnId: 'turn',
+          entries: Array.from({ length: 120 }, (_, n) => ({ kind: 'user', text: `${workspace} question ${n}` })),
+        };
+        return new Response(new ReadableStream({
+          start: (controller) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chat)}\n\n`)),
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+      };
+    });
+  });
+
+  const paneOf = (page: Page, name: string) => page.locator(`[data-workspace-pane="${name}"]`);
+  const listOf = (page: Page, name: string) => paneOf(page, name).locator('.overflow-y-auto').first();
+  /** Alt and a number goes to that workspace without loading the page again. */
+  const go = (page: Page, key: '1') => page.keyboard.press(`Alt+${key}`);
+  async function visitAll(page: Page, leaveAlpha: () => Promise<void> = async () => {}) {
+    await page.goto('/#/workspaces/alpha/chat');
+    await expect(paneOf(page, 'alpha').getByText('alpha question 0', { exact: true }).last()).toBeAttached();
+    await leaveAlpha();
+    await page.goto('/#/workspaces/beta/chat');
+    await expect(paneOf(page, 'beta').getByText('beta question 119')).toBeVisible();
+    await page.goto('/#/workspaces/gamma/chat');
+    await expect(paneOf(page, 'gamma').getByText('gamma question 119')).toBeVisible();
+    await expect(paneOf(page, 'alpha')).toHaveCount(0);
+  }
+
+  test('comes back with its messages and working line, without an opening notice', async ({ page }) => {
+    await visitAll(page);
+    const frames = await page.evaluate(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', altKey: true, cancelable: true, bubbles: true }));
+      const seen: { newest: boolean; working: boolean }[] = [];
+      for (let frame = 0; frame < 20; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+        const pane = document.querySelector<HTMLElement>('[data-workspace-pane="alpha"]');
+        if (!pane?.getBoundingClientRect().height) continue;
+        seen.push({ newest: pane.textContent!.includes('alpha question 119'), working: Boolean(pane.querySelector('[data-agent-working]')) });
+      }
+      return seen;
+    });
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.filter(({ newest, working }) => !newest || !working)).toEqual([]);
+  });
+
+  test('comes back at the line the person was reading', async ({ page }) => {
+    const reading = paneOf(page, 'alpha').getByText('alpha question 40', { exact: true });
+    let top = 0;
+    await visitAll(page, async () => {
+      await reading.evaluate((line) => line.scrollIntoView({ block: 'center' }));
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      top = (await reading.boundingBox())!.y;
+    });
+    await go(page, '1');
+    await expect(listOf(page, 'alpha')).toBeVisible();
+    await expect.poll(async () => Math.abs(((await reading.boundingBox())?.y ?? 0) - top)).toBeLessThan(2);
+  });
 });
 
 type Chat = { entries: { kind: string; text: string }[] };

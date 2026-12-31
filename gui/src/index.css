@@ -77,6 +77,11 @@
   background: rgba(255, 255, 255, 0.18);
 }
 
+/* A chat still adding earlier messages above: the handle would shrink step by step. */
+.filling::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
 /* ─── Motion (respecting reduced-motion) ─────────────────────────────────────── */
 @utility animate-fade-in {
   animation: fade-in 0.16s ease-out both;

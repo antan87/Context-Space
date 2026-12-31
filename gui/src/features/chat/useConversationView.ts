@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { keep } from './chatMemory.js';
 import { streamConversation } from './conversationStream.js';
 import type { ConversationViewState } from './conversationViewState.js';
 
@@ -12,6 +13,14 @@ interface Subscription {
 }
 
 const streams = new Map<string, Subscription>();
+/** The last view of each stream that has stopped. */
+const stopped = new Map<string, View>();
+
+/** What this chat last showed, for a pane that is drawn again. */
+export const lastKnownView = (path: string) => {
+  const view = streams.get(path)?.view;
+  return view?.known ? view : stopped.get(path);
+};
 
 function subscribe(path: string, listener: () => void) {
   let subscription = streams.get(path);
@@ -48,6 +57,7 @@ function subscribe(path: string, listener: () => void) {
     subscription.listeners.delete(listener);
     if (!subscription.listeners.size) {
       subscription.stop();
+      if (subscription.view.known) keep(stopped, path, subscription.view);
       streams.delete(path);
     }
   };
