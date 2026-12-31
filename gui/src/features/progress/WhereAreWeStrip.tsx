@@ -15,6 +15,8 @@ import { planQuestionFor } from './stripPlan.js';
 import type { WhereAreWe } from './useWhereAreWe.js';
 
 const RING_SIZE = 20;
+/** Each state has its own shape as well as its colour, so colour is never the only signal. */
+const STATE_MARK = { ai: '●', needs: '◆', reopened: '■', done: '✓', idle: '○' };
 
 export interface WhereAreWeBarProps {
   facts: ProgressFacts;
@@ -58,7 +60,7 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
         className="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md px-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
       >
         {showState && (
-          <span className="state-chip state-mark shrink-0 text-xs!" data-tone={state.tone} title={state.label}><span className="sr-only">{state.label}</span></span>
+          <span className="state-chip shrink-0 text-xs! before:hidden" data-tone={state.tone} title={state.label}><span aria-hidden="true">{STATE_MARK[state.tone]}</span><span className="sr-only">{state.label}</span></span>
         )}
         <span className="min-w-[4rem] flex-1 truncate text-xs font-medium text-foreground">
           {focusLine ? <>{focusLine.word && focusLine.word !== 'Now' && <span className="font-normal text-muted-foreground">{focusLine.word}: </span>}{focusLine.text}</>

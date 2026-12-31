@@ -30,7 +30,7 @@ export function ConversationHeader({ workspace, active, title, newConversation, 
     <header className="@container shrink-0 border-b border-border px-4 py-1">
       <div className="flex items-center gap-2">
         <h2 className={several ? 'max-w-[30%] shrink-0 truncate text-xs font-semibold' : 'sr-only'} title={title}>{title ?? 'New conversation'}</h2>
-        <div className="-ml-1.5 min-w-0 flex-1">
+        <div className="min-w-0 flex-1">
           <WhereAreWeSummary strip={strip} />
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

@@ -115,7 +115,7 @@ describe('WhereAreWeBar', () => {
   });
 
   it('says it needs you when a question in the plan waits, even when the chat asks nothing', () => {
-    expect(bar(facts(plan, { currentMilestoneId: 'b' }), { planQuestions: 1 })).toMatch(/data-tone="needs" title="Needs you"><span class="sr-only">Needs you</);
+    expect(bar(facts(plan, { currentMilestoneId: 'b' }), { planQuestions: 1 })).toMatch(/data-tone="needs" title="Needs you"><span aria-hidden="true">◆<\/span><span class="sr-only">Needs you</);
   });
 
   it('turns the chevron when open', () => {

@@ -376,7 +376,7 @@ test.describe('the plan in the chat', () => {
       await openChat(page, { facts, target: 'claude', events: nextFrame('Start "A question answered in the CLI is answered everywhere"') });
       await boardWithChat(page);
       const bar = strip(page);
-      await expect(bar.locator('.state-chip')).toHaveText('Checkpoints done');
+      await expect(bar.locator('.state-chip')).toContainText('Checkpoints done');
       // Split halves the window, so these widths walk the strip from roomy (about 580 px) down to where the Next button
       // is hidden (24rem), through the range where a 14rem Next button left too little room for the chip.
       let together = 0;
