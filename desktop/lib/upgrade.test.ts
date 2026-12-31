@@ -6,7 +6,9 @@ import { configureDesktopUserData, resolveDesktopUserData } from './upgrade.js';
 
 it('retains the installed 2.9 Windows identity while displaying the new brand', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  expect(manifest.build.appId).toBe('se.hogia.nexusflow');
+  expect(manifest.build.appId).toBe('io.github.antan87.desktop');
+  // The number Windows knows existing installations by. Another one installs a second app beside the old one.
+  expect(manifest.build.nsis.guid).toBe('3942fc78-d0f1-5143-8276-67bd8f1ed6f6');
   expect(manifest.build.productName).toBe('ContextSpace');
 });
 

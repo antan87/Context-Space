@@ -28,8 +28,8 @@ import {
 
 describe('getClaudeProjectFolderName', () => {
   it('matches Claude Code encoding for a Windows path (colon, backslash, dot, underscore)', () => {
-    expect(getClaudeProjectFolderName('C:\\Users\\anton.patron\\Git\\workspaces\\improve_las'))
-      .toBe('C--Users-anton-patron-Git-workspaces-improve-las');
+    expect(getClaudeProjectFolderName('C:\\Users\\jane.doe\\Git\\workspaces\\improve_api'))
+      .toBe('C--Users-jane-doe-Git-workspaces-improve-api');
   });
 
   it('maps each separator to its own dash without collapsing runs', () => {
