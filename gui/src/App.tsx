@@ -31,6 +31,7 @@ import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceSh
 import { useWorktreeNavigationState } from './features/worktrees/worktreeStore.js';
 import { loadWhenShown } from './lib/loadWhenShown.js';
 import { perfMarkOnce } from './lib/perfMarks.js';
+import { useTellHere } from './app/useTellHere.js';
 import { cn } from './lib/utils.js';
 
 const pageSpinner = (
@@ -78,6 +79,7 @@ function AppInner() {
   const update = useAppUpdate(showToast);
   const settings = useAppConfig({ onLoaded: () => void update.refresh(), onSaved: () => void refresh() });
   const { config, configExists, configLoading } = settings;
+  useTellHere(config?.phonePreview?.on === true);
   const appReady = Boolean(config) && configExists && !configLoading;
   useAppEventBus(appReady);
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);

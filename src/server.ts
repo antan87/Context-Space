@@ -9,19 +9,30 @@ import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type * as http from 'node:http';
 import * as fs from 'node:fs/promises';
+import { hostname } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { WebSocketServer } from 'ws';
 
 import { AccountUsageReader } from './agent/account-usage.js';
+import { cacheChatAgents } from './agent/acp/installation.js';
+import { lastQuestion } from './agent/asked-in-words.js';
+import { permissionHeading, type ConversationPermission } from './agent/conversation-types.js';
 import { Conversations } from './agent/conversations.js';
 import { loadConfig, getConfigDir } from './core/workspace/config.js';
+import { phonePreviewOf } from './core/workspace/phone-preview.js';
+import { listWorkspaces, loadFeatureConfig } from './core/workspace/workspace.js';
 import { takeBackGoalReached } from './core/questions/goal-reached.js';
 import { workspaceNeeds } from './core/questions/needs-you.js';
 import { drainDbWrites } from './core/database/workspace-db-write.js';
 import { serverEventBus } from './core/app/event-bus.js';
 import { dataRoutes } from './diagnostics/routes.js';
+import { PhoneAccess } from './mobile/phone-access.js';
+import { Ringer } from './mobile/ringer.js';
+import { isRelayAddress } from './mobile/relay-door.js';
+import { PhoneChats } from './mobile/chats.js';
+import { PhoneTurns } from './mobile/turns.js';
 import { CliWork } from './terminal/cli-work.js';
 import { registerTerminalRoutes, terminalManager } from './terminal/routes.js';
 import { BRAND_NAME } from './utils/constants.js';
@@ -48,6 +59,9 @@ import { registerMcpRoutes } from './http/mcp-routes.js';
 import { registerNeedsYouRoute } from './http/needs-you-routes.js';
 import { registerNewsRoutes } from './http/news-routes.js';
 import { registerTestTurnRoutes } from './http/test-turn-routes.js';
+import { phoneFiles, phoneUsage } from './http/phone-files.js';
+import { phoneOthers, phoneStart } from './http/phone-start.js';
+import { registerPhoneRoutes } from './http/phone-routes.js';
 import { registerPlanFileRoutes } from './http/plan-file-routes.js';
 import { registerRoadRoutes } from './http/road-routes.js';
 import { registerPullRequestRoutes } from './http/pull-request-routes.js';
@@ -65,7 +79,7 @@ import { TokenUsageReader } from './core/sessions/token-usage.js';
 import { readGlobalSkills } from './core/skills/global-skills.js';
 import { registerUsageRoutes } from './http/usage-routes.js';
 import { registerViewRoutes } from './http/view-routes.js';
-import { registerWorkGuidanceRoutes } from './http/work-guidance-routes.js';
+import { registerWorkGuidanceRoutes, repositoryScope } from './http/work-guidance-routes.js';
 import { registerWorkflowTemplateRoutes } from './http/workflow-template-routes.js';
 import { registerWorkroomRoutes } from './http/workroom-routes.js';
 import { registerWorkspaceCreationRoutes } from './http/workspace-creation-routes.js';
@@ -97,6 +111,75 @@ const cliPrompts = new CliWork(() => path.join(getConfigDir(), 'cli-prompts.json
 const workGoesOn = (root: string) => { void takeBackGoalReached(root).catch(() => undefined); };
 conversations.onPersonWrote = workGoesOn;
 terminalManager.onCliPrompt = (root, at) => { cliPrompts.note(root, at); workGoesOn(root); };
+
+/** Where phones away from home and this computer meet. No relay is built in yet. */
+let relay: string | undefined;
+let phonesHere: Promise<boolean> | undefined;
+/** Whether this computer has the part for phones. Read once, so it is on or off as a whole until the next start. */
+const hasPhones = () => phonesHere ??= loadConfig({ quiet: true }).then((config) => {
+  const preview = phonePreviewOf(config);
+  const address = process.env.CONTEXTSPACE_RELAY ?? preview.relay;
+  if (preview.on && address && isRelayAddress(address)) relay = address;
+  return preview.on;
+});
+const phoneAccess: PhoneAccess = new PhoneAccess({
+  dir: getConfigDir, computerName: hostname(), get relay() { return relay; },
+  handle: async (phone, request) => {
+    ringer.phoneAsked(phone.id);
+    if (request.ask === 'ring') return phoneAccess.setRing(phone.id, request.with);
+    return (PhoneChats.knows(request.ask) ? phoneChats : phoneTurns).handle(phone, request);
+  },
+});
+const ringer: Ringer = new Ringer({
+  phones: () => phoneAccess.ringing(), waiting: (phoneId) => phoneChats.waiting(phoneId),
+  ring: (target) => phoneAccess.ring(target), forget: (phoneId, target) => phoneAccess.forgetRing(phoneId, target),
+});
+conversations.subscribeActivity(() => ringer.changed());
+/** A workspace in use, in the folder where the window finds it too. What its own file says about its place is not trusted. */
+const activeWorkspace = async (id: string) => {
+  const cwd = await workspaceById(id).catch(() => null);
+  const feature = cwd && await loadFeatureConfig(cwd);
+  return cwd && feature && feature.id === id && !feature.archivedAt ? { id, name: feature.branchName, cwd, since: feature.createdAt } : null;
+};
+const everyWorkspace = async () => {
+  const ids = (await listWorkspaces((await loadConfig()).workspacesDir)).filter(({ archivedAt }) => !archivedAt).map(({ id }) => id);
+  return (await Promise.all([...new Set(ids)].map(activeWorkspace))).flatMap((found) => found ?? []);
+};
+const listChatAgents = cacheChatAgents();
+const accountUsage = new AccountUsageReader({
+  cwd: () => path.join(getConfigDir(), 'usage'),
+  chatReports: () => conversations.reportedLimits(),
+});
+const phoneChats = new PhoneChats({
+  chats: {
+    get: (cwd, id) => conversations.getOpen(cwd, id),
+    send: (cwd, id, text, options) => conversations.send(cwd, id, text, options),
+    enqueue: (cwd, id, queuedId, text, options) => { conversations.enqueue(cwd, id, queuedId, text, options); },
+    answerQuestion: (cwd, id, requestId, decision, content) => conversations.answerQuestion(cwd, id, requestId, decision, content),
+    answerPermission: (cwd, id, requestId, decision) => conversations.answerPermission(cwd, id, requestId, decision),
+    stopTurn: (cwd, id, turnId, participantId) => conversations.stopTurn(cwd, id, turnId, participantId),
+    resumeQueue: (cwd, id) => { conversations.resumeQueue(cwd, id); },
+    line: {
+      edit: (cwd, id, queuedId, text) => conversations.editQueued(cwd, id, queuedId, text),
+      remove: (cwd, id, queuedId) => conversations.removeQueued(cwd, id, queuedId),
+      now: (cwd, id, queuedId) => conversations.sendQueuedNow(cwd, id, queuedId),
+    },
+    set: (cwd, id, participantId, kind, value) => conversations[({ model: 'changeModel', effort: 'changeEffort', mode: 'changeMode' } as const)[kind]](cwd, id, value, participantId),
+  },
+  everyWorkspace, workspace: activeWorkspace, lastQuestion, workspacesOf: (phoneId) => phoneAccess.workspacesOf(phoneId),
+  mayApprove: (phoneId) => phoneAccess.mayApprove(phoneId),
+  permissionHeading: (entry, name) => permissionHeading(entry as ConversationPermission, name),
+  start: phoneStart(conversations, listChatAgents), others: phoneOthers(conversations),
+  ringOf: (phoneId) => phoneAccess.ringOf(phoneId), files: phoneFiles(repositoryScope), usage: phoneUsage(accountUsage),
+});
+const phoneTurns = new PhoneTurns({
+  awayAddress: () => phoneAccess.awayAddress,
+  // A chat that is not open has no agent to answer, so it never waits for the phone.
+  chats: { get: (cwd, id) => conversations.getOpen(cwd, id), send: (cwd, id, text, options) => conversations.send(cwd, id, text, options) },
+  lastQuestion, workspacesOf: (phoneId) => phoneAccess.workspacesOf(phoneId),
+  workspace: activeWorkspace,
+  everyWorkspace,
+});
 
 /** The folder of a workspace, or `null` when there is none with this id. */
 async function workspaceById(id: string): Promise<string | null> {
@@ -145,11 +228,9 @@ registerMcpRoutes(app);
 registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
   if (error instanceof PathAccessError) return null;
   throw error;
-}), conversations, undefined, undefined, undefined, () => cliWork.all(), () => cliPrompts.all());
-registerUsageRoutes(app, new AccountUsageReader({
-  cwd: () => path.join(getConfigDir(), 'usage'),
-  chatReports: () => conversations.reportedLimits(),
-}), { tokens: new TokenUsageReader(), skills: () => readGlobalSkills() });
+}), conversations, undefined, listChatAgents, undefined, () => cliWork.all(), () => cliPrompts.all());
+registerUsageRoutes(app, accountUsage, { tokens: new TokenUsageReader(), skills: () => readGlobalSkills() });
+registerPhoneRoutes(app, phoneAccess, undefined, () => ringer.here(), hasPhones);
 registerLifecycleRoutes(app);
 registerScreenRoutes(app);
 registerEventRoutes(app);
@@ -202,6 +283,7 @@ export function startServer(
       conversations.setRoomBrokerUrl(`http://127.0.0.1:${info.port}/api/internal/conversation-room`);
       // The dashboard server doubles as the host for recurring workspace
       // jobs (nexusflow schedule ...); jobs are re-read from disk each tick.
+      void hasPhones().then((here) => (here ? phoneAccess.resume() : undefined)).catch((error: unknown) => console.error('[phones] could not start:', error instanceof Error ? error.message : String(error)));
       startScheduler({ log: (message) => console.log(`[scheduler] ${message}`) });
       resolve({ port: info.port, server });
     }) as http.Server;
@@ -209,7 +291,8 @@ export function startServer(
     const stopSessions = () => {
       serverEventBus.dispose();
       terminalManager.dispose();
-      void Promise.allSettled([conversations.dispose(), drainDbWrites()]).then(() => process.exit(0));
+      ringer.close();
+      void Promise.allSettled([conversations.dispose(), phoneAccess.close(), drainDbWrites()]).then(() => process.exit(0));
     };
     process.on('SIGTERM', stopSessions);
     process.on('SIGINT', stopSessions);
@@ -222,7 +305,9 @@ export function startServer(
     server.on('close', () => {
       serverEventBus.dispose();
       terminalManager.dispose();
+      ringer.close();
       void conversations.dispose();
+      void phoneAccess.close();
       void workroomManager.stopOrLeave().catch((error) => {
         console.error('[workroom] failed to stop with the dashboard:', error instanceof Error ? error.message : String(error));
       });

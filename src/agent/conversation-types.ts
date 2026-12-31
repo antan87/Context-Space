@@ -16,6 +16,11 @@ export interface ConversationPermission {
   allowOnce: boolean;
   scope: 'once' | 'turn';
   unknown: boolean;
+  /**
+   * With `command`, all that the request holds, for who must see it whole: `detail` leaves out and shortens. Null when that is
+   * too long to keep, and absent when the agent did not send what it would do.
+   */
+  full?: string | null;
   status: 'waiting' | 'allowed' | 'denied' | 'not-run' | 'stopped';
   text?: string;
   /** Present when requested by a child subagent session; survives parent turn end/cancel. */

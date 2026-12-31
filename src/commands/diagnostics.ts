@@ -1,5 +1,6 @@
 import { resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 import { getDataGuide, renderDataGuide } from '../core/health/data-guide.js';
+import { hasPhonePreview } from '../core/workspace/phone-preview.js';
 import {
   collectDiagnostics, previewDiagnostics, readDiagnosticCandidate, reviewedDiagnostics,
   saveDiagnosticFile, DiagnosticError,
@@ -11,7 +12,8 @@ async function workspaceForDiagnostics(workspace?: string): Promise<string | und
 }
 
 export async function dataGuideCommand(options: { json?: boolean }): Promise<void> {
-  console.log(options.json ? JSON.stringify(getDataGuide(), null, 2) : renderDataGuide());
+  const phones = await hasPhonePreview();
+  console.log(options.json ? JSON.stringify(getDataGuide(undefined, phones), null, 2) : renderDataGuide(phones));
 }
 
 export async function diagnosticPreviewCommand(workspace: string | undefined, options: { candidate?: string; omit?: string[] }): Promise<void> {

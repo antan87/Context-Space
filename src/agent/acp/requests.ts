@@ -1,5 +1,5 @@
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable';
-import { describePermission } from '../describe-permission.js';
+import { describePermission, fullPermission } from '../describe-permission.js';
 import type { ChatHarness } from './types.js';
 
 type PermissionHarness = Pick<ChatHarness, 'turnLongAllowIds'> | undefined;
@@ -62,10 +62,12 @@ export function preparePermission(
   const turnAccess = allowScope(harness, oneTimeAllow(request)?.optionId) === 'turn';
   const description = describePermission(request, earlierTool, turnAccess);
   const plan = planPermission(request, harness, !description.unknown);
+  const full = fullPermission(request, description);
   const card = {
     ...description,
     allowOnce: Boolean(plan.allow),
     scope: plan.allow?.scope ?? (turnAccess ? 'turn' as const : 'once' as const),
+    ...(full === undefined ? {} : { full }),
   };
   return { plan, card };
 }

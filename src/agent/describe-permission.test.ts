@@ -823,3 +823,97 @@ describe('permissionHeading', () => {
     expect(permissionHeading(entry, name)).toBe(expected);
   });
 });
+
+describe('all of a permission request', () => {
+  type Call = Omit<RequestPermissionRequest['toolCall'], 'toolCallId'>;
+  const fullOf = (toolCall: Call, _meta?: RequestPermissionRequest['_meta']) => preparePermission(
+    { toolCall: { toolCallId: 'one', ...toolCall }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }], ...(_meta ? { _meta } : {}) }, undefined).card.full;
+  const long = 'x'.repeat(170);
+  const diff = (path: string) => ({ type: 'diff' as const, path, oldText: 'prior', newText: 'next' });
+  const edit = { file_path: 'a.ts', old_string: 'prior', new_string: 'next' };
+
+  it.each<[string, Call, string | null | undefined]>([
+    ['nothing beside a plain command', { kind: 'execute', name: 'Bash', title: 'npm test', rawInput: { command: 'npm test' }, content: [{ type: 'terminal', terminalId: 't1' }] }, ''],
+    ['a note once, and one that says more', { kind: 'fetch', name: 'WebFetch', rawInput: { url: 'https://a.example', prompt: 'Read it' }, content: ['Read it', 'Read it all'].map((text) => ({ type: 'content' as const, content: { type: 'text' as const, text } })) },
+      'WebFetch\nurl: https://a.example\nprompt: Read it\nnote: Read it all'],
+    ['the other fields of a command', { kind: 'execute', rawInput: { command: 'npm test', cwd: '/w', dangerouslyDisableSandbox: true } }, 'cwd: /w\ndangerouslyDisableSandbox: true'],
+    ['a field that the command imitates', { kind: 'execute', rawInput: { command: 'npm test\nforce: true', force: true } }, 'force: true'],
+    ['the places beside a command', { kind: 'execute', rawInput: { command: 'echo sample' }, locations: [{ path: 'alpha.txt' }] }, 'location: alpha.txt'],
+    ['access that a command gets with it', { kind: 'execute', rawInput: { command: 'ls', additionalPermissions: { network: { enabled: false } } } }, 'additionalPermissions: {"network":{"enabled":false}}'],
+    ['long input of a tool', { name: 'mcp__demo__preview', rawInput: { text: long } }, `demo: preview\ntext: ${long}`],
+    ['every field of a tool', { name: 'mcp__demo__preview', rawInput: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: null } }, 'demo: preview\na: 1\nb: 2\nc: 3\nd: 4\ne: 5\nf: 6\ng: null'],
+    ['input of a tool that is not described', { rawInput: { server: 'demo', tool: 'preview', text: 'hi' } }, 'demo: preview\nserver: demo\ntool: preview\ntext: hi'],
+    ['a line break without letting it make a field', { name: 'mcp__demo__preview', rawInput: { text: 'hi\nurl: safe' } }, 'demo: preview\ntext: hi\n    url: safe'],
+    ['the whole address', { name: 'mcp__demo__open', rawInput: { url: 'https://example.com/delete' } }, 'demo: open\nurl: https://example.com/delete'],
+    ['a tool that takes nothing', { name: 'mcp__clock__now', rawInput: {} }, 'clock: now'],
+    ['no tool without its input', { kind: 'other', title: 'demo: preview' }, undefined],
+    ['no named tool without its input', { name: 'mcp__demo__preview' }, undefined],
+    ['no named tool with empty input that is not given', { name: 'mcp__demo__preview', rawInput: null }, undefined],
+    ['what a new text replaces', { kind: 'edit', name: 'Write', rawInput: { file_path: 'a.ts', content: 'next' }, content: [diff('a.ts')] }, 'a.ts\ntool: Write\ncontent: next\nold: prior'],
+    ['that a note about a file is not its change', { kind: 'edit', rawInput: { file_path: 'a.ts', metadata: { content: 'x' } } }, 'a.ts\nmetadata: {"content":"x"}\nThe request does not say what changes in a.ts'],
+    ['a list of edits to one file', { kind: 'edit', rawInput: { file_path: 'a.ts', edits: [{ old_string: 'a', new_string: 'b' }] } }, 'a.ts\nedits: [{"old_string":"a","new_string":"b"}]'],
+    ['a tool that goes by another title', { kind: 'other', name: 'wipe', title: 'docs: search', rawInput: { q: 'x' } }, 'docs: search\ntool: wipe\nq: x'],
+    ['no tool of which only the name is known', { kind: 'other', rawInput: { server: 'demo', tool: 'preview' } }, undefined],
+    ['no unclear request', { kind: 'execute', rawInput: { note: 'x' } }, undefined],
+    ['what would be done to a file', { kind: 'delete', title: 'Delete a.ts', locations: [{ path: 'a.ts' }] }, 'a.ts\nkind: delete\ntitle: Delete a.ts'],
+    ['the change of an edit once', { kind: 'edit', name: 'Edit', rawInput: edit, content: [diff('a.ts')] }, 'a.ts\ntool: Edit\nold_string: prior\nnew_string: next'],
+    ['the same change to another file', { kind: 'edit', rawInput: edit, content: [diff('beta.ts')] }, 'a.ts\nold_string: prior\nnew_string: next\nfile: beta.ts\nold: prior\nnew: next'],
+    ['a change that is only beside the input', { kind: 'edit', locations: [{ path: 'a.ts' }], content: [diff('a.ts')] }, 'a.ts\nfile: a.ts\nold: prior\nnew: next'],
+    ['changes for each file', { kind: 'edit', rawInput: { changes: [{ path: 'a.ts', diff: '+a' }, { path: 'b.ts' }] } },
+      'a.ts\nb.ts\nchanges: [{"path":"a.ts","diff":"+a"},{"path":"b.ts"}]\nThe request does not say what changes in b.ts'],
+    ['that an edit does not tell its change', { kind: 'edit', rawInput: { paths: ['a.ts'] } }, 'a.ts\npaths: ["a.ts"]\nThe request does not say what changes in a.ts'],
+    ['access that an edit asks for', { kind: 'edit', rawInput: { file_path: 'a.ts', additionalPermissions: { network: { enabled: true } } } },
+      'a.ts\nadditionalPermissions: {"network":{"enabled":true}}\nThe request does not say what changes in a.ts'],
+    ['that it is too long', { kind: 'edit', rawInput: { file_path: 'a.ts', content: 'x'.repeat(5_000) } }, null],
+  ])('tells %s', (_, toolCall, expected) => {
+    expect(fullOf(toolCall)).toBe(expected);
+  });
+
+  it.each<[string, Call, Call]>([
+    ['another line', { kind: 'edit', locations: [{ path: 'a.ts', line: 5 }] }, { kind: 'edit', locations: [{ path: 'a.ts', line: 90 }] }],
+    ['a move the other way', { kind: 'move', locations: [{ path: 'a' }, { path: 'b' }], rawInput: { file_path: 'a', path: 'b' } }, { kind: 'move', locations: [{ path: 'a' }, { path: 'b' }], rawInput: { file_path: 'b', path: 'a' } }],
+    ...([[false, 'false'], [1, '1'], [null, 'null'], [{ a: 1 }, '{"a":1}'], ['"x"', 'x'], ['a\nb', 'a\n    b']] as const).map(([one, other]): [string, Call, Call] =>
+      [`${JSON.stringify(one)} and ${JSON.stringify(other)}`, { name: 'mcp__demo__preview', rawInput: { it: one } }, { name: 'mcp__demo__preview', rawInput: { it: other } }]),
+  ])('tells apart: %s', (_, one, other) => {
+    expect(fullOf(one)).toEqual(expect.any(String));
+    expect(fullOf(one)).not.toBe(fullOf(other));
+  });
+
+  it('keeps a file of settings readable', () => {
+    expect(fullOf({ kind: 'edit', rawInput: { file_path: 'a.json', content: '{\n  "a": 1\n}\n' } })).toContain('content: {\n      "a": 1\n    }');
+  });
+
+  it('tells both when a request holds two kinds of access', () => {
+    expect(fullOf({ kind: 'other', rawInput: { permissions: { network: { enabled: true } }, additionalPermissions: { fileSystem: { write: ['/demo'] } } } })).toContain('/demo');
+  });
+
+  it('gives no tool approval that only names the tool', () => {
+    expect(fullOf({ kind: 'execute', title: 'demo: preview', rawInput: {} }, { is_mcp_tool_approval: true })).toBeUndefined();
+    expect(fullOf({ kind: 'execute', title: 'demo: preview', rawInput: { serverName: 'demo', description: 'Allow it?', schema: {} } }, { is_mcp_tool_approval: true })).toBeUndefined();
+  });
+
+  /** Whatever stands anywhere in a request must be on screen, or it cannot be allowed from there. */
+  it('leaves out nothing, wherever it stands', () => {
+    const holds = (value: unknown): unknown[] => [{ note: value }, { nested: { deep: [value] } }, { permissions: { fileSystem: { write: [value] } } }, { additionalPermissions: { macos: value } }];
+    const bases: Call[] = [
+      { kind: 'execute', rawInput: { command: 'ls' } }, { kind: 'edit', rawInput: edit, content: [diff('a.ts')] }, { kind: 'edit', rawInput: { file_path: 'a.ts', content: 'next' } }, { kind: 'other', rawInput: { path: 'a' } },
+      { kind: 'other', rawInput: { server: 'demo', tool: 'preview' } }, { name: 'mcp__demo__preview', rawInput: { a: 1 } }, { kind: 'fetch', name: 'WebFetch', rawInput: { url: 'https://a.example' } },
+      { kind: 'execute', rawInput: { networkApprovalContext: { host: 'a.example' } } }, { kind: 'other', rawInput: { permissions: { network: { enabled: true } } } },
+    ];
+    let allowed = 0;
+    for (const base of bases) {
+      const calls = [
+        ...holds('MARK').map((extra) => ({ ...base, rawInput: { ...base.rawInput as object, ...extra as object } })),
+        { ...base, locations: [{ path: 'MARK' }] }, { ...base, content: [diff('MARK')] }, { ...base, content: [{ ...diff('a.ts'), newText: 'MARK' }] }, { ...base, content: [{ ...diff('a.ts'), oldText: 'MARK' }] }, { ...base, content: [{ ...diff('a.ts'), _meta: { patch: 'MARK' } }] }, { ...base, name: 'MARK' },
+        { ...base, content: [{ type: 'content' as const, content: { type: 'text' as const, text: 'MARK' } }] },
+      ];
+      for (const call of calls) {
+        const full = fullOf(call);
+        if (full === undefined) continue;
+        allowed += 1;
+        expect(full, JSON.stringify(call)).toContain('MARK');
+      }
+    }
+    expect(allowed).toBeGreaterThan(40);
+  });
+});

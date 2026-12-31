@@ -38,7 +38,7 @@ import { DOCUMENT_DRAFT_LIMIT, DraftPathError, StaleDocumentDraftError, deleteDo
 import { getErrorCode } from '../utils/errors.js';
 
 /** The workspace-relative folders that hold a repository's checkout. A repository outside the workspace folder has none. */
-async function repositoryScope(root: string): Promise<{ repoFolders: string[]; repos: RepoScopePath[] }> {
+export async function repositoryScope(root: string): Promise<{ repoFolders: string[]; repos: RepoScopePath[] }> {
   try {
     const feature = await loadFeatureConfig(root);
     if (!feature) return { repoFolders: [], repos: [] };

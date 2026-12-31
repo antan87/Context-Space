@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { AlertTriangle, Check, RefreshCw } from 'lucide-react';
 import { DefaultFields } from '../features/settings/DefaultFields.js';
 import { DataPrivacyPanel } from '../features/settings/DataPrivacyPanel.js';
+import { PhonesPanel } from '../features/settings/PhonesPanel.js';
 
 import { Alert } from '../components/ui/alert.js';
 import { Badge } from '../components/ui/badge.js';
@@ -52,6 +54,13 @@ export function SettingsPage({
   // A refused save reports which folder failed; show it on that field.
   useEffect(() => { if (saveError?.fields) setFolderReport(saveError.fields); }, [saveError]);
 
+  // From a link to one part of this page. `key` is new for every click, so the same link works twice.
+  const { hash, key } = useLocation();
+  const shown = config !== null;
+  useEffect(() => {
+    if (shown && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [hash, key, shown]);
+
   if (!config) return null;
   const isSettingsFormValid = Boolean(config.devDir?.trim() && config.workspacesDir?.trim());
 
@@ -86,6 +95,7 @@ export function SettingsPage({
       </header>
 
       <DataPrivacyPanel workspaces={workspaces} />
+      {config.phonePreview?.on === true && <PhonesPanel workspaces={workspaces} />}
 
       {saveStatus === 'success' && (
         <Alert variant="success" className="mb-6">
