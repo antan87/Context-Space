@@ -287,7 +287,7 @@ export const BRAND_CONFIG: BrandConfigSchema = {
     legacyPackageName: '@mrpatronz/nexusflow',
   },
   desktop: {
-    appId: 'se.hogia.nexusflow',
+    appId: 'io.github.antan87.desktop',
     productName: 'ContextSpace',
     legacyProductName: 'NexusFlow',
     installerName: 'ContextSpaceSetup.exe',

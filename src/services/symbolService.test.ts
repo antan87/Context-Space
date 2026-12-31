@@ -1,77 +1,63 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import fs from 'node:fs';
 import { Parser, Tree } from 'web-tree-sitter';
 import { extractAstSymbols, MonacoSymbolKind } from './symbolService.js';
 
 describe('symbolService AST Extraction', () => {
-  const cancelCaseControllerPath = 'C:/Users/anton.patron/Git/api_lasservice_container/API_LasService/Api/Controllers/Cases/CancelCase/CancelCaseController.cs';
-  const caseEndpointsTestsPath = 'C:/Users/anton.patron/Git/api_lasservice_container/API_LasService/Api.Tests/Controllers/CaseEndpointsTests.cs';
-
-  it('extracts symbols from CancelCaseController.cs with constructor and multiline method', async () => {
-    let content: string;
-    if (fs.existsSync(cancelCaseControllerPath)) {
-      content = fs.readFileSync(cancelCaseControllerPath, 'utf8');
-    } else {
-      // Fallback snippet if path not found on runner
-      content = `
-namespace Hogia.LasService.Api.Controllers.Cases.CancelCase;
+  it('extracts symbols from CancelOrderController.cs with constructor and multiline method', async () => {
+    const content = `
+namespace Example.OrderService.Api.Controllers.Orders.CancelOrder;
 
 [ApiController]
-public sealed class CancelCaseController : ControllerBase
+public sealed class CancelOrderController : ControllerBase
 {
-    private readonly IResultDispatcher _dispatcher;
+    private readonly IOrderService _orders;
 
-    public CancelCaseController(IResultDispatcher dispatcher)
+    public CancelOrderController(IOrderService orders)
     {
-        _dispatcher = dispatcher;
+        _orders = orders;
     }
 
-    [HttpPost("{caseId}/cancel")]
-    public async Task<ActionResult<CreateCaseResponse>> Cancel(
-        [FromRoute] string? caseId,
-        [FromBody] CancelCaseRequest request,
+    [HttpPost("{orderId}/cancel")]
+    public async Task<ActionResult<CreateOrderResponse>> Cancel(
+        [FromRoute] string? orderId,
+        [FromBody] CancelOrderRequest request,
         CancellationToken cancellationToken = default)
     {
         return Ok();
     }
 }
 `;
-    }
 
-    const symbols = await extractAstSymbols('CancelCaseController.cs', content);
+    const symbols = await extractAstSymbols('CancelOrderController.cs', content);
     expect(symbols.length).toBeGreaterThanOrEqual(3);
 
-    const classSym = symbols.find((s) => s.name === 'CancelCaseController' && s.kindLabel === 'class');
+    const classSym = symbols.find((s) => s.name === 'CancelOrderController' && s.kindLabel === 'class');
     expect(classSym).toBeDefined();
     expect(classSym?.kind).toBe(MonacoSymbolKind.Class);
 
-    const ctorSym = symbols.find((s) => s.name === 'CancelCaseController' && s.kindLabel === 'constructor');
+    const ctorSym = symbols.find((s) => s.name === 'CancelOrderController' && s.kindLabel === 'constructor');
     expect(ctorSym).toBeDefined();
     expect(ctorSym?.kind).toBe(MonacoSymbolKind.Constructor);
-    expect(ctorSym?.containerName).toBe('CancelCaseController');
+    expect(ctorSym?.containerName).toBe('CancelOrderController');
 
     const methodSym = symbols.find((s) => s.name === 'Cancel' && s.kindLabel === 'method');
     expect(methodSym).toBeDefined();
     expect(methodSym?.kind).toBe(MonacoSymbolKind.Method);
-    expect(methodSym?.containerName).toBe('CancelCaseController');
+    expect(methodSym?.containerName).toBe('CancelOrderController');
   });
 
-  it('extracts symbols from CaseEndpointsTests.cs', async () => {
-    let content: string;
-    if (fs.existsSync(caseEndpointsTestsPath)) {
-      content = fs.readFileSync(caseEndpointsTestsPath, 'utf8');
-    } else {
-      content = `
-namespace Hogia.LasService.ApiTests.Controllers;
+  it('extracts symbols from OrderEndpointsTests.cs', async () => {
+    const content = `
+namespace Example.OrderService.ApiTests.Controllers;
 
-public sealed class CaseEndpointsTests : IDisposable
+public sealed class OrderEndpointsTests : IDisposable
 {
-    public CaseEndpointsTests()
+    public OrderEndpointsTests()
     {
     }
 
     [Fact]
-    public async Task CancelCase_ValidRequest_ReturnsOk()
+    public async Task CancelOrder_ValidRequest_ReturnsOk()
     {
     }
 
@@ -80,15 +66,14 @@ public sealed class CaseEndpointsTests : IDisposable
     }
 }
 `;
-    }
 
-    const symbols = await extractAstSymbols('CaseEndpointsTests.cs', content);
+    const symbols = await extractAstSymbols('OrderEndpointsTests.cs', content);
     expect(symbols.length).toBeGreaterThanOrEqual(3);
 
-    const classSym = symbols.find((s) => s.name === 'CaseEndpointsTests' && s.kindLabel === 'class');
+    const classSym = symbols.find((s) => s.name === 'OrderEndpointsTests' && s.kindLabel === 'class');
     expect(classSym).toBeDefined();
 
-    const ctorSym = symbols.find((s) => s.name === 'CaseEndpointsTests' && s.kindLabel === 'constructor');
+    const ctorSym = symbols.find((s) => s.name === 'OrderEndpointsTests' && s.kindLabel === 'constructor');
     expect(ctorSym).toBeDefined();
     expect(ctorSym?.kind).toBe(MonacoSymbolKind.Constructor);
 
