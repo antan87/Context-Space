@@ -2,14 +2,14 @@ import { useLayoutEffect, useRef, type Ref } from 'react';
 import { ArrowRight, Check, ChevronDown, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 
 import { ApiError } from '../../lib/api/client.js';
-import { checkpointErrorText, planFocusLine } from '../plan/planLabels.js';
-import { focusText as textOf, type Focus } from '../plan/focus.js';
+import { checkpointErrorText, checkpointProgressText, planFocusLine } from '../plan/planLabels.js';
+import type { Focus } from '../plan/focus.js';
 import { Button, chipClass, ContextRing, IconButton, Popover, PopoverPopup, questionSurface } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import type { OpenQuestion, ProgressFacts, WorkGuidance } from '../../types.js';
 import { ProgressPanel } from './ProgressPanel.js';
-import { currentMilestoneIndex, factsLine, goalLine, ringMilestones, stripState, type NextAction } from './progressView.js';
+import { factsLine, goalLine, stripState, type NextAction } from './progressView.js';
 import { AiClosedBar, PlanQuestionBar } from './StripNotices.js';
 import { planQuestionFor } from './stripPlan.js';
 import type { WhereAreWe } from './useWhereAreWe.js';
@@ -36,13 +36,11 @@ export interface WhereAreWeBarProps {
 }
 
 /**
- * Where the work stands, in one line in the chat's toolbar: the ring, what is being worked on now (else the
- * goal), the state, a few checkable facts, and the Next button. The goal is in the tooltip.
+ * Where the work stands, in one line in the chat's toolbar: the state mark, what is being worked on now (else the
+ * goal), the checkpoint count, and the Next button. The goal and the other facts are in the tooltip.
  */
 export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, notice, planQuestions = 0, toggleRef, plan, planError, planLoading, focus, onToggle, onNext }: WhereAreWeBarProps) {
   const goal = goalLine(guidance, plan && !planError ? facts : undefined);
-  const current = facts.milestones.find((milestone) => milestone.id === facts.currentMilestoneId);
-  const focusText = textOf(focus);
   const focusLine = plan || focus || planError || planLoading ? planFocusLine(plan, focus ?? null, planError) : undefined;
   const openWork = Boolean(focusLine?.word);
   const state = planQuestions > 0 && stripState(facts, openWork).tone !== 'needs' ? { tone: 'needs' as const, label: 'Needs you' } : stripState(facts, openWork);
@@ -50,27 +48,28 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
     && (state.label !== 'All done' || (!planError && !planLoading));
   const line = factsLine(facts, openWork);
   const tooltip = [goal.full ?? goal.text, ...line].filter(Boolean).join(' · ');
-  // "Continue" on the milestone already named as Now says nothing more, so it is one word there.
-  const nextLabel = action && ((focusText && action.label === `Continue "${focusText}"`) || (!focusText && current && action.label === `Continue "${current.title}"`)) ? 'Continue' : action?.label;
-  // What is worked on keeps its room first; the state, Next and the facts follow as the toolbar allows.
+  // The line has checkpoint progress under the same rule, so the short count never disagrees with the tooltip.
+  const progress = line.includes(checkpointProgressText(facts.counts.done, facts.counts.total)) ? facts.counts : undefined;
+  // One line: the state as a mark, what is being worked on, and how far the checkpoints are. The rest is in the panel.
   return (
     <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
       <button
         ref={toggleRef} type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle} title={tooltip || undefined}
         className="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md px-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {/* The counts are in the facts line, so the ring is left out of the accessible name. */}
-        <ContextRing aria-hidden="true" size={RING_SIZE} milestones={ringMilestones(facts)} currentIndex={currentMilestoneIndex(facts)} />
+        {showState && (
+          <span className="state-chip state-mark shrink-0 text-xs!" data-tone={state.tone} title={state.label}><span className="sr-only">{state.label}</span></span>
+        )}
         <span className="min-w-[4rem] flex-1 truncate text-xs font-medium text-foreground">
-          {focusLine ? <>{focusLine.word && <span className="font-normal text-muted-foreground">{focusLine.word}: </span>}{focusLine.text}</>
+          {focusLine ? <>{focusLine.word && focusLine.word !== 'Now' && <span className="font-normal text-muted-foreground">{focusLine.word}: </span>}{focusLine.text}</>
             : goal.text || <span className="font-normal text-muted-foreground">No goal set yet</span>}
         </span>
-        {showState && (
-          <span className="hidden shrink-0 @[16rem]:inline"><span className="state-chip text-xs!" data-tone={state.tone}>{state.label}</span></span>
+        {progress && (
+          <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums @[16rem]:inline">
+            <span aria-hidden="true">{progress.done}/{progress.total}</span>
+            <span className="sr-only">{checkpointProgressText(progress.done, progress.total)}</span>
+          </span>
         )}
-        <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[46rem]:inline">
-          {line.map((fact) => <span key={fact}><span aria-hidden="true"> &middot; </span>{fact}</span>)}
-        </span>
         <ChevronDown aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
       </button>
       {/* The Next button takes at most 35% of the strip, so from 24rem (where it shows) the toggle keeps room for the focus,
@@ -82,7 +81,7 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
             aria-label={`Next: ${action.label}. ${action.reason}`}
             onClick={() => onNext(action)}
           >
-            <span className="truncate">{nextLabel}</span>
+            <span className="truncate">{action.label}</span>
             <ArrowRight aria-hidden="true" className="text-primary" />
           </Button>
         </span>

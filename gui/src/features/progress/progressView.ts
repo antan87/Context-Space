@@ -255,16 +255,15 @@ export function nextAction(facts: ProgressFacts, suggestion?: NextEvent, focus?:
         prompt: `Finish "${where}": its steps are done. Run its check and tick it.`,
       };
     }
+    // Work already under way gets no button: the developer goes on by typing in the chat.
     return focus.source === 'set'
-      ? { kind: 'prompt', source: 'facts', label: `Continue "${where}"`, reason: 'It is what the work is on.', prompt: `Continue with "${where}".` }
+      ? null
       : { kind: 'prompt', source: 'facts', label: `Start "${where}"`, reason: focus.source === 'recent' ? 'It is next up where work last happened.' : 'It is next up in the plan.', prompt: `Start "${where}".` };
   }
   if (!allowLifecycleFallback) return null;
   const underway = facts.milestones.find((milestone) => milestone.id === facts.currentMilestoneId && milestone.state === 'in_progress')
     ?? facts.milestones.find((milestone) => milestone.state === 'in_progress');
-  if (underway) {
-    return { kind: 'prompt', source: 'facts', label: `Continue "${underway.title}"`, reason: 'It is in progress.', prompt: `Continue with "${underway.title}".` };
-  }
+  if (underway) return null;
   // The plan's Next, by the one rule every surface uses. It is offered only when it can start.
   const next = facts.milestones.find((milestone) => milestone.id === facts.nextMilestoneId);
   if (next && next.state === 'upcoming' && next.waitingOn.length === 0) {

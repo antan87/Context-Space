@@ -82,9 +82,8 @@ test('shows where the work stands above the chat, from facts', async ({ page }) 
   const bar = strip(page);
   await expect(bar).toContainText('Needs you');
   await expect(bar).toContainText('1 of 3 checkpoints done');
-  await expect(bar).toContainText('1 question');
-  await expect(bar).toContainText('2 files changed');
-  await expect(bar).toContainText('checks passed');
+  // The other facts stay off the line, one hover away.
+  await expect(bar.getByRole('button', { expanded: false })).toHaveAttribute('title', /1 question · 2 files changed · checks passed/);
   // The chat is still right below it.
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane')).toBeVisible();
 });

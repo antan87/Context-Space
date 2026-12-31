@@ -48,19 +48,19 @@ const proposalEvent = (stepId: string, proposal: 'reopen' | 'complete', reason: 
 describe('WhereAreWeBar', () => {
   const plan = [milestone('a', 'done'), milestone('b', 'in_progress')];
 
-  it('shows what is worked on now, the state and the checkable facts in one button that opens the panel, with the goal in its tooltip', () => {
+  it('shows what is worked on now, the state mark and the checkpoint count in one button that opens the panel, with the goal in its tooltip', () => {
     const step = { key: 'tests', text: 'Add cache tests', done: false };
     const html = bar(facts(plan, { currentMilestoneId: 'b', openQuestions: [{ id: 'q', timestamp: 't', harness: 'c', message: 'm' }], changes: { repos: [], files: 3, additions: 1, deletions: 1 } }), {
       plan: { checkpoints: [], steps: [step] },
       focus: { source: 'set', step, checkpoint: null },
     });
-    expect(html).toContain('Now: </span>Add cache tests');
+    expect(html).toContain('>Add cache tests</span>');
+    expect(html).not.toContain('Now: ');
     expect(html).toContain('title="Make invoices load fast · 1 of 2 checkpoints done · 1 question · 3 files changed"');
     expect(html).toContain('data-tone="needs"');
     expect(html).toContain('Needs you');
-    expect(html).toContain('1 of 2 checkpoints done');
-    expect(html).toContain('1 question');
-    expect(html).toContain('3 files changed');
+    expect(html).toContain('>1/2</span>');
+    expect(html).toContain('>1 of 2 checkpoints done</span>');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-controls="panel-1"');
   });
@@ -76,13 +76,6 @@ describe('WhereAreWeBar', () => {
     };
     const html = bar(facts(plan, { currentMilestoneId: 'b' }), { plan: loadedPlan, focus: focusOf(loadedPlan) });
     expect(html).toContain(checkpoint ? `Next up: </span>${message}` : `>${message}</span>`);
-  });
-
-  it('keeps the ring out of the accessible name and draws the milestones in it', () => {
-    const html = bar(facts(plan, { currentMilestoneId: 'b' }));
-    expect(html).toContain('aria-hidden="true"');
-    expect(count(html, 'data-kind='), html).toBe(2);
-    expect(html).toContain('class="ring-sun"');
   });
 
   it('says so when no goal is set and the plan is still loading', () => {
@@ -111,10 +104,9 @@ describe('WhereAreWeBar', () => {
 
   it('shows a Next button only when there is something to do, named with its reason', () => {
     expect(bar(facts([milestone('a', 'done')]))).not.toContain('Next:');
-    const action = nextAction(facts(plan, { currentMilestoneId: 'b' }));
+    const action = nextAction(facts([milestone('d', 'upcoming')], { nextMilestoneId: 'd' }));
     const html = bar(facts(plan), { action });
-    expect(html).toContain('Continue &quot;Title b&quot;');
-    expect(html).toContain('aria-label="Next: Continue &quot;Title b&quot;. It is in progress."');
+    expect(html).toContain('aria-label="Next: Start &quot;Title d&quot;. Nothing it depends on is left."');
   });
 
   it('keeps a live region for notices, which are shown above the chat', () => {
@@ -123,7 +115,7 @@ describe('WhereAreWeBar', () => {
   });
 
   it('says it needs you when a question in the plan waits, even when the chat asks nothing', () => {
-    expect(bar(facts(plan, { currentMilestoneId: 'b' }), { planQuestions: 1 })).toContain('data-tone="needs">Needs you');
+    expect(bar(facts(plan, { currentMilestoneId: 'b' }), { planQuestions: 1 })).toMatch(/data-tone="needs" title="Needs you"><span class="sr-only">Needs you</);
   });
 
   it('turns the chevron when open', () => {
@@ -132,7 +124,8 @@ describe('WhereAreWeBar', () => {
 
   it('shows the AI\'s words as text, never as markup', () => {
     const hostile = '<img src=x onerror=alert(1)>';
-    const html = bar(facts([milestone('a', 'in_progress', { title: hostile })], { currentMilestoneId: 'a' }), { guidance: undefined });
+    const step = { key: 'x', text: hostile, done: false };
+    const html = bar(facts(plan), { guidance: undefined, plan: { checkpoints: [], steps: [step] }, focus: { source: 'set', step, checkpoint: null } });
     expect(html).not.toContain('<img');
     expect(html).toContain('&lt;img');
   });
