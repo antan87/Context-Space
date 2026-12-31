@@ -55,8 +55,8 @@ async function openDashboards(page: Page, info: TestInfo, seeded: boolean | 'sou
     return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
   });
   await page.goto('/#/overview');
-  await page.getByRole('banner').getByRole('button', { name: /^More options/ }).click();
-  await page.getByRole('dialog', { name: 'More options' }).getByRole('link', { name: 'Dashboards' }).click();
+  await page.getByRole('banner').getByRole('button', { name: /^More( ·|$)/ }).click();
+  await page.getByRole('dialog', { name: 'More', exact: true }).getByRole('link', { name: 'Dashboards' }).click();
   return { dashboards, boards, connection, widgets: page.locator('[data-widget]'), titles: () => page.locator('[data-widget] h2').allTextContents() };
 }
 

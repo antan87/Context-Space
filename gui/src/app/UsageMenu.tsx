@@ -39,7 +39,7 @@ export function HeaderMoreMenu({ dashboardsCurrent, onNavigate }: {
       if (!next) setUsageOpen(false);
     }}>
       <PopoverTrigger render={<IconButton size="sm"
-        label={attention ? `More options · ${summary.text}` : 'More options'}
+        label={attention ? `More · ${summary.text}` : 'More'}
         icon={<span className="relative">
           <Ellipsis />
           {attention && <CircleAlert className={cn('absolute -top-1 -right-1.5 size-3 rounded-full bg-card', attentionColor)} />}
@@ -47,8 +47,8 @@ export function HeaderMoreMenu({ dashboardsCurrent, onNavigate }: {
         className="shrink-0 data-popup-open:bg-accent" />} />
       <PopoverPopup initialFocus={headingRef} align="end" className="w-80 max-w-[calc(100vw-1rem)]" viewportClassName="py-0">
         <div tabIndex={-1} ref={headingRef} className="flex items-center justify-between border-b py-2 outline-none">
-          <PopoverTitle className="text-base">More options</PopoverTitle>
-          <PopoverClose render={<IconButton label="Close more options" icon={<X />} />} />
+          <PopoverTitle className="text-base">More</PopoverTitle>
+          <PopoverClose render={<IconButton label="Close menu" icon={<X />} />} />
         </div>
         <div className="space-y-1 py-2">
           <Button variant="ghost" size="sm" className="w-full justify-start"
