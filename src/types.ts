@@ -118,6 +118,9 @@ export interface NexusFlowConfig {
 
   /** Chats continue by themselves when a usage limit that stopped them resets. Default: ask each time. */
   continueAtReset?: boolean;
+
+  /** The part for the phone app, while it is not ready for everyone. See `core/workspace/phone-preview.ts`. */
+  phonePreview?: { on: boolean; relay?: string };
 }
 
 /** Result of probing for an AI assistant on the system. */

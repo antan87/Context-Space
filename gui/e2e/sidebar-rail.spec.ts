@@ -725,6 +725,36 @@ test('Settings separates app defaults from the active workspace and opens its br
   await expect(page.getByRole('button', { name: 'Edit brief' })).toBeInViewport();
 });
 
+test('nothing about phones shows, and nothing is asked about them, until config.json turns them on', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/phones')) asked.push(request.url()); });
+  await page.goto('/');
+  await page.getByRole('banner').getByRole('button', { name: 'Settings', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'Settings' });
+  await expect(menu.getByRole('link', { name: 'Phones' })).toHaveCount(0);
+  await menu.getByRole('link', { name: /all app settings/ }).click();
+  await expect(page.getByRole('heading', { name: 'Global Settings' })).toBeVisible();
+  await page.mouse.move(200, 200);
+  await page.keyboard.press('Shift');
+  await expect(page.locator('#phones')).toHaveCount(0);
+  await expect(page.getByText('Let phones connect')).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
+test('the Settings menu leads straight to the phones, also a second time', async ({ page, configData }) => {
+  await page.route('**/api/config', route => route.fulfill({ json: { ...configData, config: { ...configData.config, phonePreview: { on: true } } } }));
+  await page.setViewportSize({ width: 1100, height: 500 });
+  await page.goto('/');
+  const phones = page.locator('#phones');
+  for (let time = 0; time < 2; time++) {
+    await page.getByRole('banner').getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('link', { name: 'Phones' }).click();
+    await expect(page).toHaveURL(/#\/settings#phones$/);
+    await expect(phones.getByRole('switch', { name: 'Let phones connect' })).toBeInViewport();
+    await page.getByRole('heading', { name: 'Global Settings' }).scrollIntoViewIfNeeded();
+  }
+});
+
 test('an app settings edit made while the menu saves is kept', async ({ page }) => {
   await page.route('**/api/editor-detect', route => route.fulfill({ json: [{ name: 'VS Code', command: 'code', detected: true }] }));
   await page.goto('/#/workspaces/alpha/overview');

@@ -135,6 +135,8 @@ export const test = base.extend<MockDataOptions & { setupMocks: void }>({
 
     await page.route('**/api/config', json(configData));
     await page.route('**/api/adapters', json(adaptersData));
+    await page.route('**/api/phones/here', json({ ringing: false }));
+    await page.route('**/api/phones', json({ on: false, phones: [], pairing: { step: 'closed' } }));
     await page.route('**/api/workspaces', json(workspacesData));
     await page.route('**/api/workspaces/status', json(workspacesStatusData));
     await page.route('**/api/session-sources', json({ sources: ['antigravity', 'claude', 'codex', 'copilot', 'pi', 'workspace'] }));

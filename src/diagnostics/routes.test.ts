@@ -24,7 +24,9 @@ describe('diagnostic HTTP contract', () => {
     const response = await app.request('/data-guide');
     expect(response.headers.get('cache-control')).toBe('no-store');
     const body = await response.json();
-    expect(body.classes).toEqual(DATA_INVENTORY);
+    // Nothing about phones where they are not turned on in config.json.
+    const shown = DATA_INVENTORY.filter(({ id }) => id !== 'phones');
+    expect(body.classes).toEqual(shown);
     expect(body.locations.documentDrafts).toMatch(/document-drafts$/);
     expect(resolveWorkspace).not.toHaveBeenCalled();
     expect(network).not.toHaveBeenCalled();
@@ -35,7 +37,7 @@ describe('diagnostic HTTP contract', () => {
     const wsRes = await wsRoutes.request('/data-guide/demo');
     expect(wsRes.status).toBe(200);
     const wsGuide = await wsRes.json();
-    expect(wsGuide.classes).toEqual(DATA_INVENTORY);
+    expect(wsGuide.classes).toEqual(shown);
     expect(wsGuide.locations.database).toBe(path.join(demoWs, '.contextspace', 'workspace.db'));
     expect(wsGuide.locations.backups).toBe(path.join(demoWs, '.contextspace', 'backups'));
     expect(wsGuide.locations.documentDrafts).toMatch(/document-drafts$/);

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { getDataGuide } from '../core/health/data-guide.js';
+import { hasPhonePreview } from '../core/workspace/phone-preview.js';
 import { collectDiagnostics, previewDiagnostics, reviewedDiagnostics, MAX_DIAGNOSTIC_BYTES } from '../core/health/diagnostics.js';
 
 /** Mounted behind the main server's host/origin guards. No server-side file-write route. */
@@ -13,9 +14,9 @@ export function dataRoutes(resolveWorkspace: (id: string) => Promise<string>) {
   routes.use('/diagnostics/*', bodyLimit({ maxSize: MAX_DIAGNOSTIC_BYTES + 8192,
     onError: c => c.json({ error: 'Diagnostic request exceeds the size limit.' }, 413) }));
 
-  routes.get('/data-guide', c => c.json(getDataGuide()));
+  routes.get('/data-guide', async c => c.json(getDataGuide(undefined, await hasPhonePreview())));
   routes.get('/data-guide/:workspaceId', async c => {
-    try { return c.json(getDataGuide(await resolveWorkspace(c.req.param('workspaceId')))); }
+    try { return c.json(getDataGuide(await resolveWorkspace(c.req.param('workspaceId')), await hasPhonePreview())); }
     catch { return c.json({ error: 'Workspace unavailable.' }, 400); }
   });
   routes.post('/diagnostics/preview', async c => {
