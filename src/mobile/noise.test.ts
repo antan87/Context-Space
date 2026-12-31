@@ -1,8 +1,14 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { NOISE_MAX_MESSAGE_BYTES, NoiseInitiator, NoiseResponder, type NoiseKeyPair } from '../shared/noise.js';
 import { nodeNoiseCrypto as crypto, publicKeyFor } from './node-crypto.js';
+
+// The desktop app runs in Electron, whose Node knows only the AES ciphers. All of this must work there too.
+vi.mock('node:crypto', async (original) => {
+  const unknown = () => { throw new Error('Unknown cipher'); };
+  return { ...await original<typeof import('node:crypto')>(), createCipheriv: unknown, createDecipheriv: unknown };
+});
 
 interface Vector {
   protocol_name: string;
