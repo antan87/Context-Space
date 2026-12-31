@@ -7,6 +7,52 @@ const alpha = {
 const beta = { ...alpha, id: 'beta', branchName: 'beta', name: 'Beta', workspacePath: '/ws/beta' };
 test.use({ workspacesData: [[alpha, beta], { option: true }] });
 
+test('switches between open conversations without flashing another chat or losing the working line', async ({ page }) => {
+  await page.addInitScript(() => {
+    const opened = new Set<string>();
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const workspace = /^\/api\/workspace\/(alpha|beta)\/conversation$/.exec(new URL(url, location.href).pathname)?.[1];
+      if (!workspace || (init?.method ?? 'GET') !== 'GET') return originalFetch(input, init);
+      if (opened.has(workspace)) await new Promise((resolve) => setTimeout(resolve, 600));
+      opened.add(workspace);
+      const chat = {
+        id: `room-${workspace}`, agent: 'claude', agentName: 'Claude', status: 'working', turnId: 'turn',
+        entries: Array.from({ length: 20 }, (_, n) => ({ kind: 'user', text: `${workspace} question ${n}` })),
+      };
+      return new Response(new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chat)}\n\n`)),
+      }), { headers: { 'Content-Type': 'text/event-stream' } });
+    };
+  });
+  const working = (workspace: string) => page.locator(`[data-workspace-pane="${workspace}"] [data-agent-working]`);
+  await page.goto('/#/workspaces/alpha/chat');
+  await expect(working('alpha')).toBeVisible();
+  await page.goto('/#/workspaces/beta/chat');
+  await expect(working('beta')).toBeVisible();
+
+  const frames = await page.evaluate(async () => {
+    const frames: { header: string | undefined; chat: string | undefined; working: boolean }[] = [];
+    for (const workspace of ['alpha', 'beta', 'alpha']) {
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: workspace === 'alpha' ? '1' : '2', altKey: true, cancelable: true, bubbles: true,
+      }));
+      // Include frames before and after the heading changes. The dock must match the page that is painted.
+      for (let frame = 0; frame < 8; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const header = document.querySelector('main header h1')?.textContent?.toLowerCase();
+        const chat = [...document.querySelectorAll<HTMLElement>('[data-workspace-pane]')].find((pane) => pane.getBoundingClientRect().height > 0);
+        frames.push({ header, chat: chat?.dataset.workspacePane, working: Boolean(chat?.querySelector('[data-agent-working]')) });
+      }
+    }
+    return frames;
+  });
+  await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeVisible();
+  expect(new Set(frames.map(({ header }) => header))).toEqual(new Set(['alpha', 'beta']));
+  expect(frames.filter(({ header, chat, working }) => header !== chat || !working)).toEqual([]);
+});
+
 type Chat = { entries: { kind: string; text: string }[] };
 declare global {
   interface Window { sayInChat: (edit: (chat: Chat) => void) => void; drawnBefore: Map<Element, unknown> }

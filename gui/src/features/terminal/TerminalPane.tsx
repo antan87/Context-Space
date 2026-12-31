@@ -389,10 +389,7 @@ export function TerminalPane({ workspace, active, launch, consumeLaunch, onOpenF
       if (!term.options.disableStdin && cols >= 2 && rows >= 1) send({ type: 'resize', cols: Math.min(Math.max(cols, 2), 500), rows: Math.min(Math.max(rows, 1), 300) });
     });
     const observer = new ResizeObserver(() => {
-      if (host.current?.clientWidth && host.current?.clientHeight) {
-        sizing.fit();
-        if (activeRef.current) term.scrollToBottom();
-      }
+      if (host.current?.clientWidth && host.current?.clientHeight) sizing.fit();
     });
     observer.observe(host.current);
     return () => { terminalHost.removeEventListener('keydown', onPasteShortcut, true); terminalHost.removeEventListener('paste', onPaste, true); observer.disconnect(); webLinks.dispose(); links.dispose(); input.dispose(); resize.dispose(); term.dispose(); renderer.current = null; };
@@ -411,7 +408,7 @@ export function TerminalPane({ workspace, active, launch, consumeLaunch, onOpenF
       fit.current?.fit();
       const term = renderer.current;
       if (term) {
-        term.scrollToBottom();
+        // The existing buffer already knows whether it was following output or reading scrollback.
         if (term.rows > 0) {
           term.refresh(0, term.rows - 1);
         }

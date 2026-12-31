@@ -79,12 +79,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const [error, setError] = useState('');
   const statusId = useId();
 
-  // The chat, and who is in it.
-  const liveView = useConversationView(active ? path : null);
-  const [lastView, setLastView] = useState(liveView);
+  // Keep a visited pane's stream while the dock retains it. Hidden panes can
+  // skip rendering incoming changes and pick up the latest view when shown.
+  const [lastView, setLastView] = useState<ReturnType<typeof useConversationView>>();
+  const liveView = useConversationView(active || lastView?.known ? path : null, active);
   if (active && liveView.known && liveView !== lastView) setLastView(liveView);
   const known = active && liveView.known;
-  const view = known ? liveView : { ...lastView, connection: liveView.connection };
+  const view = known || !lastView ? liveView : { ...lastView, connection: liveView.connection };
   const { snapshot, connection } = view;
   const connected = connection === 'open';
   const { canSend: chatIsReady } = conversationAvailability(view);

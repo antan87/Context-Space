@@ -48,8 +48,8 @@ export function ChatDock({ workspaces }: ChatDockProps) {
   const { pathname } = useLocation();
   const {
     openTabs,
-    activeTab,
-    splitTab,
+    activeTab: requestedTab,
+    splitTab: dockedTab,
     splitRatio,
     focusRequest,
     open,
@@ -66,6 +66,10 @@ export function ChatDock({ workspaces }: ChatDockProps) {
   const slot = useChatDockSlot();
   const rect = useDockRect(slot);
   const onScreen = rect !== null;
+  const routeTab = parseWorkspacePath(pathname)?.workspace;
+  // A shortcut or focus request can choose a tab before the router has painted its workspace.
+  const activeTab = onScreen && routeTab && openTabs.includes(routeTab) ? routeTab : requestedTab;
+  const splitTab = dockedTab && dockedTab === activeTab ? requestedTab : dockedTab;
   // The effects below run on events, and need to know whether the chat is on screen as of that moment.
   const onScreenRef = useRef(onScreen);
   useEffect(() => { onScreenRef.current = onScreen; }, [onScreen]);
@@ -131,14 +135,14 @@ export function ChatDock({ workspaces }: ChatDockProps) {
   useEffect(() => {
     if (focusRequest === seenFocus.current) return;
     seenFocus.current = focusRequest;
-    if (!activeTab) return;
+    if (!requestedTab) return;
     // Compared with the browser's address, which is already where the user is going, not the page's older copy.
     // The part open beside the chat stays open for the workspace that takes its place, so choosing another workspace
     // while reading the plan shows its plan beside its chat.
     const here = browserPath();
-    if (showsChatFor(here, activeTab, onScreenRef.current)) return;
-    goToWorkspace(navigate, activeTab, onScreenRef.current ? parseWorkspacePath(here)?.section ?? 'chat' : 'chat');
-  }, [focusRequest, activeTab, navigate]);
+    if (showsChatFor(here, requestedTab, onScreenRef.current)) return;
+    goToWorkspace(navigate, requestedTab, onScreenRef.current ? parseWorkspacePath(here)?.section ?? 'chat' : 'chat');
+  }, [focusRequest, requestedTab, navigate]);
 
   // A request counts as seen once its chat is on screen in a window the user is
   // looking at. A chat left open on another monitor must keep its alert.

@@ -55,8 +55,8 @@ function subscribe(path: string, listener: () => void) {
 
 export const conversationPath = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/conversation`;
 
-/** The menu and conversation pane share the same read-only stream per workspace. */
-export function useConversationView(path: string | null): View {
+/** The menu and pane share one read-only stream per workspace. A hidden pane can keep it alive without observing updates. */
+export function useConversationView(path: string | null, visible = true): View {
   const watch = useCallback((listener: () => void) => path ? subscribe(path, listener) : () => {}, [path]);
-  return useSyncExternalStore(watch, () => path ? streams.get(path)?.view ?? EMPTY : EMPTY, () => EMPTY);
+  return useSyncExternalStore(watch, () => visible && path ? streams.get(path)?.view ?? EMPTY : EMPTY, () => EMPTY);
 }

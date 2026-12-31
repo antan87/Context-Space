@@ -1,5 +1,5 @@
 import { allWork, closeAllWork, openAllWork, openPlace, placeLink, chatAlone, closeDestination } from './workspaceMenu.js';
-import type { Page } from '@playwright/test';
+import type { Page, WebSocketRoute } from '@playwright/test';
 import { test, expect, rememberTerminalChoices, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 import { openMenuFor } from './menus';
@@ -18,10 +18,12 @@ test.use({ workspacesData: [[...names.map((name) => workspace(name)), workspace(
 
 /** How many times each workspace's terminal has attached, so a remount shows up as a second attach. */
 let attaches: Record<string, number> = {};
+let terminalSockets: Map<string, WebSocketRoute>;
 
 test.beforeEach(async ({ page }) => {
   await rememberTerminalChoices(page, names);
   attaches = {};
+  terminalSockets = new Map();
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/*/status', (route) => {
     const id = route.request().url().split('/api/terminals/')[1]!.split('/')[0]!;
@@ -35,6 +37,7 @@ test.beforeEach(async ({ page }) => {
       const parsed = JSON.parse(String(message));
       if (parsed.type !== 'attach') return;
       attaches[parsed.workspace] = (attaches[parsed.workspace] ?? 0) + 1;
+      terminalSockets.set(parsed.workspace, socket);
       const terminal = { id: parsed.id, workspace: parsed.workspace, target: 'shell', label: 'bash', cwd: `/tmp/${parsed.workspace}`, state: 'running' };
       socket.send(JSON.stringify({ type: 'ready', terminal, truncated: false }));
       socket.send(JSON.stringify({ type: 'replayed' }));
@@ -221,6 +224,38 @@ test.describe('the chat is the centre of a workspace', () => {
 });
 
 test.describe('the address says which chat is showing', () => {
+  test('keeps the CLI scrollback line in view when switching between open chats', async ({ page }) => {
+    await openChat(page, 'alpha');
+    await addChat(page, 'beta');
+    await settled(page);
+    await page.goto('/#/workspaces/alpha/chat');
+    const alpha = page.locator('[data-workspace-pane="alpha"]');
+    const rows = alpha.locator('.xterm-rows > div');
+    await expect(alpha.getByTestId('terminal-state')).toHaveText('Running');
+    terminalSockets.get('alpha')!.send(JSON.stringify({
+      type: 'output', data: Array.from({ length: 240 }, (_, index) => `Line ${index + 1}\r\n`).join(''),
+    }));
+    await expect(alpha.locator('.xterm-rows')).toContainText('Line 240');
+    await alpha.locator('.xterm-helper-textarea').press('Shift+PageUp');
+    await expect(alpha.locator('.xterm-rows')).not.toContainText('Line 240');
+    const firstLine = await rows.first().innerText();
+    expect(firstLine).toMatch(/^Line \d+/);
+
+    await openAllWork(page);
+    await session(page, 'beta').click();
+    await settled(page);
+    await expect(alpha).toBeHidden();
+    terminalSockets.get('alpha')!.send(JSON.stringify({ type: 'output', data: 'Line 241\r\n' }));
+    await page.goBack();
+    await expect(allWork(page)).toBeVisible();
+    await closeAllWork(page);
+
+    await expect(alpha).toBeVisible();
+    await alpha.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(rows.first()).toHaveText(firstLine);
+    expect(attaches).toEqual({ alpha: 1, beta: 1 });
+  });
+
   test('choosing a session goes to that chat, and back returns to the one before', async ({ page }) => {
     await openChat(page, 'alpha');
     await addChat(page, 'beta');

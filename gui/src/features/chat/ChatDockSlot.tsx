@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { chatDockSlot } from '../../lib/places/dockPlacement.js';
@@ -26,7 +26,8 @@ export function ChatDockSlot() {
   // A landing is judged once. The verdict is kept so that running the effect again for the same landing
   // (as development mode does on mount) reaches the same answer instead of seeing it as already taken.
   const judged = useRef<{ key: string; landing: DockLanding } | null>(null);
-  useEffect(() => {
+  // Reveal the workspace before the new route paints, including when its chat has never been opened.
+  useLayoutEffect(() => {
     if (!workspaceId) return;
     if (judged.current?.key !== location.key) judged.current = { key: location.key, landing: judgeDockLanding(location.state, location.key) };
     const { openTabs, activeTab } = floatingChatStore.getState();
