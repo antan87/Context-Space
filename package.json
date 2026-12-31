@@ -87,7 +87,7 @@
     "selfsigned": "5.5.0",
     "smol-toml": "^1.8.0",
     "web-tree-sitter": "^0.27.3",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "zod": "^4.4.3"
   },
   "overrides": {
@@ -95,7 +95,7 @@
     "basic-ftp": "6.2.1",
     "ws": "$ws",
     "pm2": {
-      "js-yaml": "4.3.2",
+      "js-yaml": "4.3.3",
       "semver": "7.8.6"
     }
   },
