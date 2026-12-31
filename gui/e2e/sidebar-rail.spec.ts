@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { allWork, closeAllWork, openAllWork, openGlobalMenu, openWorkspaceMenu, workspaceMenu, boardAlone, chatAlone, boardIn } from './workspaceMenu';
 import { checkpoint, planFile, step } from './planData';
-import { THEME_STORAGE_KEY } from '../src/brand';
+import { THEME_STORAGE_KEY } from '../src/lib/brand';
 import { workspaceDraftKeys } from '../src/lib/draftStorage';
 import { summarizeConversation } from '../../src/agent/conversation-summary';
 import type { ConversationSnapshot } from '../../src/agent/conversation-types';

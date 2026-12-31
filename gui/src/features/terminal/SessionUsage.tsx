@@ -1,5 +1,5 @@
 import type { AISession, NormalizedRemainingQuota } from '../../types.js';
-import type { TerminalInfo } from './client.js';
+import type { TerminalInfo } from '../../lib/requests/terminals.js';
 
 const count = (value: number) => value.toLocaleString();
 

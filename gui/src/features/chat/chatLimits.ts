@@ -1,5 +1,6 @@
 import type { ConversationSnapshot, ConversationLimitWindow, ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { blocksWork, isModelLimit, limitAttention, newestLimits, shortLimitName, type LimitAttention } from '../../../../src/agent/usage-limits.js';
+import { clockText, dayText, formatIn, weekdayText } from '../../lib/time.js';
 
 export const MEMORY_WARNING_PERCENT = 75;
 export const MEMORY_DANGER_PERCENT = 90;
@@ -186,26 +187,13 @@ export function memoryNotice(participants: readonly RoomParticipantSnapshot[]): 
   return { danger, text: `${fullest.alias} memory is at ${fullest.share}%${danger ? ' — compact soon' : ''}.` };
 }
 
-/** "38m", "1h 12m", "2d 17h": rounded up to the minute, so it never promises a reset too early. */
-export function formatIn(at: number, now = Date.now()): string {
-  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
-  if (minutes > 1440) {
-    const allHours = Math.ceil(minutes / 60);
-    const [days, hours] = [Math.floor(allHours / 24), allHours % 24];
-    return hours ? `${days}d ${hours}h` : `${days}d`;
-  }
-  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
-  if (hours) return rest ? `${hours}h ${rest}m` : `${hours}h`;
-  return `${rest}m`;
-}
-
 /** "17:00" today, "Mon 09:00" within the week, "Dec 28 09:00" after that, and only the date once it has passed. */
 export function formatReset(at: number, now = Date.now()): string {
   const when = new Date(at);
-  const time = when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const time = clockText(when);
   if (at > now && when.toDateString() === new Date(now).toDateString()) return time;
-  if (at > now && at - now < 6 * 86_400_000) return `${when.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
-  const date = when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (at > now && at - now < 6 * 86_400_000) return `${weekdayText(when)} ${time}`;
+  const date = dayText(when);
   return at > now ? `${date} ${time}` : date;
 }
 

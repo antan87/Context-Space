@@ -15,7 +15,7 @@ import { ANSWER_HOLD_OFF_MS } from '../answerHoldOff.js';
 import { answersThatFit, ROW_SIZE, type AnswersFit } from '../boardRows.js';
 import { BOARD_SIZE, type BoardDecision, type CheckpointData } from '../boardLayout.js';
 import { Button, chipClass, Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogTrigger, questionSurface } from '../../../design/index.js';
-import { askCard } from '../askText.js';
+import { askCard } from '../../../lib/content/askText.js';
 import { Anchors } from './cardParts.js';
 import { CheckpointCheckFooter } from './CheckpointCheckFooter.js';
 

@@ -1,11 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck } from 'lucide-react';
-import { useEffect, useRef } from 'react';
-import { requestArchive } from '../../app/archiveRequest.js';
+import { useEffect, useMemo, useRef } from 'react';
+import { requestArchive } from '../../lib/places/archiveRequest.js';
 import { Button } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
-import type { WorkspaceNeeds } from '../overview/needsYou.js';
-import { useNeedsYou } from '../overview/needsYou.js';
+import { fetchNeedsYou, needsYouKey, type WorkspaceNeeds } from '../../lib/requests/needsYou.js';
+import { useChatAttention } from './useChatAttention.js';
 
 /** What an AI said when it reached the goal of the workspace, until the person goes on. */
 export function GoalReachedCard({ workspaceId, active, busy, saidAt, onNotDone }: {
@@ -18,7 +18,16 @@ export function GoalReachedCard({ workspaceId, active, busy, saidAt, onNotDone }
   saidAt: number;
   onNotDone: () => void;
 }) {
-  const goal = useNeedsYou([workspaceId], { enabled: active }).data?.workspaces[0]?.goal;
+  const { open } = useChatAttention();
+  const asked = useMemo(() => open.map((request) => request.id).sort().join(','), [open]);
+  const goal = useQuery({
+    queryKey: needsYouKey([workspaceId], asked),
+    queryFn: ({ signal }) => fetchNeedsYou([workspaceId], signal),
+    enabled: active && Boolean(workspaceId),
+    refetchInterval: 30_000,
+    staleTime: 0,
+    placeholderData: keepPreviousData,
+  }).data?.workspaces[0]?.goal;
   const queryClient = useQueryClient();
   // An agent reports in its last step, so the card and the menu are read again as its turn ends, not at the next poll.
   const wasBusy = useRef(busy);

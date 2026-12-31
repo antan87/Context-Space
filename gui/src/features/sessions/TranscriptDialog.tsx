@@ -2,7 +2,7 @@ import { useRef, useState, useEffect, useMemo } from 'react';
 import { Copy, ExternalLink, Terminal } from 'lucide-react';
 import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
 import { useNavigate } from 'react-router-dom';
-import { chatPath } from '../chat/chatRoute.js';
+import { chatPath } from '../../lib/places/chatRoute.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { Button } from '../../components/ui/button.js';
 import {
@@ -22,8 +22,9 @@ import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { AISession, Feature } from '../../types.js';
 import { openDesktopSession, resumeCommand } from './openDesktopSession.js';
 import { useTranscript } from './useTranscript.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 import { harnessLook } from '../../harnesses/catalogue.js';
+import { clockText } from '../../lib/time.js';
 
 interface TranscriptDialogProps {
   activeSession: AISession;
@@ -169,7 +170,7 @@ export function TranscriptDialog({
               <div key={idx} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                 <div className="mb-1 px-1 text-[10px] text-muted-foreground">
                   {msg.role === 'user' ? 'Developer' : look?.name ?? 'Copilot'}
-                  {msg.timestamp && ` • ${new Date(msg.timestamp).toLocaleTimeString()}`}
+                  {msg.timestamp && ` • ${clockText(msg.timestamp, { seconds: true })}`}
                 </div>
                 <div className={`max-w-[85%] rounded-xl border px-4 py-3 text-xs leading-relaxed ${
                   msg.role === 'user'

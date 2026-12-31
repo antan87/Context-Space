@@ -2,7 +2,7 @@ import { ArrowLeft, UserPlus } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { ChatAgentInfo, ConversationModel, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverPopup, PopoverTrigger, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
-import { AgentSign } from './AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { HarnessPopout, type JoinOptions } from './HarnessPopout.js';
 import { useAgentOptions } from './useConversationAgents.js';
 

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
-import { lineNoteViewer } from '../changes/codeLineNotes.js';
+import { lineNoteViewer } from '../../lib/content/codeLineNotes.js';
 import type { KnowledgeEntry } from '../knowledge/knowledgeEntries.js';
 import { focusOf } from '../plan/focus.js';
 import { usePlanReadFailed, type PlanFileView } from '../plan/planFile.js';

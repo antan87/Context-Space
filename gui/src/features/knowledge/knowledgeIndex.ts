@@ -3,7 +3,7 @@
  * file is the knowledge file. Pure, so it is tested without the screen.
  */
 
-import { KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } from '../../brand.js';
+import { KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } from '../../lib/brand.js';
 import { readableTitle, type KnowledgeEntry } from './knowledgeEntries.js';
 
 const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

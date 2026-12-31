@@ -16,7 +16,6 @@ import { Button, IconButton, Input, Textarea } from '../../design/index.js';
 import { apiFetch, ApiError } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import { checkpointErrorText } from '../plan/planLabels.js';
-import { agoText } from '../plan/whatsNew.js';
 import { DraftConflictNotice, DraftStateLabel, type DraftState } from '../work-guidance/BriefDraftNotices.js';
 import {
   assignmentConflicts, clearDraft, emptyDocumentForm, mergeAssignmentDraft, pickAssignment, readDraft, reconcileAssignment, reconcileDocumentForm,
@@ -27,6 +26,7 @@ import type { WorkDocument, WorkGuidance } from '../../types.js';
 import {
   OBJECTIVE_LIMIT, SPEC_CHAR_LIMIT, assignmentCardView, assignmentSaveBody, checkObjective, checkSpec, checkSpecFileName, checkSpecText, hasAssignmentContent, specSaveBody, specTitleFromFile,
 } from './assignmentCardView.js';
+import { agoText } from '../../lib/time.js';
 
 const PART = 'inline-flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50';
 /** How many spec chips the compact card names before it says "+N more". */

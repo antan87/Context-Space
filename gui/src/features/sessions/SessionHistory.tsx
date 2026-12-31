@@ -1,8 +1,8 @@
-import { SessionActivity } from './SessionActivity.js';
-import { SessionKind, mainSessionFor } from './SessionKind.js';
+import { SessionActivity } from '../../components/sessions/SessionActivity.js';
+import { SessionKind, mainSessionFor } from '../../components/sessions/SessionKind.js';
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { chatPath } from '../chat/chatRoute.js';
+import { chatPath } from '../../lib/places/chatRoute.js';
 import {
   ChevronDown,
   ChevronRight,
@@ -34,9 +34,9 @@ import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import { formatCompact, formatHeaderQuota } from './usageFormat.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
-import { isTypingTarget } from '../../app/typingTarget.js';
+import { isTypingTarget } from '../../lib/keys/typingTarget.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
 
 export type SessionSortOption =
   | 'created-desc'

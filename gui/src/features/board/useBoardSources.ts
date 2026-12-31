@@ -9,7 +9,7 @@ import { apiFetch } from '../../lib/api/client.js';
 import { useWorkGuidance } from '../progress/progressRequests.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
-import { useRepoChanges } from '../changes/useRepoChanges.js';
+import { useRepoChanges } from '../../lib/requests/useRepoChanges.js';
 import { artifactTitle } from '../documents/artifactFiles.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { recentRepositoryDocuments } from '../documents/repositoryDocuments.js';

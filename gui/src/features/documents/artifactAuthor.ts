@@ -2,8 +2,8 @@
  * Shared wording for who wrote or edited an artifact across all surfaces
  * (Artifacts cards, Artifacts Reader, Board Artifacts card, Board Reader, Jump to).
  */
-import { agoText } from '../plan/whatsNew.js';
 import { HARNESSES_IN_ORDER } from '../../harnesses/catalogue.js';
+import { agoText, dayText, fullTimeText } from '../../lib/time.js';
 
 const CANONICAL_DISPLAY = new Map<string, string>([
   ['user', 'you'],
@@ -32,28 +32,16 @@ export function artifactAuthorLabel(author: string | undefined): string | undefi
   return name ? `By ${name}` : undefined;
 }
 
-/** Short calendar date for the reader metadata line, e.g. `"Dec 4"` (or `"Dec 4, 2025"` in another year). */
+/** Short calendar date for the reader metadata line: the day, with the year when it is another one. */
 export function artifactShortCalendarDate(iso: string | undefined, now: Date = new Date()): string {
   const ms = iso ? Date.parse(iso) : NaN;
-  if (!Number.isFinite(ms) || ms <= 0) return '';
-  const date = new Date(ms);
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleDateString('en-US', sameYear
-    ? { month: 'short', day: 'numeric' }
-    : { month: 'short', day: 'numeric', year: 'numeric' });
+  return ms > 0 ? dayText(ms, { year: new Date(ms).getFullYear() !== now.getFullYear() }) : '';
 }
 
 /** Full local date + time tooltip for `<time title={...}>`. */
 export function artifactFullCalendarDate(iso: string | undefined): string {
   const ms = iso ? Date.parse(iso) : NaN;
-  if (!Number.isFinite(ms) || ms <= 0) return '';
-  return new Date(ms).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return ms > 0 ? fullTimeText(ms) : '';
 }
 
 function sameActor(a: string | undefined, b: string | undefined): boolean {

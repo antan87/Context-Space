@@ -45,6 +45,10 @@ import { registerCommitNotesRoutes } from './http/commit-notes-routes.js';
 import { registerCommitRoutes } from './http/commit-routes.js';
 import { registerConfigRoutes } from './http/config-routes.js';
 import { registerConversationRoutes } from './http/conversation-routes.js';
+import { Boards } from './core/dashboard/boards.js';
+import { Dashboards } from './core/dashboard/index.js';
+import { scanForRepos } from './core/workspace/scanner.js';
+import { registerDashboardRoutes } from './http/dashboard-routes.js';
 import { registerDeliveryRoutes } from './http/delivery-routes.js';
 import { registerDomainPackRoutes } from './http/domain-pack-routes.js';
 import { registerEventRoutes } from './http/event-routes.js';
@@ -223,6 +227,15 @@ registerViewRoutes(app, workspaceById);
 registerWorkspaceReferenceRoutes(app, workspaceById);
 registerWorkspaceFileRoutes(app, workspaceById);
 registerBoardRoutes(app, workspaceById);
+const dashboards = new Dashboards();
+const boards = new Boards(dashboards);
+registerDashboardRoutes(app, workspaceById, dashboards, {
+  boards,
+  projects: async () => {
+    const { devDir, scanDepth } = await loadConfig();
+    return (await scanForRepos(devDir, scanDepth)).map((repo) => repo.path);
+  },
+});
 registerNeedsYouRoute(app, workspaceById);
 registerMcpRoutes(app);
 registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
@@ -285,6 +298,12 @@ export function startServer(
       // jobs (nexusflow schedule ...); jobs are re-read from disk each tick.
       void hasPhones().then((here) => (here ? phoneAccess.resume() : undefined)).catch((error: unknown) => console.error('[phones] could not start:', error instanceof Error ? error.message : String(error)));
       startScheduler({ log: (message) => console.log(`[scheduler] ${message}`) });
+      // One saved number a day for each dashboard widget the person allowed, also when no dashboard is open.
+      const readNumbers = () => void boards.readToday().catch((error) => console.error('[dashboards] could not save today\'s numbers:', error instanceof Error ? error.message : String(error)));
+      const firstRead = setTimeout(readNumbers, 60_000), dailyRead = setInterval(readNumbers, 3_600_000);
+      firstRead.unref();
+      dailyRead.unref();
+      server.once('close', () => { clearTimeout(firstRead); clearInterval(dailyRead); });
       resolve({ port: info.port, server });
     }) as http.Server;
 

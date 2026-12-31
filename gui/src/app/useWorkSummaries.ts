@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { dashboardSessionFetch } from '../features/terminal/client.js';
+import { dashboardSessionFetch } from '../lib/requests/terminals.js';
 import { useEventBusConnected } from '../lib/api/useAppEventBus.js';
 import { workspaceQueries } from './workspaceQueries.js';
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';

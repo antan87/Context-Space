@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { floatingChatStore } from '../chat/floatingChatStore.js';
-import { browserPath, dockNavigationState } from '../chat/chatRoute.js';
+import { floatingChatStore } from '../../lib/places/floatingChatStore.js';
+import { browserPath, dockNavigationState } from '../../lib/places/chatRoute.js';
 import type { Feature } from '../../types.js';
 import { workspaceSwitchPath, type WorkspacePlaces } from './workspacePlaces.js';
 import { resolveWorkspaceShortcut } from './sessionShortcuts.js';

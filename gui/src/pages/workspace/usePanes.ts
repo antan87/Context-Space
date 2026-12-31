@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMediaQuery } from '../../design/index.js';
-import { CHAT_LAYOUT, fittingChatPercent, hasRoomBeside, useChatLayout } from '../../features/chat/chatLayout.js';
+import { CHAT_LAYOUT, fittingChatPercent, hasRoomBeside, useChatLayout } from '../../lib/places/chatLayout.js';
 import { useElementWidth } from '../../lib/useElementWidth.js';
 
 /** How the chat and the open part share the width. The chat is the centre: a part opens beside it when there is room, and by itself when not. */

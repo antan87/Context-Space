@@ -5,17 +5,17 @@ import { IconButton } from '../design/index.js';
 import type { WorkSummary } from '../../../src/agent/conversation-summary.js';
 import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
-import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
-import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import { useRunningTerminals } from '../lib/requests/useRunningTerminals.js';
+import { workspaceTitle } from '../lib/content/workspaceTitle.js';
 import { plainText } from '../lib/plainText.js';
 import type { WorkspaceNeeds } from '../features/overview/needsYou.js';
-import type { RunningTerminal } from '../features/terminal/client.js';
+import type { RunningTerminal } from '../lib/requests/terminals.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { cn } from '../lib/utils.js';
 import type { Feature } from '../types.js';
-import { requestArchive } from './archiveRequest.js';
+import { requestArchive } from '../lib/places/archiveRequest.js';
 import { MENU_ROW } from './menuRow.js';
 import { MenuState } from './MenuState.js';
 import { LookingIcon, ONLY_LOOKING } from './OnlyLooking.js';
@@ -23,7 +23,8 @@ import { useUnsentDrafts } from './useConversationMenuState.js';
 import { useWorkSummaries } from './useWorkSummaries.js';
 import { groupWorkspaces } from './workGroups.js';
 import type { WaitsFor } from './waitingWork.js';
-import { ago, workState, type WorkState } from './workState.js';
+import { workState, type WorkState } from './workState.js';
+import { shortAge, useTimeFormat } from '../lib/time.js';
 
 const META = 'text-xs text-muted-foreground';
 // A long list is not drawn at once.
@@ -110,6 +111,7 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
   onSelect: () => void;
 }) {
   const { data: summaries, isError: unknown } = useWorkSummaries(activeIds, attentive);
+  useTimeFormat();
   const terminals = useRunningTerminals().data;
   const { now: terminalsAt } = useLiveSessions();
   const activity = useSessionActivity();
@@ -153,9 +155,9 @@ export const OtherWorkspaces = memo(function OtherWorkspaces({ workspaces, curre
 
   const renderRow = (item: { entry: Feature; title: string; state: WorkState | undefined }, quiet: boolean) => {
     const { entry, title, state } = item;
-    const age = state?.since ? ago(state.since, referenceNow) : undefined;
+    const age = state?.since ? shortAge(state.since, referenceNow) : undefined;
     // The list is ordered by work, so the number is that of the work. Since when it waits is in the tooltip.
-    const worked = state?.lastWorkAt && state.group !== 'working' ? ago(state.lastWorkAt, referenceNow) : undefined;
+    const worked = state?.lastWorkAt && state.group !== 'working' ? shortAge(state.lastWorkAt, referenceNow) : undefined;
     return <OtherWorkLink key={entry.id} workspace={entry} title={title} icon={state?.icon}
       since={worked?.short} sinceLong={age?.long} to={workspaceSwitchPath(entry, pathname, places)}
       asks={state?.asks && shorten(state.asks)} reached={state?.reached && shorten(state.reached)} focus={focusOf.get(entry.branchName) ?? focusOf.get(entry.id)}

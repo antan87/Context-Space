@@ -5,13 +5,13 @@ import { Button, Input } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { cn } from '../../lib/utils.js';
-import { requestDocumentViewLink } from '../board/boardActions.js';
+import { requestDocumentViewLink } from '../../lib/requests/documentLinks.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { useWorkspaceServices } from '../services/serviceRequests.js';
 import {
   extractServiceUrls,
   type RecentBrowserUrl,
-} from './browserUrl.js';
+} from '../../lib/places/browserUrl.js';
 
 const QUICK_PORTS = [5173, 3000, 4173, 8080] as const;
 

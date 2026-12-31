@@ -1,0 +1,124 @@
+{
+  "id": "open-meteo",
+  "name": "Open-Meteo",
+  "description": "The weather at any place",
+  "icon": "sun",
+  "addresses": [
+    {
+      "id": "main",
+      "label": "Open-Meteo",
+      "origin": "https://api.open-meteo.com"
+    }
+  ],
+  "fields": [
+    {
+      "id": "latitude",
+      "label": "Latitude",
+      "help": "Such as 59.33. A map shows it when you click a place with the right button."
+    },
+    {
+      "id": "longitude",
+      "label": "Longitude",
+      "help": "Such as 18.07"
+    }
+  ],
+  "signIn": {
+    "kind": "none"
+  },
+  "language": "path",
+  "test": "/v1/forecast?latitude=$latitude&longitude=$longitude&timezone=auto&current=temperature_2m",
+  "starters": [
+    {
+      "id": "week",
+      "description": "A chart with your own code to change",
+      "title": "The coming week",
+      "about": "The line is the warmest hour of each day in °C, the bars are rain and melted snow.",
+      "query": "/v1/forecast?latitude=$latitude&longitude=$longitude&timezone=auto&daily=temperature_2m_max,precipitation_sum",
+      "everyMinutes": 180,
+      "shape": {
+        "rows": "daily",
+        "columns": {
+          "days": "time",
+          "high": "temperature_2m_max",
+          "rain": "precipitation_sum"
+        }
+      },
+      "draw": {
+        "kind": "code",
+        "code": "// One row holds a week: three lists with a value for each day.\nconst list = (name) => JSON.parse(rows[0]?.[name] ?? '[]');\nconst days = list('days'), high = list('high'), rain = list('rain');\nif (!days.length) return `<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${width}\" height=\"${height}\"></svg>`;\nconst step = width / days.length, top = Math.max(...high), low = Math.min(...high), most = Math.max(...rain, 5);\nconst y = (value) => 26 + ((top - value) / (top - low || 1)) * (height - 86);\nconst text = (x, at, words, color) => `<text x=\"${x}\" y=\"${at}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"${color}\">${words}</text>`;\nconst parts = days.map((day, i) => {\n  const x = step * (i + 0.5), wet = (rain[i] / most) * 30;\n  const name = new Date(day + 'T12:00:00Z').toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' });\n  return `<rect x=\"${x - 8}\" y=\"${height - 20 - wet}\" width=\"16\" height=\"${wet}\" rx=\"2\" fill=\"${colors.muted}\" opacity=\"0.35\"/>`\n    + `<circle cx=\"${x}\" cy=\"${y(high[i])}\" r=\"4\" fill=\"${colors.accent}\"/>`\n    + text(x, y(high[i]) - 10, Math.round(high[i]) + '°', colors.text) + text(x, height - 4, name, colors.muted);\n});\nconst line = high.map((value, i) => `${step * (i + 0.5)},${y(value)}`).join(' ');\nreturn `<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${width}\" height=\"${height}\"><polyline points=\"${line}\" fill=\"none\" stroke=\"${colors.accent}\" stroke-width=\"2\"/>${parts.join('')}</svg>`;"
+      }
+    },
+    {
+      "id": "temperature",
+      "description": "One number, with a point for every day from now on",
+      "title": "Temperature now",
+      "query": "/v1/forecast?latitude=$latitude&longitude=$longitude&timezone=auto&current=temperature_2m,wind_speed_10m,relative_humidity_2m,apparent_temperature",
+      "everyMinutes": 30,
+      "shape": {
+        "rows": "current",
+        "columns": {
+          "value": "temperature_2m"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "value",
+        "unit": "°C"
+      }
+    },
+    {
+      "id": "feels-like",
+      "description": "One number",
+      "title": "Feels like",
+      "query": "/v1/forecast?latitude=$latitude&longitude=$longitude&timezone=auto&current=temperature_2m,wind_speed_10m,relative_humidity_2m,apparent_temperature",
+      "everyMinutes": 30,
+      "shape": {
+        "rows": "current",
+        "columns": {
+          "value": "apparent_temperature"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "value",
+        "unit": "°C"
+      }
+    },
+    {
+      "id": "wind",
+      "description": "One number",
+      "title": "Wind now",
+      "query": "/v1/forecast?latitude=$latitude&longitude=$longitude&timezone=auto&current=temperature_2m,wind_speed_10m,relative_humidity_2m,apparent_temperature",
+      "everyMinutes": 30,
+      "shape": {
+        "rows": "current",
+        "columns": {
+          "value": "wind_speed_10m"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "value",
+        "unit": "km/h"
+      }
+    },
+    {
+      "id": "humidity",
+      "description": "One number",
+      "title": "Humidity now",
+      "query": "/v1/forecast?latitude=$latitude&longitude=$longitude&timezone=auto&current=temperature_2m,wind_speed_10m,relative_humidity_2m,apparent_temperature",
+      "everyMinutes": 30,
+      "shape": {
+        "rows": "current",
+        "columns": {
+          "value": "relative_humidity_2m"
+        }
+      },
+      "draw": {
+        "kind": "number",
+        "value": "value",
+        "unit": "%"
+      }
+    }
+  ]
+}

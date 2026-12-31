@@ -109,6 +109,7 @@ async function setup(page: Page, size: { width: number; height: number }, split 
     try {
       localStorage.setItem('contextspace_board_nav_open_v1', 'closed');
       localStorage.setItem('contextspace_board_reader_layout_v1', 'side');
+      localStorage.setItem('ctxspace_time_format_v1', JSON.stringify({ clock: '24', date: 'dmy' }));
       if (splitMode) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
     } catch { /* no storage */ }
   }, split);

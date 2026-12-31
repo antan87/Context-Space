@@ -1,5 +1,5 @@
 import { API_BASE } from '../apiBase.js';
-import { WORKROOM_BOOTSTRAP_HEADER, LEGACY_WORKROOM_BOOTSTRAP_HEADER } from '../../brand.js';
+import { WORKROOM_BOOTSTRAP_HEADER, LEGACY_WORKROOM_BOOTSTRAP_HEADER } from '../brand.js';
 
 let workroomBootstrap: Promise<string> | undefined;
 let workroomBootstrapToken: string | undefined;

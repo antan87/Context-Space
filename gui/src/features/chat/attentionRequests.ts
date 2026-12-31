@@ -3,9 +3,9 @@ import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstac
 import { apiFetch } from '../../lib/api/client.js';
 import type { InputRequest, WorkGuidance } from '../../types.js';
 import { fetchProgressFacts, progressFactsKey } from '../progress/progressRequests.js';
-import type { RunningTerminal } from '../terminal/client.js';
-import { workingIn } from './liveSessions.js';
-import { RUNNING_TERMINALS_KEY } from './useRunningTerminals.js';
+import type { RunningTerminal } from '../../lib/requests/terminals.js';
+import { workingIn } from '../../components/sessions/liveSessions.js';
+import { RUNNING_TERMINALS_KEY } from '../../lib/requests/useRunningTerminals.js';
 
 /**
  * The newest "agent needs input" request in each named workspace (the open CLI

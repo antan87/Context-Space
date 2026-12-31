@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { PhoneAccessShown } from '../../../../src/shared/phone-access.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 const phonesKey = ['phones'];
 

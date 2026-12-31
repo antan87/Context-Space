@@ -40,6 +40,7 @@ function hasAppOrigin(origin: string | undefined, requestUrl: string): boolean {
 const ARCHIVE_REFUSED_ACTIONS = new Set([
   'launch', 'terminal', 'stream', 'resume', 'sync', 'commit', 'push', 'finish', 'isolate', 'repo',
   'verify', 'migrate', 'update-spec', 'domain-packs', 'services', 'orchestrators', 'changes', 'pull-requests',
+  'dashboard',
 ]);
 
 /** The workspace action a mutating request targets, when archive must refuse it. */
@@ -69,6 +70,7 @@ function operationLabel(action: string): string {
     case 'repo': return 'add repositories';
     case 'changes': return 'change files';
     case 'verify': return 'run verification';
+    case 'dashboard': return 'change the dashboard';
     default: return action.replace(/-/g, ' ');
   }
 }

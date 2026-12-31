@@ -6,7 +6,7 @@ import { ChatMarkdown } from '../../../components/ChatMarkdown.js';
 import { Badge, Button, Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger, FreshDot, Mark } from '../../../design/index.js';
 import { cn } from '../../../lib/utils.js';
 import { BoardActionsContext, bylineText, cardLinks } from '../boardActions.js';
-import { askCard, type AskCard } from '../askText.js';
+import { askCard, type AskCard } from '../../../lib/content/askText.js';
 import type { CardData } from '../boardLayout.js';
 
 const SIDES = [[Position.Top, 'top'], [Position.Right, 'right'], [Position.Bottom, 'bottom'], [Position.Left, 'left']] as const;

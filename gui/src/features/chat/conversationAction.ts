@@ -1,4 +1,4 @@
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
 
 export class ConversationActionError extends Error {
   field?: string;

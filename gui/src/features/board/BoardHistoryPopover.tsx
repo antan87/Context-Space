@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { History } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
-import { agoText } from '../plan/whatsNew.js';
 import { useBoardHistory, useUndoBoardChange, type DatabaseHistoryEntry, type FinishedBoardItem } from './boardHistory.js';
+import { agoText, fullTimeText } from '../../lib/time.js';
 
 interface BoardHistoryPopoverProps {
   workspaceId: string;
@@ -86,7 +86,7 @@ export function BoardHistoryPopover({ workspaceId, active, readOnly, areaForFini
                               <span className="line-clamp-2" title={item.text}>{item.text}</span>
                             </Button>
                           ) : <span className="line-clamp-2 px-2" title={item.text}>{item.text}</span>}
-                          <p className="px-2 text-xs text-muted-foreground">{item.by} · <time dateTime={item.at} title={item.at}>{agoText(item.at)}</time></p>
+                          <p className="px-2 text-xs text-muted-foreground">{item.by} · <time dateTime={item.at} title={fullTimeText(item.at)}>{agoText(item.at)}</time></p>
                         </li>
                       );
                     })}
@@ -115,7 +115,7 @@ export function BoardHistoryPopover({ workspaceId, active, readOnly, areaForFini
                             <p className="line-clamp-3" title={entry.summary}>{entry.summary}</p>
                             <p className="text-xs text-muted-foreground">
                               {entry.revision !== undefined && `r${entry.revision} · `}
-                              {entry.by} · <time dateTime={entry.at} title={entry.at}>{agoText(entry.at)}</time>
+                              {entry.by} · <time dateTime={entry.at} title={fullTimeText(entry.at)}>{agoText(entry.at)}</time>
                               {(entry.kind === 'import' || entry.kind === 'legacy') && ' · Imported summary'}
                               {alreadyUndone && ' · Undone'}
                             </p>

@@ -1,5 +1,10 @@
 {
-  "about": "Imports that broke docs/parts.md when the check was added, and files that import each other in a loop. This list may only get shorter: see docs/parts.md.",
-  "uses": [],
+  "about": "Imports that broke docs/parts.md when each rule was added, and files that import each other in a loop. This list may only get shorter: see docs/parts.md.",
+  "uses": [
+    "src/core/adapters/local-storage.ts -> src/core/knowledge/knowledge.ts",
+    "src/core/adapters/local-storage.ts -> src/core/workspace/config.ts",
+    "src/core/adapters/local-storage.ts -> src/core/workspace/workspace.ts",
+    "src/core/database/workspace-db-app.ts -> src/core/migration/plan-migrate.ts"
+  ],
   "loops": []
 }

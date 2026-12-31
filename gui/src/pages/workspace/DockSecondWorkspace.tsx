@@ -1,6 +1,6 @@
 import { Columns2, FolderGit2 } from 'lucide-react';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../design/index.js';
-import { useFloatingChat } from '../../features/chat/floatingChatStore.js';
+import { useFloatingChat } from '../../lib/places/floatingChatStore.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
 

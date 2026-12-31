@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { dashboardSessionFetch } from '../features/terminal/client.js';
+import { dashboardSessionFetch } from '../lib/requests/terminals.js';
 
 const EVERY_MS = 60_000;
 /** No phone wants to be rung now, so it is enough to ask that now and then. */

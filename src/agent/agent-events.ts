@@ -568,6 +568,7 @@ function listenForHistory(agent: AgentInRoom): void {
           room,
           { kind: entry.role, text },
           {
+            replayed: true,
             participantId: participant.id,
             authorLabel: entry.role === 'user' ? 'You' : formatAuthorLabel(participant.alias, participant.role),
             ...(entry.role === 'agent'

@@ -9,9 +9,9 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import './MonacoDiffAdapter.js';
 import { CodeFileLineNotes } from '../CodeFileLineNotes.js';
 import { revealCodeNoteJump } from '../codeNoteJump.js';
-import type { LineNote, LineRange } from '../../board/lineNotes.js';
+import type { LineNote, LineRange } from '../../../lib/content/lineNotes.js';
 import { editorThemeName, watchEditorTheme } from '../../../lib/editorTheme.js';
-import { getLanguageFromPath } from '../utils/languageDetector.js';
+import { getLanguageFromPath } from '../../../lib/content/languageDetector.js';
 import { getModifiedFileUri, getOrCreateTextModel, registerCrossFileEditorOpener } from '../utils/changesetModelStore.js';
 import { useCodeFontSize } from '../codeFontSize.js';
 

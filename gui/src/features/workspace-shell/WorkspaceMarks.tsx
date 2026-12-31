@@ -1,12 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
-import { CLI_NAME } from '../../brand.js';
+import { CLI_NAME } from '../../lib/brand.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from '../../components/ui/dialog.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { useWorkspaceBackup } from './backupRequest.js';
-import { useWorkspaceRepositories } from '../changes/deliveryRequests.js';
-import { branchDrifts, switchBackCommand, type BranchDrift } from '../worktrees/branchDrift.js';
+
+export interface BranchDriftNotice {
+  repoName: string;
+  expected: string;
+  actual: string | null;
+  switchBackCommand: string;
+}
 
 // Browser storage can be missing, blocked or full; a mark must still render without it.
 function wasDismissed(key: string): boolean {
@@ -17,7 +22,7 @@ function rememberDismissed(key: string): void {
 }
 const backupKey = (workspaceId: string) => `${CLI_NAME}.backup-notice-dismissed.${workspaceId}`;
 // Keyed by workspace, repository and the branch it is on now, so a different switch is flagged again.
-const branchKey = (workspaceId: string, drift: BranchDrift) => `${CLI_NAME}.branch-notice-dismissed.${workspaceId}.${drift.repoName}.${drift.actual ?? 'detached'}`;
+const branchKey = (workspaceId: string, drift: BranchDriftNotice) => `${CLI_NAME}.branch-notice-dismissed.${workspaceId}.${drift.repoName}.${drift.actual ?? 'detached'}`;
 
 function CommandButton({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
@@ -51,9 +56,12 @@ export interface WorkspaceWarning {
  * - Branch: a workspace's folder is on another branch than the one it edits on, which makes the editor show another
  *   branch's files without a word. It may be deliberate, so it only describes what it sees and how to switch back.
  */
-export function useWorkspaceWarnings(workspaceId: string, enabled: boolean): { warnings: WorkspaceWarning[]; dismiss: (id: string) => void } {
+export function useWorkspaceWarnings(
+  workspaceId: string,
+  enabled: boolean,
+  branchDrifts: readonly BranchDriftNotice[] = [],
+): { warnings: WorkspaceWarning[]; dismiss: (id: string) => void } {
   const backup = useWorkspaceBackup(workspaceId).data;
-  const repositories = useWorkspaceRepositories(enabled ? workspaceId : null).data;
   const [, setVersion] = useState(0);
   const [backupDismissed, setBackupDismissed] = useState(() => wasDismissed(backupKey(workspaceId)));
   const warnings: WorkspaceWarning[] = [];
@@ -72,7 +80,7 @@ export function useWorkspaceWarnings(workspaceId: string, enabled: boolean): { w
       </>,
     });
   }
-  const drifts = enabled ? branchDrifts(repositories).filter((drift) => !wasDismissed(branchKey(workspaceId, drift))) : [];
+  const drifts = enabled ? branchDrifts.filter((drift) => !wasDismissed(branchKey(workspaceId, drift))) : [];
   if (drifts.length > 0) {
     warnings.push({
       id: 'branch',
@@ -87,7 +95,7 @@ export function useWorkspaceWarnings(workspaceId: string, enabled: boolean): { w
               <span className="font-mono">{drift.expected}</span>.{' '}
               {drift.actual ? <>The files you see there belong to <span className="font-mono">{drift.actual}</span>.</> : 'The files you see there are not on any branch.'}
             </p>
-            <CommandButton command={switchBackCommand(drift)} />
+            <CommandButton command={drift.switchBackCommand} />
           </li>
         ))}
       </ul>,

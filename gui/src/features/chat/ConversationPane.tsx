@@ -359,7 +359,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                     arrivedFrom={opened?.entries ?? 0} filesMade={filesMade}
                     turns={steps.finished} openTurnKey={steps.openKey} onToggleSteps={steps.toggle}
                     open={connected} changingIds={changingIds} handoffDisabled={handoffDisabled}
-                    links={links} renderAfterParagraph={pullRequests.cardsFor} onOpenFile={openMadeFile}
+                    links={links} renderAfterParagraph={pullRequests.cardsFor} renderChecks={pullRequests.checksFor} onOpenFile={openMadeFile}
                     onOpenInBrowser={archived ? undefined : openPageInBrowser}
                     onPermission={answerPermission} onQuestion={answerQuestion} onSignIn={answerSignIn}
                     onPrefillReview={prefillReview} onDismiss={dismissAgent} />
@@ -374,7 +374,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               {snapshot && !archived && <GoalReachedCard workspaceId={id} active={active} busy={snapshot.status === 'working'} saidAt={lastSaidAt(snapshot)} onNotDone={() => composer.current?.focus()} />}
               {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
               {connected && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {room.name}…</p>}
-              {connected && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} />}
+              {connected && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} renderChecks={pullRequests.checksFor} />}
               <OtherDrafts draft={draft} ended={room.ended} canUse={snapshot !== null && !room.ended} />
               {(!snapshot || room.ended) && <EarlierDrafts draft={draft} />}
               {snapshot && room.ended && (

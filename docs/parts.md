@@ -16,7 +16,7 @@ something from a later part, move the piece you need to an earlier one, or let t
 | analyzers | `src/analyzers` | Reads what a project is made of | shared utils |
 | resources | `src/resources` | The skills and agents that come with the app, and putting them in a workspace | shared utils harnesses |
 | services | `src/services` | Reads one file for the screens: what may be shown, and the symbols in it | shared utils resources |
-| core | `src/core/workspace` `src/core/workspace-db` `src/core/workspace-db-switch.ts` `src/core/database` `src/core/migration` `src/core/plan` `src/core/questions` `src/core/board` `src/core/commits` `src/core/documents` `src/core/knowledge` `src/core/sessions` `src/core/skills` `src/core/app` `src/core/health` `src/core/forges` `src/core/ports` `src/core/adapters` `src/core/plugins` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup analyzers resources services |
+| core | `src/core/workspace` `src/core/workspace-db` `src/core/workspace-db-switch.ts` `src/core/database` `src/core/migration` `src/core/plan` `src/core/questions` `src/core/board` `src/core/commits` `src/core/documents` `src/core/knowledge` `src/core/sessions` `src/core/skills` `src/core/app` `src/core/health` `src/core/dashboard` `src/core/forges` `src/core/ports` `src/core/adapters` `src/core/plugins` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup analyzers resources services |
 | generators | `src/generators` | Writes the instruction files each assistant reads | shared utils harnesses analyzers resources core |
 | orchestration | `src/orchestration` | Finds, starts and stops a project's own services | shared utils core |
 | workspaces | `src/workspaces` | Makes, refreshes, updates, archives and removes workspaces | shared utils harnesses analyzers resources core generators orchestration |
@@ -34,23 +34,30 @@ something from a later part, move the piece you need to an earlier one, or let t
 
 ## Inside the core
 
+This table is a rule too, and starts with the folders that the others rest on. A folder may only use folders that come
+**before** it, types and `import()` included.
+
 | Folder in `src/core` | What it holds |
 |---|---|
-| `workspace` | The workspace itself: its settings, state, repositories and copies of them, what may be edited, and running its tests |
-| `workspace-db` | The workspace database. Other code imports only its `index.ts` |
-| `database` | How the app uses that database: reading, writing, and the files it exports |
-| `migration` | Moving an older workspace into the database, and back. It rests on most of the other folders, the Board among them |
-| `plan` | The plan and `PLAN.md`: reading, changing and importing it, its steps, and what comes next |
-| `questions` | What waits for the person: questions, permissions, and which chat wants attention |
-| `board` | The Board: cards, what is new, progress, and notes on commits |
-| `commits` | Commits, pull requests, what others pushed, merging and finishing |
-| `documents` | Files a person can read: finding, listing and following links to them, drafts, and who wrote them |
-| `knowledge` | Lessons and decisions that are kept for the next session |
+| `workspace-db-switch.ts` | One file: whether a workspace was moved to its database |
+| `ports` | What a place that keeps files and the shared knowledge must be able to do |
 | `sessions` | Earlier AI sessions on this computer |
-| `app` | The installed app: updates, the desktop app, the tools it puts in a workspace, and its measurements |
-| `health` | `ctxspace doctor`, the problem report, the list of what is stored where, and backups |
+| `skills` | Counting the skills each assistant loads in every workspace |
 | `forges` | Azure DevOps, and the form every host's pull requests are read into |
-| `ports` `adapters` `plugins` | Where files and the shared knowledge are kept, and plugins that change that |
+| `workspace-db` | The workspace database. Other code imports only its `index.ts` |
+| `adapters` `plugins` | Where files and the shared knowledge are kept, and plugins that change that |
+| `workspace` | The workspace itself: its settings, state, repositories and copies of them, what may be edited, and running its tests |
+| `app` | The installed app: updates, the desktop app, the tools it puts in a workspace, and its measurements |
+| `documents` | Files a person can read: finding, listing and following links to them, drafts, and who wrote them |
+| `database` | How the app uses that database: reading, writing, and the files it exports |
+| `plan` | The plan and `PLAN.md`: reading, changing and importing it, its steps, and what comes next |
+| `commits` | Commits, pull requests, what others pushed, merging and finishing |
+| `questions` | What waits for the person: questions, permissions, and which chat wants attention |
+| `knowledge` | Lessons and decisions that are kept for the next session |
+| `board` | The Board: cards, what is new, progress, and notes on commits |
+| `dashboard` | Connections to vendors, the widgets of a workspace and of the app's own dashboards, and running their queries. Vendors are files in `resources/vendors` |
+| `health` | `ctxspace doctor`, the problem report, the list of what is stored where, and backups |
+| `migration` | Moving an older workspace into the database, and back. It rests on most of the other folders, the Board among them |
 
 A new file belongs in one of these folders; `npm run check:boundaries` fails for one beside them. Only
 `workspace-db-switch.ts` lies there, because versions that are already installed look for it at that path.
@@ -120,8 +127,9 @@ A workspace's screen is `gui/src/pages/WorkspacesPage.tsx`, which picks the work
 Move the piece you need to an earlier part, or let the later part pass it in. Two files that import each other usually need
 a third one that holds what they share.
 
-[`scripts/boundaries-known.json`](../scripts/boundaries-known.json) can list exceptions. It held 58 imports and 32 files in
-loops when the check was added, and is empty now. It may only get shorter, so the check does not accept new entries.
+[`scripts/boundaries-known.json`](../scripts/boundaries-known.json) lists the exceptions. The 58 imports and 32 files in
+loops from when the check was added are gone. The 8 imports in it now broke the order of the core's folders when that became
+a rule. The list may only get shorter, so the check does not accept new entries.
 
 A loop counts only imports that run (not `import type`, and not `import()` inside a function), because those decide in which
 order files start. The table counts every import, types too: a part that knows the shape of something in a later one has to

@@ -10,6 +10,7 @@ import type { RingMilestone } from './ringGeometry';
 import { checkpointProgressText, checkpointReadyToFinish } from '../plan/planLabels.js';
 import { focusText, type Focus } from '../plan/focus';
 import { isHarnessId } from '../../../../src/shared/harness-ids.js';
+import { agoText } from '../../lib/time.js';
 
 export type NextEvent = Extract<ScreenEvent, { event: 'next' }>;
 export type ProposalEvent = Extract<ScreenEvent, { event: 'milestone_proposal' }>;
@@ -307,23 +308,11 @@ export function activeProposals(events: readonly ScreenEvent[], facts: ProgressF
 
 // ─── Small formats ──────────────────────────────────────────────────────────
 
-/** "just now", "5 min ago", "3 h ago", "2 d ago". Empty for a time that cannot be read. */
-export function formatAge(timestamp: string | undefined, now: number = Date.now()): string {
-  const time = timestamp ? at(timestamp) : undefined;
-  if (time === undefined) return '';
-  const minutes = Math.floor((now - time) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.floor(hours / 24)} d ago`;
-}
-
 /** The last check, in words, for the panel. Null when no check has run or it cannot be read. */
 export function verificationLine(facts: ProgressFacts, now: number = Date.now()): { tone: 'bad' | 'ok' | 'note'; text: string } | null {
   if (unavailable(facts, 'verification')) return null;
   const { status, freshness, verifiedAt } = facts.verification;
-  const when = formatAge(verifiedAt, now);
+  const when = agoText(verifiedAt, now);
   const ran = when ? ` ${when}` : '';
   if (status === 'fail' || status === 'timeout') {
     const what = status === 'fail' ? 'failed' : 'timed out';

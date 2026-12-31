@@ -6,7 +6,7 @@ import { Button, CardFrame, KindLabel, Menu, MenuItem, MenuPopup, MenuTrigger } 
 import { safeCopyToClipboard } from '../../../lib/clipboard.js';
 import { cn } from '../../../lib/utils.js';
 import { NoteDialog } from '../NoteDialog.js';
-import { askCard } from '../askText.js';
+import { askCard } from '../../../lib/content/askText.js';
 import { BoardActionsContext, firstControl } from '../boardActions.js';
 import type { NoteNode } from '../boardLayout.js';
 import { Anchors, brickPress, Byline, CardMark, CardText, ReadAll, useCut } from './cardParts.js';

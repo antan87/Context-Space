@@ -4,7 +4,7 @@ import { apiFetch } from '../../lib/api/client.js';
 import { toErrorMessage } from '../../lib/errors.js';
 import { createStore, useStore } from '../../lib/smallStore.js';
 import type { WorkspaceSyncResult } from '../../types.js';
-import { repoChangesKey } from './useRepoChanges.js';
+import { repoChangesKey } from '../../lib/requests/useRepoChanges.js';
 
 interface Sync { running: boolean; results: WorkspaceSyncResult[] | null }
 

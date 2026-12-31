@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { PlanFileChange, PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
@@ -9,6 +9,7 @@ import { buildBoardNav } from './boardNav.js';
 import { cardPlan, type CommitData, type LaneCard } from './boardLayout.js';
 import type { BoardCard } from './boardData.js';
 import { LOOSE_ENTRY, WHY_ENTRY, areaStory, decisionEntryId, headingKeys, isStoryArea, keptEntry, stepEntryId, stepLabel, storyColumns, storyDrawn, storyHeading, storyPlace } from './areaStory.js';
+import { setTimeFormat } from '../../lib/time.js';
 
 const AT = '2026-11-20T10:00:00Z';
 const LONG = 'DB4b: a picture or document linked to its step by id (card.add with path and step) sits on that step in its Area, a file card needs no title, and AGENTS.md tells the AIs to link files instead of writing paths on the step line';
@@ -56,6 +57,9 @@ function areaOf(options: { plan?: PlanFileView; cards?: BoardCard[]; news?: What
   return areas.find((area) => area.id === 'checkpoint:cpdb')!;
 }
 const ticked = (key: string, at: string): PlanFileChange => ({ at, by: 'claude', action: 'ticked', kind: 'step', key, text: key });
+
+beforeAll(() => setTimeFormat({ date: 'dmy' }));
+afterAll(() => setTimeFormat({ date: 'auto' }));
 
 describe('the story of an Area', () => {
   it('reads top down: why, what waits, open steps, just finished, done earlier, and what belongs to no step', () => {

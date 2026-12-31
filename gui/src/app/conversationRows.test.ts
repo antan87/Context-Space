@@ -25,6 +25,9 @@ describe('the conversations in the menu', () => {
     expect(conversationStatus(chat('a', { status: 'working' }), true)).toEqual({ status: 'Running', waiting: false });
     expect(conversationStatus(chat('a'), true)).toEqual({ status: 'Unsent', waiting: false });
     expect(conversationStatus(chat('a', { otherRunning: true }), false).status).toBe('Running');
+    expect(conversationStatus(chat('a', { status: 'working', waitsForCi: true }), false)).toEqual({ status: 'Waiting for CI', waiting: false });
+    expect(conversationStatus(chat('a', { waitsForCi: true, otherRunning: true }), false).status).toBe('Running');
+    expect(conversationStatus(chat('a', { waitsForCi: true, waitingFor: 'question' }), false).status).toBe('Question');
     expect(conversationStatus(chat('a'), false).status).toBeUndefined();
   });
 });

@@ -16,7 +16,6 @@ import {
 import { useContext } from 'react';
 import { IconButton, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { whenText } from '../plan/planView.js';
 import {
   hostLabel, countChecks,
   openThreads,
@@ -33,6 +32,7 @@ import {
 } from './pullRequestLinks.js';
 import { MergeNow } from './PullRequestsView.js';
 import { PullRequestCardsActive } from './pullRequestCardsActive.js';
+import { agoText } from '../../lib/time.js';
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
 
@@ -120,7 +120,7 @@ export function ChatPullRequestCard({
         <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
           {pr.state === 'MERGED' ? (
             <>
-              <span>{`Merged ${whenText(pr.mergedAt ?? undefined)}`.trim()}</span>
+              <span>{`Merged ${agoText(pr.mergedAt ?? undefined)}`.trim()}</span>
               {mergeProblem && <span role="alert" className="text-destructive">{mergeProblem}</span>}
             </>
           ) : pr.state === 'CLOSED' ? (

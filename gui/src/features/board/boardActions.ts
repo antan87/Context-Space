@@ -1,13 +1,13 @@
 import { createContext } from 'react';
-import type { AskLine } from './askText.js';
+import type { AskLine } from '../../lib/content/askText.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
-import { apiFetch } from '../../lib/api/client.js';
-import { API_BASE } from '../../lib/apiBase.js';
-import { KNOWLEDGE_FILE } from '../../brand.js';
-import { agoText } from '../plan/whatsNew.js';
+import { KNOWLEDGE_FILE } from '../../lib/brand.js';
+import { documentFileUrl } from '../../lib/requests/documentLinks.js';
 import { fileTitle } from './boardDock.js';
 import { authorName } from './boardLayout.js';
 import type { AreaCountKind } from './boardCountNav.js';
+import { agoText } from '../../lib/time.js';
+export { documentFileUrl, requestDocumentViewLink, type DocumentViewLinkResult } from '../../lib/requests/documentLinks.js';
 
 /** A file of the workspace for the reader beside the board, and what to call it. `card` is the board card it is the content of. */
 export interface ReaderTarget {
@@ -138,33 +138,6 @@ export const BoardReadingContext = createContext<string | null>(null);
 /** The address of a picture a card draws: the page's own resolver when it gives one, else the workspace's file. */
 export const pictureSrc = (actions: Pick<BoardActions, 'workspaceId' | 'pictureUrl'>, path: string) =>
   actions.pictureUrl ? actions.pictureUrl(path) : documentFileUrl(actions.workspaceId, path);
-
-export const documentFileUrl = (workspaceId: string, path: string, repo?: string) =>
-  `${API_BASE}/api/workspace/${encodeURIComponent(workspaceId)}/documents/file?name=${encodeURIComponent(path)}${repo ? `&repo=${encodeURIComponent(repo)}` : ''}`;
-
-export interface DocumentViewLinkResult {
-  token: string;
-  url: string;
-  scope: string;
-}
-
-/** Requests a read-only scoped view token and URL (/view/<token>/<path>) from the backend. */
-export async function requestDocumentViewLink(
-  workspaceId: string,
-  name: string,
-  signal?: AbortSignal,
-  repo?: string,
-  locked?: boolean,
-): Promise<DocumentViewLinkResult> {
-  return apiFetch<DocumentViewLinkResult>(
-    `/api/workspace/${encodeURIComponent(workspaceId)}/documents/view-link`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ name, ...(repo ? { repo } : {}), ...(locked ? { locked } : {}) }),
-      signal,
-    },
-  );
-}
 
 /**
  * What the links in the text of a card may open: a file of the workspace opens in the reader, by its path from the workspace

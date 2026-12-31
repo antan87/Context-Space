@@ -42,3 +42,17 @@ it('a press on a message that was not drawn again does what the chat does now', 
   expect(now).toHaveBeenCalledWith('codex');
   expect(before).not.toHaveBeenCalled();
 });
+
+it('says when a message was written, and nothing when that is not known', async () => {
+  const message = (at?: number) => flushSync(() => root.render(
+    <ChatMessage kind="user" text="Go" at={at} workspaceId="demo" agent="claude" label="You" left={false} several={false} arrive={false} links={links} renderAfterParagraph={drawn}
+      canDismiss={false} disabled={false} onPrefillReview={() => {}} onDismiss={() => {}} />));
+  show([], () => {});
+  const at = Date.now();
+  message(at);
+  const time = document.querySelector('time');
+  expect(time?.dateTime).toBe(new Date(at).toISOString());
+  expect(time?.textContent).toMatch(/\d/);
+  message();
+  expect(document.querySelector('time')).toBeNull();
+});

@@ -1,16 +1,15 @@
-import { isChatToggleKey } from '../../app/chatToggleKey.js';
+import { isChatToggleKey } from '../../lib/keys/chatToggleKey.js';
 import { reviewOriginLabels, type ReviewOrigin } from './reviewHistory.js';
-import type { LineRange } from '../board/lineNotes.js';
+import type { LineRange } from '../../lib/content/lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BellRing, MessageSquare, Maximize2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils.js';
-import { useDockRect } from '../chat/dockPlacement.js';
+import { useDockRect } from '../../lib/places/dockPlacement.js';
 import { WorkspaceFileView } from './WorkspaceFileView.js';
 import { resolveCodeWindowOpener, setCodeWindowMounted, setCodeWindowOpen, type OpenerTarget, type WorkspaceFile } from '../workspace-shell/openRequests.js';
 import { escapeReachesNavigation, shouldRestoreFocus } from '../workspace-shell/navigationContract.js';
-import { chatLayout, type ReviewChatPlacement } from '../chat/chatLayout.js';
-import { useChatAttention } from '../chat/useChatAttention.js';
+import { chatLayout, type ReviewChatPlacement } from '../../lib/places/chatLayout.js';
 import { harnessName } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../design/index.js';
 import type { Feature } from '../../types.js';
@@ -45,6 +44,8 @@ export interface CodeWindowProps {
   askInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
   /** How Review and the chat share the screen: side by side, Review alone by choice, or one at a time where they do not fit. */
   chatPlacement: ReviewChatPlacement;
+  /** The open chat input request waiting on the user for this workspace, if any. */
+  chatWaiting?: { harness: string } | null;
   /** Brings the chat back and puts the keyboard in its terminal. Where the two do not fit, Review closes after it (its file and place are kept). */
   onShowChat: () => void;
   onClose: (options?: { keepEntry?: boolean }) => void;
@@ -76,7 +77,7 @@ const popupHoldsKeyboard = () => Boolean(document.activeElement?.closest('[data-
  * The Review page over the workspace content (full-frame below WorkspaceHeader in Board, Split and phone widths).
  * It stays mounted once opened (hidden and inert while closed), so the chosen file and its scroll survive a close.
  */
-export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, area, returnTo = 'board', onOpenStep, ws, open, opener, openerTarget, cover, showToast, askAI, askInCLI, chatPlacement, onShowChat, onClose }: CodeWindowProps) {
+export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, area, returnTo = 'board', onOpenStep, ws, open, opener, openerTarget, cover, showToast, askAI, askInCLI, chatPlacement, chatWaiting, onShowChat, onClose }: CodeWindowProps) {
   const rect = useDockRect(cover);
   const panel = useRef<HTMLDivElement>(null);
   const skipFocusReturn = useRef(false);
@@ -109,7 +110,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
   useEffect(() => () => chatLayout.setReviewFull(false), [open, workspace]);
 
   // The agent asked something while its chat is not on screen: say so here, so the answer is one press away.
-  const waiting = useChatAttention().open.find((request) => request.workspaceId === workspace);
+  const waiting = chatWaiting ?? undefined;
   const chatOnScreen = chatPlacement === 'beside';
   const showChat = useCallback(() => {
     // Where the two do not fit, Review makes way for the chat; the keyboard goes to the terminal, not back to what opened Review.

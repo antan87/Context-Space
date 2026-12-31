@@ -44,7 +44,7 @@ import { ScaffoldRepoInline } from '../components/ScaffoldRepoInline.js';
 import { useCreationStream, watchWorkspaceCreationCompletion, type CreationStep } from '../lib/api/useCreationStream.js';
 import type { RepoInfo, RepoFreshness, WorkspaceMode, WorkGuidance } from '../types.js';
 import { WorkspaceLauncher } from '../features/workspace-launch/WorkspaceLauncher.js';
-import { floatingChatStore } from '../features/chat/floatingChatStore.js';
+import { floatingChatStore } from '../lib/places/floatingChatStore.js';
 import {
   deriveWorkspaceName,
   handleWorkspaceCreationCompletion,

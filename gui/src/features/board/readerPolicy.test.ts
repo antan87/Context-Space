@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
+import { ESCAPE_MESSAGE } from '../../lib/content/previewPolicy.js';
 
 describe('readerPolicy and browsing constants', () => {
   it('exports ESCAPE_MESSAGE as "contextspace:escape", matching backend view-routes', () => {

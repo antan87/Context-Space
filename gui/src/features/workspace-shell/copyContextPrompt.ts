@@ -1,4 +1,4 @@
-import { CLI_NAME, KNOWLEDGE_FILE } from '../../brand.js';
+import { CLI_NAME, KNOWLEDGE_FILE } from '../../lib/brand.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { Feature } from '../../types.js';
 

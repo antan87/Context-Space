@@ -1,4 +1,4 @@
-import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
+import type { DocumentPreviewData } from './DocumentPreview.js';
 import { mergeAiInstructionsAuthorship, withClaudeInstructions, type ArtifactRow } from './artifactGroups.js';
 import { isEditableKind } from './catalogCache.js';
 import { isManagedReadOnlyItem } from './documentMutations.js';

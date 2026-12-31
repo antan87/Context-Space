@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { asksToShip } from '../../../src/agent/asks-to-ship.js';
 import { useEventBusConnected } from '../lib/api/useAppEventBus.js';
 import { waitingPrompts, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
-import { dashboardSessionFetch } from '../features/terminal/client.js';
+import { dashboardSessionFetch } from '../lib/requests/terminals.js';
 import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js';
 import { heldTitle } from '../features/plan/heldChange.js';
 import { whoName } from '../features/plan/planView.js';

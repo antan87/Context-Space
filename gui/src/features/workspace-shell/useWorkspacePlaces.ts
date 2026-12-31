@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { browserPath, parseWorkspacePath } from '../chat/chatRoute.js';
+import { browserPath, parseWorkspacePath } from '../../lib/places/chatRoute.js';
 import { parseSection } from './destinations.js';
 import { boardPlaceOf, boardPlacePath, readWorkspacePlaces, recordWorkspacePlace, WORKSPACE_PLACES_KEY } from './workspacePlaces.js';
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Input } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { AgentSign } from '../chat/AgentSign.js';
+import { AgentSign } from '../../components/sessions/AgentSign.js';
 import { panel, Plan, StatusWord } from './parts.js';
 import { Limits } from './ToolDetails.js';
 import { checkedText, type ToolRow } from './tokenUsage.js';

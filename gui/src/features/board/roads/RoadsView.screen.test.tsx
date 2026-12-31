@@ -4,7 +4,7 @@ import type { RoadGoal, RoadHeld, RoadStep, RoadSurprise, RoadsView as Roads } f
 import { checkpoint, decision, planFile, step as planStep, whatsNew } from '../../../../e2e/planData.ts';
 import { answerRequests, Refusal, show, type ScreenRequest } from '../../../test-support/screen.js';
 import { BoardSection } from '../BoardSection.js';
-import { roadsKey } from './roadsKey.js';
+import { roadsKey } from '../../../lib/requests/roadsKey.js';
 import { RoadsView } from './RoadsView.js';
 
 const NOW = new Date(2026, 11, 24, 12).getTime();

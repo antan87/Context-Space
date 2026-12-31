@@ -21,6 +21,7 @@ import { bigOf, headline, momentText, plural, shortTitle, smallOf, storyLines, s
 import { FinishedSteps, SmallSurprises, SurpriseCard } from './SurprisePanel.js';
 import { useAnswerRoads, useAskFirst } from './roadsRequests.js';
 import { useReplay, type Replay } from './useReplay.js';
+import { useTimeFormat } from '../../../lib/time.js';
 
 /** From here on the names stand left of the roads and what comes next stands right of them. */
 const WIDE = 820;
@@ -48,6 +49,7 @@ export interface RoadsViewProps {
 }
 
 export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: inMain, goals, workedOn, readOnly, onOpenGoal, onOpenStep, onAsk }: RoadsViewProps) {
+  const timeFormat = useTimeFormat();
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const size = useLayoutElementSize(container);
   const wide = size.width >= WIDE;
@@ -64,12 +66,12 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
   const scale = useMemo(() => {
     const left = wide ? NAMES : 4;
     const events = [...roads.goals.flatMap((g) => g.finished.map((s) => Date.parse(s.at))), ...story.map((s) => Date.parse(s.at))];
-    return roadScale({ from: Date.parse(roads.from), to: until, events, left, right: Math.round(left + (width - left) * (wide ? 0.62 : 0.86)) });
-  }, [roads.goals, story, roads.from, until, width, wide]);
+    return roadScale({ from: Date.parse(roads.from), to: until, events, left, right: Math.round(left + (width - left) * (wide ? 0.62 : 0.86)), timeFormat });
+  }, [roads.goals, story, roads.from, until, width, wide, timeFormat]);
 
   // Played, the roads also show the bends the person has straightened: that is how it went.
   const moments = useMemo(() => roadMoments(roads.goals, story, scale), [roads.goals, story, scale]);
-  const timeText = useCallback((at: number) => momentText(new Date(at).toISOString(), until), [until]);
+  const timeText = useCallback((at: number) => momentText(new Date(at).toISOString(), until, timeFormat), [until, timeFormat]);
   const pane = useRef<HTMLDivElement>(null);
   const replay = useReplay(pane, moments, scale, timeText);
   const { passed, pause, moveTo } = replay;
@@ -210,7 +212,7 @@ export const RoadsView = memo(function RoadsView({ workspaceId, roads, merged: i
   useEffect(() => {
     if (about && width > 0) container?.querySelector<HTMLElement>(`[aria-pressed="true"][data-surprise]`)?.scrollIntoView({ block: 'nearest' });
   }, [about, container, width, size.height]);
-  const [title, line] = played ? storyLines(moments, passed) : [headline(roads), subline(roads, now)];
+  const [title, line] = played ? storyLines(moments, passed) : [headline(roads), subline(roads, now, timeFormat)];
   // An undo has no card of its own to say it on.
   const undoError = variables?.say === 'unknown' ? error : null;
   const shared = { now, goalTitle, onClose: close, busy: isPending, error: error instanceof Error && !undoError ? error.message : undefined, knowRef };

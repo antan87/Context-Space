@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AlertTriangle, Check, RefreshCw } from 'lucide-react';
 import { DefaultFields } from '../features/settings/DefaultFields.js';
+import { TimeFormatPanel } from '../features/settings/TimeFormatPanel.js';
 import { DataPrivacyPanel } from '../features/settings/DataPrivacyPanel.js';
 import { PhonesPanel } from '../features/settings/PhonesPanel.js';
 
@@ -20,7 +21,7 @@ import type { ShowToast } from '../app/useToasts.js';
 import { useToolUpdates } from '../features/settings/useToolUpdates.js';
 import { useEditorDetect } from '../lib/api/tools.js';
 import { FolderField } from '../features/setup/FolderField.js';
-import { checkFolders, repoSummary, type ConfigPathsReport, type FolderKey } from '../features/setup/setupApi.js';
+import { checkFolders, repoSummary, type ConfigPathsReport, type FolderKey } from '../lib/requests/setupApi.js';
 
 interface SettingsPageProps {
   workspaces: { id: string; branchName: string }[];
@@ -93,6 +94,8 @@ export function SettingsPage({
           Configure your local development directories, AI search parameters, storage adapters, and editor defaults.
         </p>
       </header>
+
+      <TimeFormatPanel />
 
       <DataPrivacyPanel workspaces={workspaces} />
       {config.phonePreview?.on === true && <PhonesPanel workspaces={workspaces} />}

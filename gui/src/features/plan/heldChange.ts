@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { AskFirstKind, RoadHeld, RoadsView } from '../../../../src/shared/roads.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { roadsKey } from '../board/roads/roadsKey.js';
+import { roadsKey } from '../../lib/requests/roadsKey.js';
 import { planFileKey } from './planFile.js';
 import { whoName } from './planView.js';
 

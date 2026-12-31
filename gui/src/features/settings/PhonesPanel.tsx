@@ -7,8 +7,8 @@ import {
   Alert, AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle,
   Button, Card, Checkbox, Label, Switch,
 } from '../../design/index.js';
-import { agoText } from '../plan/whatsNew.js';
 import { usePhoneAccess } from './phoneAccess.js';
+import { agoText, clockText } from '../../lib/time.js';
 
 interface Workspace { readonly id: string; readonly branchName: string }
 
@@ -67,8 +67,6 @@ function ChooseWorkspaces({ workspaces, chosen, action, busy, asksApproving = fa
 }
 
 const APPROVING = 'This phone can allow what an agent asks permission for, such as running a command, and let an agent do more without asking. It asks for the phone’s fingerprint or PIN.';
-
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 export function PhonesPanel({ workspaces }: { workspaces: readonly Workspace[] }) {
   const { access, unread, readAgain, change, busy, error, forgetError } = usePhoneAccess();
@@ -182,7 +180,7 @@ export function PhonesPanel({ workspaces }: { workspaces: readonly Workspace[] }
           <QrCode text={pairing.code} />
           <div className="min-w-0 flex-1 basis-56 space-y-3 text-sm">
             <p className="font-medium">Scan this with the ContextSpace app on your phone</p>
-            <p className="text-muted-foreground">It works once, until {clock(pairing.expiresAt)}. Your phone must be on the same Wi-Fi. You approve it here before it can connect.</p>
+            <p className="text-muted-foreground">It works once, until {clockText(pairing.expiresAt)}. Your phone must be on the same Wi-Fi. You approve it here before it can connect.</p>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => endPairing('/pairing', 'DELETE')}>Cancel</Button>
           </div>
         </div>

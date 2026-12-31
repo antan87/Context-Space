@@ -2,15 +2,17 @@ import { Fragment, memo, type ReactNode } from 'react';
 import {
   agentAccess, joinFiles, type ConversationFile, type ConversationSnapshot,
 } from '../../../../../src/agent/conversation-types.js';
+import type { StepWait } from '../../../../../src/shared/step-wait.js';
 import type { MarkdownDocumentLinks } from '../../../components/ChatMarkdown.js';
 import { needsSurface } from '../../../design/index.js';
-import { AgentSign } from '../AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 import { ChatMessage } from '../ChatMessage.js';
 import type { MadeFile } from '../chatFiles.js';
 import type { ChatItem, TurnWork } from '../chatWork.js';
 import { ConversationPermissionCard } from '../ConversationPermissionCard.js';
 import { ConversationQuestionCard } from '../ConversationQuestionCard.js';
 import { ConversationSignInCard } from '../ConversationSignInCard.js';
+import { MessageTime } from '../MessageTime.js';
 import { MadeFiles, MessageFiles } from '../MessageFiles.js';
 import { messageHandoff } from '../messageHandoff.js';
 import { StepsLine } from '../StepsLine.js';
@@ -37,6 +39,7 @@ export interface MessageEntriesProps {
   handoffDisabled: boolean;
   links: MarkdownDocumentLinks;
   renderAfterParagraph: (hrefs: string[]) => ReactNode;
+  renderChecks: (wait: StepWait) => ReactNode;
   onOpenFile: (path: string) => void;
   onOpenInBrowser?: (url: string, title?: string) => void;
   onToggleSteps: (turn: TurnWork) => void;
@@ -58,7 +61,7 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
     .filter((turn) => turn.lastIndex >= first && turn.lastIndex <= last)
     .map((turn) => (
       <StepsLine key={turn.key} turn={turn} name={room.several ? turn.agentLabel : undefined}
-        open={turn.key === openTurnKey} onToggle={() => props.onToggleSteps(turn)} />
+        open={turn.key === openTurnKey} onToggle={() => props.onToggleSteps(turn)} renderChecks={props.renderChecks} />
     ));
 
   return items.slice(from).map((item) => {
@@ -97,6 +100,7 @@ function Entry({ workspaceId, snapshot, room, item, arrivedFrom, open, changingI
   const label = meta?.authorLabel || owner?.alias || room.name;
   const status = owner ? owner.status : snapshot.status;
   const arrives = index >= arrivedFrom;
+  const writtenAt = meta?.replayed ? undefined : meta?.createdAt;
   const rise = arrives ? 'motion-safe:animate-rise' : '';
   switch (entry.kind) {
     case 'permission':
@@ -122,14 +126,20 @@ function Entry({ workspaceId, snapshot, room, item, arrivedFrom, open, changingI
       <div className={`${needsSurface()} px-3 py-2 text-xs text-muted-foreground ${rise}`}>
         <div className="flex items-start gap-2">
           <AgentSign agent={agent} />
-          <p className="min-w-0 break-words">{entry.text}</p>
+          <p className="min-w-0 flex-1 break-words">{entry.text}</p>
+          {writtenAt ? <MessageTime at={writtenAt} /> : null}
         </div>
       </div>
-    ) : <p className={`break-words text-sm text-muted-foreground ${rise}`}>{entry.text}</p>;
+    ) : (
+      <div className={`flex items-baseline justify-between gap-3 text-sm text-muted-foreground ${rise}`}>
+        <p className="min-w-0 break-words">{entry.text}</p>
+        {writtenAt ? <span className="text-xs"><MessageTime at={writtenAt} /></span> : null}
+      </div>
+    );
     default: return (
       <ChatMessage kind={entry.kind} text={entry.text} files={entry.files} workspaceId={workspaceId}
         agent={agent} label={label} modelLabel={meta?.authorModelLabel} targetLabel={meta?.targetLabel} turnMode={meta?.turnModeLabel}
-        left={Boolean(meta?.participantId && room.leftIds.has(meta.participantId))} several={room.several} arrive={arrives}
+        at={writtenAt} left={Boolean(meta?.participantId && room.leftIds.has(meta.participantId))} several={room.several} arrive={arrives}
         links={links} renderAfterParagraph={renderAfterParagraph}
         {...messageHandoff(meta?.participantId, room.participants)} disabled={handoffDisabled} onPrefillReview={onPrefillReview} onDismiss={onDismiss} />
     );

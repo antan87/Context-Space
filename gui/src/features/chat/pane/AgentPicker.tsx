@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, type ReactNode, type RefObject } from 'react';
 import type { ChatAgentInfo } from '../../../../../src/agent/conversation-types.js';
 import { Button, Composer } from '../../../design/index.js';
-import { AgentSign } from '../AgentSign.js';
+import { AgentSign } from '../../../components/sessions/AgentSign.js';
 import { AttachedFiles } from '../MessageFiles.js';
 import type { useConversationAgents } from '../useConversationAgents.js';
 import type { MessageDraft } from './useMessageDraft.js';

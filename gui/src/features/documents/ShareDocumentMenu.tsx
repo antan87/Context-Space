@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Share2 } from 'lucide-react';
 import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { copyPictureToClipboard, safeCopyToClipboard } from '../../lib/clipboard.js';
-import type { DocumentKind } from '../work-guidance/DocumentPreview.js';
+import type { DocumentKind } from './DocumentPreview.js';
 
 export interface ShareDocumentMenuProps {
   docPath: string;

@@ -1,0 +1,99 @@
+{
+  "id": "cloudflare",
+  "name": "Cloudflare",
+  "description": "Requests to your Workers, and their errors",
+  "icon": "cloud",
+  "addresses": [
+    {
+      "id": "main",
+      "label": "Cloudflare",
+      "origin": "https://api.cloudflare.com"
+    }
+  ],
+  "fields": [
+    {
+      "id": "account",
+      "label": "Account ID",
+      "help": "In the Cloudflare dashboard's address, right after dash.cloudflare.com/"
+    }
+  ],
+  "signIn": {
+    "kind": "bearer",
+    "label": "API token",
+    "help": "The link opens Cloudflare's form filled in with one permission: read account analytics. Press Create Token there and copy it.",
+    "createUrl": "https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%5D&name=ContextSpace"
+  },
+  "language": "graphql",
+  "request": {
+    "path": "/client/v4/graphql",
+    "body": {
+      "query": {
+        "$": "query"
+      },
+      "variables": {
+        "accountTag": {
+          "$": "field",
+          "id": "account"
+        },
+        "since": {
+          "$": "since"
+        },
+        "until": {
+          "$": "until"
+        }
+      }
+    }
+  },
+  "errorsAt": "errors",
+  "foundBy": {
+    "files": [
+      "wrangler.toml",
+      "wrangler.json",
+      "wrangler.jsonc"
+    ]
+  },
+  "test": "query Workers($accountTag: string!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 1, filter: {datetime_geq: $since, datetime_leq: $until}) { sum { requests errors subrequests } dimensions { scriptName } } } } }",
+  "starters": [
+    {
+      "id": "worker-errors",
+      "title": "Worker errors",
+      "description": "Errors by script",
+      "query": "query Workers($accountTag: string!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 50, filter: {datetime_geq: $since, datetime_leq: $until}) { sum { requests errors subrequests } dimensions { scriptName } } } } }",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.viewer.accounts.0.workersInvocationsAdaptive",
+        "columns": {
+          "script": "dimensions.scriptName",
+          "requests": "sum.requests",
+          "errors": "sum.errors"
+        }
+      },
+      "draw": {
+        "kind": "bars",
+        "label": "script",
+        "value": "errors"
+      }
+    },
+    {
+      "id": "worker-error-share",
+      "title": "Share of requests that fail",
+      "description": "Errors as a part of all requests, by script",
+      "query": "query Workers($accountTag: string!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 50, filter: {datetime_geq: $since, datetime_leq: $until}) { sum { requests errors subrequests } dimensions { scriptName } } } } }",
+      "everyMinutes": 5,
+      "shape": {
+        "rows": "data.viewer.accounts.0.workersInvocationsAdaptive",
+        "columns": {
+          "script": "dimensions.scriptName",
+          "requests": "sum.requests",
+          "errors": "sum.errors"
+        }
+      },
+      "draw": {
+        "kind": "bars",
+        "label": "script",
+        "formula": "errors / requests * 100",
+        "unit": "%"
+      }
+    }
+  ]
+}

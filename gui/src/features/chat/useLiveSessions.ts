@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
 
-import { liveSessions, type LiveSessions } from './liveSessions.js';
+import { liveSessions, type LiveSessions } from '../../components/sessions/liveSessions.js';
 import { useChatAttention } from './useChatAttention.js';
-import { useRunningTerminals } from './useRunningTerminals.js';
+import { useRunningTerminals } from '../../lib/requests/useRunningTerminals.js';
 
-export { RUNNING_TERMINALS_KEY } from './useRunningTerminals.js';
+export { RUNNING_TERMINALS_KEY } from '../../lib/requests/useRunningTerminals.js';
 
 /** Where each CLI is running. `now` is when the list was read, so "working" and "stops in" are judged at that moment. */
 export function useLiveSessions(): { live: ReadonlyMap<string, LiveSessions>; assistants: ReadonlyMap<string, LiveSessions>; now: number } {

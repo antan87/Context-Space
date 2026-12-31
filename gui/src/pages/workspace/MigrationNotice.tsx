@@ -1,4 +1,4 @@
-import { BRAND_NAME, LEGACY_BRAND_NAME } from '../../brand.js';
+import { BRAND_NAME, LEGACY_BRAND_NAME } from '../../lib/brand.js';
 import { Button } from '../../design/index.js';
 import type { Migration } from './useMigration.js';
 

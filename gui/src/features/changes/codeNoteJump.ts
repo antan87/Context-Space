@@ -1,4 +1,4 @@
-import { placeLineNote, type LineNote } from '../board/lineNotes.js';
+import { placeLineNote, type LineNote } from '../../lib/content/lineNotes.js';
 type Anchor = Pick<LineNote, 'line' | 'endLine' | 'anchor' | 'anchorCut'>;
 export function codeNoteJumpLine(targetLine: number | undefined, note: Anchor | undefined, content: string, pendingNote = false): number | undefined {
   if (note) return placeLineNote(note, content).line;

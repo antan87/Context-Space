@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { TerminalInfo } from './client.js';
+import type { TerminalInfo } from '../../lib/requests/terminals.js';
 import { adoptRunning, closeSlot, firstSlot, placeLaunch, slotLabels, type Slot } from './deckSlots.js';
 
 const terminal = (id: string, target = 'claude', state: TerminalInfo['state'] = 'running'): TerminalInfo => ({ id, workspace: 'w', target, label: target, cwd: '/w', state });

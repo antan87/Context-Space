@@ -5,7 +5,7 @@ import type { AskFirstKind, RoadsView } from '../../../../../src/shared/roads.js
 import { apiFetch } from '../../../lib/api/client.js';
 import { planFileKey } from '../../plan/planFile.js';
 import { moveMs } from '../canvasView.js';
-import { roadsKey } from './roadsKey.js';
+import { roadsKey } from '../../../lib/requests/roadsKey.js';
 
 const address = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/roads`;
 /** How long a bend takes to become the straight road again. */

@@ -8,10 +8,10 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../components/ui/menu
 import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { useEventBusConnected } from '../../lib/api/useAppEventBus.js';
 import { cn } from '../../lib/utils.js';
-import { LiveDot } from '../chat/LiveMarker.js';
-import { WORKING_WINDOW_MS } from '../chat/liveSessions.js';
-import { RUNNING_TERMINALS_KEY, useRunningTerminals } from '../chat/useRunningTerminals.js';
-import { terminalRequest, type TerminalInfo, type TerminalLaunch, type TerminalStatus } from './client.js';
+import { LiveDot } from '../../components/sessions/LiveMarker.js';
+import { WORKING_WINDOW_MS } from '../../components/sessions/liveSessions.js';
+import { RUNNING_TERMINALS_KEY, useRunningTerminals } from '../../lib/requests/useRunningTerminals.js';
+import { terminalRequest, type TerminalInfo, type TerminalLaunch, type TerminalStatus } from '../../lib/requests/terminals.js';
 import { adoptRunning, closeSlot, firstSlot, placeLaunch, slotLabels, type Slot } from './deckSlots.js';
 import type { PaneStatus } from './TerminalPane.js';
 

@@ -1,6 +1,6 @@
 import { Suspense, useEffect, type ComponentType } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { ALL_WORK_PATH, isAllWorkPath } from './app/allWorkPath.js';
+import { ALL_WORK_PATH, isAllWorkPath } from './lib/places/allWorkPath.js';
 import { AppSidebar } from './app/AppSidebar.js';
 import { StartupScreen } from './app/StartupScreen.js';
 import { StartArtifactsNotice } from './features/workspace-launch/StartArtifactsNotice.js';
@@ -16,15 +16,15 @@ import { useWorkspaceList } from './app/useWorkspaceList.js';
 import { useWorkspaceRemoval } from './app/useWorkspaceRemoval.js';
 import { useWorkspaceRoute } from './app/useWorkspaceRoute.js';
 import { defaultWorkspaceTarget } from './app/workspaceList.js';
-import { BRAND_NAME, GITHUB_RELEASE_URL } from './brand.js';
+import { BRAND_NAME, GITHUB_RELEASE_URL } from './lib/brand.js';
 import { Spinner } from './design/index.js';
 import { ChatAttentionCards } from './features/chat/ChatAttentionCards.js';
 import { ChatDock } from './features/chat/ChatDock.js';
 import { LoadFailed } from './components/LoadFailed.js';
 import { ChatHome } from './features/chat/ChatHome.js';
-import { parseWorkspacePath } from './features/chat/chatRoute.js';
-import { floatingChatStore } from './features/chat/floatingChatStore.js';
-import { workspaceTitle } from './features/overview/workspaceTitle.js';
+import { parseWorkspacePath } from './lib/places/chatRoute.js';
+import { floatingChatStore } from './lib/places/floatingChatStore.js';
+import { workspaceTitle } from './lib/content/workspaceTitle.js';
 import { HOME_LABEL } from './features/workspace-shell/destinations.js';
 import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlaces.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
@@ -32,6 +32,7 @@ import { useWorktreeNavigationState } from './features/worktrees/worktreeStore.j
 import { loadWhenShown } from './lib/loadWhenShown.js';
 import { perfMarkOnce } from './lib/perfMarks.js';
 import { useTellHere } from './app/useTellHere.js';
+import { useTimeFormat } from './lib/time.js';
 import { cn } from './lib/utils.js';
 
 const pageSpinner = (
@@ -47,6 +48,7 @@ const page = <P extends object>(load: () => Promise<ComponentType<P>>) => loadWh
 // markdown pipeline under WorkspacesPage) loads on first navigation instead of
 // inflating the initial bundle.
 const DashboardPage = page(() => import('./pages/DashboardPage.js').then((m) => m.DashboardPage));
+const BoardsPage = page(() => import('./features/dashboard/BoardsPage.js').then((m) => m.BoardsPage));
 const ProjectsPage = page(() => import('./pages/ProjectsPage.js').then((m) => m.ProjectsPage));
 const SettingsPage = page(() => import('./pages/SettingsPage.js').then((m) => m.SettingsPage));
 const SkillsPage = page(() => import('./pages/SkillsPage.js').then((m) => m.SkillsPage));
@@ -67,6 +69,7 @@ const GettingStartedPage = page(() => import('./features/guide/GettingStartedPag
 
 function AppInner() {
   useEffect(() => { appShown = true; }, []);
+  useTimeFormat();
   const navigate = useNavigate();
   const location = useLocation();
   const onAllWorkRoute = isAllWorkPath(location.pathname);
@@ -91,7 +94,7 @@ function AppInner() {
   const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
   const title = namedWorkspace
     ? `${workspaceTitle(namedWorkspace, customTitles[namedWorkspace.branchName]?.title)} · ${BRAND_NAME}`
-    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname === '/usage' ? `AI accounts & usage · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
+    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : location.pathname.startsWith('/dashboards') ? `Dashboards · ${BRAND_NAME}` : location.pathname === '/usage' ? `AI accounts & usage · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspaces);
@@ -143,6 +146,7 @@ function AppInner() {
 
   const startWorkPage = <StartWorkPage />;
   const projectsPage = <ProjectsPage />;
+  const boardsPage = <BoardsPage workspaces={activeWorkspaces} customTitles={customTitles} />;
 
   const workspacesPage = (
     <WorkspacesPage
@@ -247,6 +251,8 @@ function AppInner() {
             <Route path={ALL_WORK_PATH} element={allWorkPage} />
             <Route path="/overview" element={dashboardPage} />
             <Route path="/dashboard" element={dashboardPage} />
+            <Route path="/dashboards" element={boardsPage} />
+            <Route path="/dashboards/:boardId" element={boardsPage} />
             <Route path="/guide" element={guidePage} />
             <Route path="/create" element={startWorkPage} />
             <Route path="/new" element={startWorkPage} />

@@ -1,7 +1,7 @@
 import { FolderGit2 } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../design/index.js';
-import { parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { parseWorkspacePath } from '../lib/places/chatRoute.js';
 import { visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { WorkspaceView, type WorkspaceViewProps } from './workspace/WorkspaceView.js';
 
