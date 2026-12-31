@@ -644,6 +644,8 @@ export interface WorkspaceDocumentDraftSnapshot {
   folder: string;
   query: string;
   showEvidence: boolean;
+  /** Also the files that are only a part of a page or an app. */
+  showParts?: boolean;
   opener: DocumentCardOpener | null;
   openPath: string | null;
   readerDrafts: Record<string, ReaderDocumentDraftState>;

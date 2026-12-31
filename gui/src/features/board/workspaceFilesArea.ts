@@ -290,7 +290,7 @@ export function groupWorkspaceFiles(
   const listed = (files ?? []).map(entry => ({ ...entry, path: normalizeWorkspaceFilePath(entry.path) }));
   for (const entry of listed) {
     const meta = catalog.get(entry.path);
-    if (isSkillCopy(entry.path) || isAiArtifact(entry.path) || meta?.evidence) continue;
+    if (isSkillCopy(entry.path) || isAiArtifact(entry.path) || meta?.evidence || meta?.partOf) continue;
     const item = toGroupedWorkspaceFile(entry);
     // The answers (`explain/*.md`) are shown as answers in their own Areas, never twice
     if (!item || seen.has(item.path) || excluded.has(item.path) || isQuestionFile(item.path)) continue;

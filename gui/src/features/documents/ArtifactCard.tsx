@@ -9,11 +9,13 @@ const CARD_SURFACE =
   'rounded-card border border-border bg-card text-left transition-all duration-120 hover:border-border-hover hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-1 cursor-pointer';
 
 /** One artifact in the list. `section` is remembered with it, so that closing the document finds the same card again. */
-export function ArtifactCard({ item, section, unsaved, now, workspaceId, onOpen }: {
+export function ArtifactCard({ item, section, unsaved, parts = 0, now, workspaceId, onOpen }: {
   item: ArtifactRow;
   section: string;
   /** The person has text in this document that is not saved. */
   unsaved: boolean;
+  /** How many files are only a part of it. */
+  parts?: number;
   now: Date;
   workspaceId?: string;
   onOpen: (item: ArtifactRow, card: HTMLElement) => void;
@@ -29,7 +31,7 @@ export function ArtifactCard({ item, section, unsaved, now, workspaceId, onOpen 
     const description = artifactDescription(item);
     const group = item.repo || item.folder;
     const isSkill = isSkillCopy(item.path);
-    const hasFooter = Boolean(isSkill || group || authorLabel);
+    const hasFooter = Boolean(isSkill || group || authorLabel || parts);
     const showHtmlThumb = item.kind === 'html' && Boolean(workspaceId);
     const Icon = item.kind === 'image' ? FileImage : item.kind === 'video' ? Film : FileText;
     return <button type="button" data-doc-path={item.path} data-doc-repo={item.repo}
@@ -61,6 +63,7 @@ export function ArtifactCard({ item, section, unsaved, now, workspaceId, onOpen 
           {isSkill && <span className="text-xs text-muted-foreground">Skill</span>}
           {group && !isSkill && <span className="max-w-full truncate rounded-sm bg-muted px-1.5 text-xs">{group.split('/').at(-1)}</span>}
           {authorLabel && <span className="text-xs font-medium text-foreground/85" data-artifact-author="">{authorLabel}</span>}
+          {parts > 0 && <span className="text-xs text-muted-foreground">Shows {parts} {parts === 1 ? 'file' : 'files'}</span>}
         </span>}
         {item.exact && <span className="block text-xs text-muted-foreground">Exact match</span>}
       </span>

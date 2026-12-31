@@ -7,10 +7,17 @@ export type ArtifactGroups = ReturnType<typeof groupArtifacts> | ReturnType<type
 
 const inFolder = (item: ArtifactRow, folder: string) => item.folder === folder || item.folder.startsWith(`${folder}/`);
 
-/** The folders to filter by. A folder that only holds files for the AI is not one of them. */
-export function filterFolders(catalog: DocumentCatalog | undefined, written: readonly ArtifactRow[], showEvidence: boolean): DocumentCatalogFolder[] {
+/**
+ * The folders to filter by. A folder that only holds files for the AI is not one of them, and neither is one inside an
+ * app: the app's own folder leads there.
+ */
+export function filterFolders(catalog: DocumentCatalog | undefined, written: readonly ArtifactRow[], showEvidence: boolean, showParts = false): DocumentCatalogFolder[] {
+  const onlyParts = (folder: string) => {
+    const held = (catalog?.items ?? []).filter((item) => !item.evidence && inFolder(item, folder));
+    return held.length > 0 && held.every((item) => item.partOf && item.partOf !== folder);
+  };
   return (catalog?.folders ?? []).filter((entry) =>
-    !isSkillCopy(entry.path) && (showEvidence || !entry.evidence)
+    !isSkillCopy(entry.path) && (showEvidence || !entry.evidence) && (showParts || !onlyParts(entry.path))
     && (!isAiArtifact(`${entry.path}/file.md`) || written.some((item) => inFolder(item, entry.path))),
   ).sort((a, b) => a.path.localeCompare(b.path));
 }

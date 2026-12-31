@@ -18,6 +18,8 @@ export interface DocumentCatalogItem {
   author?: string;
   updatedBy?: string;
   evidence: boolean;
+  /** It is only a part of this document, or of the app or series of pictures in this folder. */
+  partOf?: string;
   editable: boolean;
   readOnlyReason?: string;
 }

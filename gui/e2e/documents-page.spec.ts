@@ -361,6 +361,29 @@ test.describe('Documents page', () => {
     await assertReadableAndPressable(docs);
   });
 
+  test('keeps pictures that are only a part of a page out of the list until they are asked for', async ({ page }) => {
+    const part = (path: string, partOf?: string, kind = 'image') => ({
+      path, name: path.split('/').at(-1), folder: path.split('/').slice(0, -1).join('/'), kind, size: 10,
+      modifiedAt: hoursAgo(1), title: path.split('/').at(-1), excerpt: '', evidence: false, editable: false, ...(partOf ? { partOf } : {}),
+    });
+    const catalog = buildSampleCatalog({ extraItems: [part('site/start.html', undefined, 'html'), part('site/hero.png', 'site/start.html'), part('site/logo.png', 'site/start.html')] });
+    await mockCatalogAndPreviews(page, 'demo', () => catalog);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const start = docs.locator('button[data-doc-path="site/start.html"]');
+    const hero = docs.locator('button[data-doc-path="site/hero.png"]');
+    await expect(start).toContainText('Shows 2 files');
+    await expect(hero).toHaveCount(0);
+    if (process.env.PARTS_SHOT) await page.screenshot({ path: `${process.env.PARTS_SHOT}-hidden.png` });
+    await docs.getByRole('button', { name: 'Show parts of pages and apps (2)' }).click();
+    await expect(hero).toBeVisible();
+    await assertReadableAndPressable(docs);
+    await docs.getByRole('button', { name: 'Hide parts of pages and apps' }).click();
+    await expect(hero).toHaveCount(0);
+    await docs.getByPlaceholder('Search by title, author or path').fill('hero');
+    await expect(hero).toBeVisible();
+  });
+
   test('shows full search placeholder at 1440px, clears search on breadcrumb click, and preserves focus through internal reader links', async ({ page }) => {
     let catalog = buildSampleCatalog();
     await mockCatalogAndPreviews(page, 'demo', () => catalog);

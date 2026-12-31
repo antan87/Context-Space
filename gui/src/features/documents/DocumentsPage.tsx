@@ -12,7 +12,7 @@ import { toggleArtifactPin, useWorkspacePins } from '../workspace-shell/pinStore
 import { Pin } from 'lucide-react';
 import type { DocumentViewerNavigation } from './DocumentViewer.js';
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
-import { groupArtifacts, searchArtifactGroups } from './artifactGroups.js';
+import { groupArtifacts, partCounts, searchArtifactGroups } from './artifactGroups.js';
 import { ArtifactList } from './ArtifactList.js';
 import { filterFolders, filterGroups, recoveredDrafts } from './artifactRows.js';
 import {
@@ -93,7 +93,7 @@ function WorkspaceDocuments({
   const handledListIntent = useRef<string | null>(null);
 
   const filter = useArtifactFilter({ active, seed: draftSeed, listRef, crumbsRef });
-  const { folder, setFolder, query, searchTerm, isSearching, showEvidence, repoFilter, changeQuery, dropQuery, showFolder, showFolderOf } = filter;
+  const { folder, setFolder, query, searchTerm, isSearching, showEvidence, showParts, repoFilter, changeQuery, dropQuery, showFolder, showFolderOf } = filter;
   const { draftSync, readerDrafts, draftsReady, dropDraft, dropSavedDraft, observeDraft } = useReaderDrafts({
     workspaceId, workspaceKey, active, readOnly, seed: draftSeed,
   });
@@ -130,9 +130,9 @@ function WorkspaceDocuments({
   // Keep the active workspace's editor draft across hide and unmount.
   useLayoutEffect(() => {
     setWorkspaceDocumentDrafts(workspaceKey, {
-      folder, query, showEvidence, openPath: workspaceOpenPath, readerDrafts, opener: readerRepo ? null : openerIdentityRef.current,
+      folder, query, showEvidence, showParts, openPath: workspaceOpenPath, readerDrafts, opener: readerRepo ? null : openerIdentityRef.current,
     });
-  }, [workspaceKey, folder, query, showEvidence, workspaceOpenPath, readerRepo, readerDrafts, openerIdentityRef]);
+  }, [workspaceKey, folder, query, showEvidence, showParts, workspaceOpenPath, readerRepo, readerDrafts, openerIdentityRef]);
 
   const updates = useCatalogUpdates(workspaceId);
   const { recordSaved, recordMoved, recordFolder } = updates;
@@ -278,10 +278,13 @@ function WorkspaceDocuments({
   const groups = useMemo(() => {
     const names = [workspaceId, workspaceName];
     if (isSearching) return searchArtifactGroups(catalog, repoSearchData?.items ?? [], names, query, showEvidence);
-    if (!showEvidence) return baseGroups;
-    return groupArtifacts(catalog, repoRecentData?.items ?? [], names, { includeEvidence: true });
-  }, [isSearching, showEvidence, baseGroups, catalog, query, repoSearchData, repoRecentData, workspaceId, workspaceName]);
-  const folders = useMemo(() => filterFolders(catalog, groups.written, showEvidence), [catalog, showEvidence, groups.written]);
+    // Who opens a folder asks for what is in it.
+    const includeParts = showParts || Boolean(folder);
+    if (!showEvidence && !includeParts) return baseGroups;
+    return groupArtifacts(catalog, repoRecentData?.items ?? [], names, { includeEvidence: showEvidence, includeParts });
+  }, [isSearching, showEvidence, showParts, folder, baseGroups, catalog, query, repoSearchData, repoRecentData, workspaceId, workspaceName]);
+  const folders = useMemo(() => filterFolders(catalog, groups.written, showEvidence, showParts), [catalog, showEvidence, showParts, groups.written]);
+  const parts = useMemo(() => partCounts(catalog?.items ?? []), [catalog]);
   const availableFolders = useMemo(
     () => (catalog?.folders ?? []).filter((entry) => !entry.evidence).map((entry) => entry.path),
     [catalog?.folders],
@@ -362,6 +365,7 @@ function WorkspaceDocuments({
           skillResults={groups.skillResults}
           found={groups.total + groups.ai.length}
           evidenceCount={catalog?.items.filter(item => item.evidence && !isSkillCopy(item.path)).length ?? 0}
+          parts={parts}
           aiExpanded={aiExpanded}
           drafts={drafts}
           hasUnsavedDraft={(path) => Boolean(readerDrafts[path]?.recovered && readerDrafts[path]?.dirty)}

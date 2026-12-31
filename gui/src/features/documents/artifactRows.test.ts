@@ -60,3 +60,16 @@ describe('recoveredDrafts', () => {
     expect(recoveredDrafts({ ...base, drafts: { 'gone/c.md': { ...draft, dirty: false }, 'gone/d.md': { ...draft, recovered: false } } })).toEqual([]);
   });
 });
+
+it('offers the folder of an app, but not the ones inside it until its parts are asked for', () => {
+  const catalog = cleanDocumentCatalog({
+    items: [
+      { path: 'app/README.md', kind: 'markdown', modifiedAt: '' },
+      { path: 'app/src/logo.svg', kind: 'image', modifiedAt: '', partOf: 'app' },
+      { path: 'shots/a.png', kind: 'image', modifiedAt: '', partOf: 'shots' },
+    ],
+    folders: ['app', 'app/src', 'shots', 'new'].map((path) => ({ path, name: path })),
+  });
+  expect(paths(filterFolders(catalog, [], false))).toEqual(['app', 'new', 'shots']);
+  expect(paths(filterFolders(catalog, [], false, true))).toEqual(['app', 'app/src', 'new', 'shots']);
+});
