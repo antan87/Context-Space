@@ -351,8 +351,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
         </AgentPicker>
       ) : (
         <>
-          {/* While earlier messages are still being added above, the scrollbar would shrink step by step. */}
-          <div ref={list} {...scrolling} className={`min-h-0 flex-1 overflow-y-auto px-4 py-4 ${from > 0 ? '[&::-webkit-scrollbar-thumb]:!bg-transparent' : ''}`}>
+          <div ref={list} {...scrolling} className={`min-h-0 flex-1 overflow-y-auto px-4 py-4 ${from > 0 ? 'filling' : ''}`}>
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
