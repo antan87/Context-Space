@@ -42,7 +42,7 @@ export function HeaderMoreMenu({ dashboardsCurrent, onNavigate }: {
         label={attention ? `More options · ${summary.text}` : 'More options'}
         icon={<span className="relative">
           <Ellipsis />
-          {attention && <CircleAlert className={cn('absolute -top-1 -right-1.5 !size-3 rounded-full bg-card', attentionColor)} />}
+          {attention && <CircleAlert className={cn('absolute -top-1 -right-1.5 size-3 rounded-full bg-card', attentionColor)} />}
         </span>}
         className="shrink-0 data-popup-open:bg-accent" />} />
       <PopoverPopup initialFocus={headingRef} align="end" className="w-80 max-w-[calc(100vw-1rem)]" viewportClassName="py-0">
