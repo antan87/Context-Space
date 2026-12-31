@@ -51,6 +51,7 @@ export function cleanDocumentCatalog(raw: unknown): DocumentCatalog {
         ...(typeof entry.author === 'string' && entry.author.trim() ? { author: entry.author.trim() } : {}),
         ...(typeof entry.updatedBy === 'string' && entry.updatedBy.trim() ? { updatedBy: entry.updatedBy.trim() } : {}),
         evidence: Boolean(entry.evidence),
+        ...(typeof entry.partOf === 'string' && entry.partOf ? { partOf: normalizeCatalogPath(entry.partOf) } : {}),
         editable,
         ...(readOnlyReason ? { readOnlyReason } : {}),
       });

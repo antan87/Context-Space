@@ -21,6 +21,7 @@ export function useArtifactFilter({ active, seed, listRef, crumbsRef }: {
   const [debouncedTerm, setDebouncedTerm] = useState('');
   const [showAi, setShowAi] = useState<boolean | undefined>(() => seed?.opener?.section === 'ai' ? true : undefined);
   const [showEvidence, setShowEvidence] = useState(() => seed?.showEvidence ?? false);
+  const [showParts, setShowParts] = useState(() => seed?.showParts ?? false);
   const [repoFilter, setRepoFilter] = useState<string>();
   const pendingFolderFocusRef = useRef<FolderStep | null>(null);
 
@@ -96,7 +97,7 @@ export function useArtifactFilter({ active, seed, listRef, crumbsRef }: {
 
   return {
     folder, setFolder, folderNavSeq, query, searchTerm, isSearching, debouncedTerm,
-    showAi, setShowAi, showEvidence, setShowEvidence, repoFilter,
+    showAi, setShowAi, showEvidence, setShowEvidence, showParts, setShowParts, repoFilter,
     changeQuery, dropQuery, showAllRepos, showFolder, showRepo, showFolderOf,
   };
 }

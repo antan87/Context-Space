@@ -12,6 +12,7 @@ import {
   type CurrentFileStats,
   type RepoScopePath,
 } from './artifact-authors.js';
+import { partsOf } from './document-parts.js';
 import { documentEditability, listRootDocuments } from './root-documents.js';
 import { readSwitch } from '../workspace-db-switch.js';
 import type { DocumentCatalog, DocumentCatalogFolder, DocumentCatalogItem, DocumentCatalogKind } from '../../shared/documents.js';
@@ -28,6 +29,8 @@ const MAX_EXTRACTED_DOCS = 300;
 const META_CONCURRENCY = 8;
 const MAX_CACHE_ENTRIES = 2000;
 const EXCERPT_MAX_CHARS = 180;
+/** Pictures can be anywhere in a document, but a very long one is not read to its end for them. */
+const PARTS_READ_BYTES = 512 * 1024;
 
 interface DocumentMetadata {
   title: string;
@@ -41,6 +44,7 @@ const metaCache = new Map<string, DocumentMetadata>();
 
 export function clearDocumentCatalogCache(): void {
   metaCache.clear();
+  textCache.clear();
 }
 
 function cacheGet(key: string): DocumentMetadata | undefined {
@@ -361,6 +365,38 @@ function isWithinFolder(candidateFolder: string, targetFolder: string): boolean 
   return candidateFolder === targetFolder || candidateFolder.startsWith(`${targetFolder}/`);
 }
 
+/** The text of the documents that can show other files, as far as it is read. The last answer is kept while a file stays the same. */
+const textCache = new Map<string, { readonly version: string; readonly text: string }>();
+async function readForParts(root: string, documents: readonly { name: string; size: number; modifiedAt: string }[]): Promise<Map<string, string>> {
+  const contents = new Map<string, string>();
+  await runBounded(documents, META_CONCURRENCY, async (doc) => {
+    const target = path.join(root, ...doc.name.split('/'));
+    const version = `${doc.size}:${doc.modifiedAt}`;
+    const known = textCache.get(target);
+    if (known?.version === version) {
+      contents.set(doc.name, known.text);
+      return;
+    }
+    let handle: fs.FileHandle | undefined;
+    try {
+      await fsSafety.assertNoLinkedPathComponents(root, target);
+      handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      await fsSafety.assertFileHandleMatchesPath(handle, target);
+      const text = new TextDecoder().decode(await fsSafety.readFileHandleAtMost(handle, PARTS_READ_BYTES));
+      // Only the lines that can name a file are kept, so the memory stays small.
+      const short = text.split('\n').filter((line) => /\]\(|\]:|src|href|poster|url\(/i.test(line)).join('\n');
+      if (textCache.size >= MAX_CACHE_ENTRIES) textCache.delete(textCache.keys().next().value!);
+      textCache.set(target, { version, text: short });
+      contents.set(doc.name, short);
+    } catch {
+      // It cannot be read now, so nothing counts as a part of it.
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  });
+  return contents;
+}
+
 export async function buildDocumentCatalog(
   root: string,
   options: BuildDocumentCatalogOptions = {},
@@ -419,11 +455,19 @@ export async function buildDocumentCatalog(
     } catch {}
   });
 
+  const listed = rawDocs.filter((doc) => !isEvidencePath(doc.name));
+  // Documents are only read for what they show when there is something they could show.
+  const canShow = listed.some((doc) => doc.kind === 'image' || doc.kind === 'video');
+  const parts = partsOf(
+    listed.map((doc) => ({ path: doc.name, kind: doc.kind })),
+    canShow ? await readForParts(root, textCandidates.filter((doc) => doc.kind !== 'text')) : new Map(),
+  );
   const switchedToDb = readSwitch(root) !== null;
   const items: DocumentCatalogItem[] = rawDocs.map((doc) => {
     const { name, parent: folder } = splitPath(doc.name);
     const evidence = isEvidencePath(doc.name);
     const meta = !evidence ? metaByPath.get(doc.name) : undefined;
+    const partOf = evidence ? undefined : parts.get(doc.name);
     const editability = documentEditability(root, doc.name, { switchedToDb });
     const key = artifactPathKey(doc.name);
     const authorship = resolveArtifactAuthorship({
@@ -446,6 +490,7 @@ export async function buildDocumentCatalog(
       ...(authorship.author ? { author: authorship.author } : {}),
       ...(authorship.updatedBy ? { updatedBy: authorship.updatedBy } : {}),
       evidence,
+      ...(partOf ? { partOf } : {}),
       editable: editability.editable,
       ...(editability.readOnlyReason ? { readOnlyReason: editability.readOnlyReason } : {}),
     };

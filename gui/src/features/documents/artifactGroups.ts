@@ -79,13 +79,15 @@ export function groupArtifacts(
   catalog: Pick<DocumentCatalog, 'items' | 'folders'> | undefined,
   repository: readonly RepositoryDocumentRow[],
   names: readonly (string | undefined)[],
-  options: { workspaceMatches?: ReadonlySet<string>; includeEvidence?: boolean; searching?: boolean } = {},
+  options: { workspaceMatches?: ReadonlySet<string>; includeEvidence?: boolean; includeParts?: boolean; searching?: boolean } = {},
 ) {
-  const files = workspaceArtifactRows(catalog?.items ?? [], names).filter(item =>
+  const all = workspaceArtifactRows(catalog?.items ?? [], names).filter(item =>
     (options.includeEvidence || !item.evidence)
     && (!options.workspaceMatches || options.workspaceMatches.has(item.path)
       || (item.claudePath && options.workspaceMatches.has(item.claudePath))),
   );
+  // A search finds the parts of a page or an app too, and a folder's count has them: nothing is out of reach.
+  const files = options.includeParts || options.searching ? all : all.filter(item => !item.partOf);
   const repos = unique(repository).filter(item => !isSkillCopy(item.path)).map(item => ({
     ...item, title: artifactTitle(item.path, item.title, names, true),
   }));
@@ -100,7 +102,8 @@ export function groupArtifacts(
     ...repository.filter(item => isSkillCopy(item.path)),
   ].map(item => ({ ...item, title: artifactTitle(item.path, item.title, names, Boolean('repo' in item && item.repo)) }))) : [];
   const folderCounts = new Map<string, number>();
-  for (const item of written) {
+  for (const item of all) {
+    if (isAiArtifact(item.path)) continue;
     for (let folder = item.folder; folder; folder = folder.split('/').slice(0, -1).join('/')) {
       folderCounts.set(folder, (folderCounts.get(folder) ?? 0) + 1);
     }
@@ -131,6 +134,13 @@ export function searchArtifactGroups(
 
 function aiOrder(title: string) {
   return title === 'Plan' ? 0 : title === 'Knowledge' ? 1 : title === 'AI instructions' ? 2 : 3;
+}
+
+/** How many pictures and files are only a part of each document, by its path. */
+export function partCounts(items: readonly DocumentCatalogItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const { partOf, evidence } of items) if (partOf && !evidence) counts.set(partOf, (counts.get(partOf) ?? 0) + 1);
+  return counts;
 }
 
 export function artifactDescription(item: ArtifactRow): string {

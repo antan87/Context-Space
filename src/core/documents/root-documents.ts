@@ -110,6 +110,11 @@ function folderPath(root: string, folder: string) {
 const isDataFile = (name: string) => dataExtensions.has(path.extname(name).toLowerCase());
 
 /** Repository discovery leaves configuration data and browser downloads to the files views. */
+/** What a file is, from its name. Null: not one that the documents show. */
+export function documentTypeOf(name: string) {
+  return format(name);
+}
+
 export function repositoryDocumentKind(name: string) {
   const kind = format(name)?.kind;
   return isDataFile(name) || kind === 'download' ? undefined : kind;

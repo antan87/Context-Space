@@ -13,7 +13,7 @@ import type { ArtifactFilter } from './useArtifactFilter.js';
 
 /** Every artifact as a card: what was written for this work, documents in its repositories, and files for the AI. */
 export function ArtifactList({
-  workspaceId, listRef, crumbsRef, catalogQuery, filter, folders, folderCounts, repoCounts, written, recent, ai, skillResults, found, evidenceCount,
+  workspaceId, listRef, crumbsRef, catalogQuery, filter, folders, folderCounts, repoCounts, written, recent, ai, skillResults, found, evidenceCount, parts,
   aiExpanded, drafts, hasUnsavedDraft, dragging, now, skillsHref, repoRecentIncomplete, repoSearchStatus, repoSearchTruncated,
   onOpen, onShowAll, onFolder, onRepo, onClearSearch,
 }: {
@@ -21,7 +21,7 @@ export function ArtifactList({
   listRef: RefObject<HTMLElement | null>;
   crumbsRef: RefObject<HTMLElement | null>;
   catalogQuery: UseQueryResult<DocumentCatalog, Error>;
-  filter: Pick<ArtifactFilter, 'folder' | 'repoFilter' | 'isSearching' | 'showEvidence' | 'setShowEvidence' | 'setShowAi'>;
+  filter: Pick<ArtifactFilter, 'folder' | 'repoFilter' | 'isSearching' | 'showEvidence' | 'setShowEvidence' | 'showParts' | 'setShowParts' | 'setShowAi'>;
   folders: readonly DocumentCatalogFolder[];
   folderCounts: ReadonlyMap<string, number>;
   repoCounts: ReadonlyMap<string, number>;
@@ -32,6 +32,8 @@ export function ArtifactList({
   /** How many artifacts a search found, also those in a closed group. */
   found: number;
   evidenceCount: number;
+  /** How many files are only a part of each document or folder. */
+  parts: ReadonlyMap<string, number>;
   aiExpanded: boolean;
   drafts: readonly DocumentCatalogItem[];
   hasUnsavedDraft: (path: string) => boolean;
@@ -47,10 +49,11 @@ export function ArtifactList({
   onRepo: (repo: string) => void;
   onClearSearch: () => void;
 }) {
-  const { folder, repoFilter, isSearching, showEvidence, setShowEvidence, setShowAi } = filter;
+  const { folder, repoFilter, isSearching, showEvidence, setShowEvidence, showParts, setShowParts, setShowAi } = filter;
+  const partCount = [...parts.values()].reduce((sum, count) => sum + count, 0);
   const catalog = catalogQuery.data;
   const card = (item: ArtifactRow, section: string) => (
-    <ArtifactCard key={documentRowKey(item)} item={item} section={section} now={now} workspaceId={workspaceId} onOpen={onOpen}
+    <ArtifactCard key={documentRowKey(item)} item={item} section={section} now={now} workspaceId={workspaceId} onOpen={onOpen} parts={item.repo ? 0 : parts.get(item.path)}
       unsaved={section === 'drafts' || (!item.repo && hasUnsavedDraft(item.path))} />
   );
   return (
@@ -122,6 +125,9 @@ export function ArtifactList({
         {isSearching && <h3 className="mb-3 text-sm text-muted-foreground">Found {found}</h3>}
         {evidenceCount > 0 && <Button size="sm" variant="ghost" aria-pressed={showEvidence} className="mb-3"
           onClick={() => setShowEvidence(value => !value)}>{showEvidence ? 'Hide evidence' : 'Include evidence'}</Button>}
+        {partCount > 0 && !isSearching && !folder && !repoFilter && <Button size="sm" variant="ghost" aria-pressed={showParts} className="mb-3"
+          title="Pictures on a page, files of an app and series of pictures"
+          onClick={() => setShowParts(value => !value)}>{showParts ? 'Hide parts of pages and apps' : `Show parts of pages and apps (${partCount})`}</Button>}
         <div className="space-y-5">
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">{WRITTEN_ARTIFACTS} <span className="font-normal text-muted-foreground">{written.length}</span></h3>

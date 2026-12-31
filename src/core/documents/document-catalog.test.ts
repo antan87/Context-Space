@@ -213,8 +213,9 @@ describe('buildDocumentCatalog', () => {
     expect(catalog.items.find((i) => i.path === 'design/dc1-before.log')?.evidence).toBe(true);
     expect(catalog.items.find((i) => i.path === 'frozen-tree.txt')?.evidence).toBe(true);
     expect(catalog.items.find((i) => i.path === 'dc1-source-hashes.txt')?.evidence).toBe(true);
-    // 4 non-evidence text/md/html files read: design/README.md, roadmap.md, mock.html, notes.txt
-    expect(readSpy).toHaveBeenCalledTimes(4);
+    // 4 non-evidence text/md/html files read: design/README.md, roadmap.md, mock.html, notes.txt.
+    // The 3 documents and pages among them once more, for the picture that one of them may show.
+    expect(readSpy).toHaveBeenCalledTimes(7);
 
     // Folder summaries and recursive counts
     const designFolder = catalog.folders.find((f) => f.path === 'design');
@@ -246,6 +247,17 @@ describe('buildDocumentCatalog', () => {
       'notes.txt',
       'design/README.md',
     ]);
+  });
+
+  it('says which files are only a part of a document, and follows a change in it', async () => {
+    await fs.mkdir(path.join(root, 'app', 'src'), { recursive: true });
+    await fs.writeFile(path.join(root, 'guide.md'), '# Guide\n\n![The look](look.png)\n');
+    for (const name of ['look.png', 'alone.png', 'app/package.json', 'app/src/logo.svg']) await fs.writeFile(path.join(root, name), 'x');
+    const parts = async () => Object.fromEntries((await buildDocumentCatalog(root)).items.flatMap((i) => i.partOf ? [[i.path, i.partOf]] : []));
+    expect(await parts()).toEqual({ 'look.png': 'guide.md', 'app/package.json': 'app', 'app/src/logo.svg': 'app' });
+
+    await fs.writeFile(path.join(root, 'guide.md'), '# Guide\n\nIt has no picture now.\n');
+    expect(await parts()).toEqual({ 'app/package.json': 'app', 'app/src/logo.svg': 'app' });
   });
 
   it('reuses cached metadata and invalidates on size or mtime change', async () => {
