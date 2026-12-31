@@ -2,7 +2,8 @@ import type { QuotaStatusResponse } from '@agentclientprotocol/sdk/unstable';
 import type { ConversationLimits } from '../conversation-types.js';
 import type { AgentLaunch, ResolveInstalledAgentOptions, resolveDirectExecutable, resolveInstalledAgent } from '../../harnesses/cliAvailability.js';
 
-export type ChatRole = 'developer' | 'review';
+/** `dashboards`: the dashboard helper, which has the dashboard tools and none of the agent's own. */
+export type ChatRole = 'developer' | 'review' | 'dashboards';
 
 export interface Launch extends AgentLaunch {
   env: NodeJS.ProcessEnv;
@@ -63,6 +64,11 @@ export interface ChatHarness {
 
   mcp?: {
     sessionMeta?(): Record<string, unknown>;
+    /**
+     * What starts a session with only the tools of `server`: none of the agent's own tools, and nothing from the person's settings.
+     * Absent when that is not proven for the agent, and then it cannot be the dashboard helper.
+     */
+    onlyServerMeta?(server: string, prompt: string): Record<string, unknown>;
     processEnv?(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
     beforeReviewer?(launch: Launch, cwd: string): Promise<void>;
   };

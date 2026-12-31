@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Widget, WidgetDrawing } from '../../../../src/shared/dashboard.js';
-import { dayOf, inPeriod, inWords, pointAt, shortLabel, withPast } from './boardData.js';
+import type { WidgetDrawing } from '../../../../src/shared/dashboard.js';
+import { dayOf, inPeriod, pointAt, shortLabel, withPast } from './boardData.js';
 
 const line: WidgetDrawing = { kind: 'line', label: 'day', value: 'n' };
 const days = (count: number) => Array.from({ length: count }, (_, i) => ({ day: new Date(Date.UTC(2026, 11, 1 + i)).toISOString().slice(0, 10), n: i }));
@@ -34,13 +34,5 @@ describe('what a dashboard shows of an answer', () => {
     expect(shortLabel('2026-12-03')).toContain('3');
     expect(shortLabel('2026-12-03T00:00:00Z')).toBe(shortLabel('2026-12-03'));
     expect(shortLabel('v2.75')).toBe('v2.75');
-  });
-  it('puts the newest rows of a long line in the chat, and says what it left out', () => {
-    const widget = { title: 'Visits', about: 'Per day.' } as Widget;
-    const words = inWords(widget, 'GitHub', line, days(70), null);
-    expect(words).toContain('Visits (GitHub)\nPer day.');
-    expect(words).toContain(': 69');
-    expect(words).not.toContain('2026-12-01: 0');
-    expect(words).toContain('10 more rows are left out.');
   });
 });

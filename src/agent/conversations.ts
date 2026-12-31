@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDashboardHelper } from '../core/dashboard/helper.js';
 import { statSync } from 'node:fs';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
@@ -540,7 +541,7 @@ export class Conversations {
     agent: ConversationAgent,
     previous: string | null,
     resume?: ConversationResume,
-    options?: { model?: string; effort?: string },
+    options?: { model?: string; effort?: string; firstMessage?: string },
   ): string {
     this.assertOpenFor(cwd);
     const current = this.get(cwd);
@@ -593,6 +594,7 @@ export class Conversations {
       ...(options?.model ? { explicitModel: options.model } : {}),
       ...(options?.effort ? { explicitEffort: options.effort } : {}),
     });
+    if (options?.firstMessage?.trim()) participant.pendingFirstMessage = options.firstMessage.trim();
     room.participants.set(participant.id, participant);
     room.turnOrder.push(participant.id);
     room.primaryParticipantId = participant.id;
@@ -892,12 +894,15 @@ export class Conversations {
     cwd: string,
     room: ConversationRoom,
     participant: ParticipantSession,
-    executionProfile: 'workspace-write' | 'review',
+    profile: 'workspace-write' | 'review',
     oldRoom?: ConversationRoom,
     resume?: ConversationResume,
     ignoreReplayedHistory = false,
     rememberStart = false,
   ): Promise<void> {
+    // Decided here, where every agent starts: whatever was asked for, an agent in the helper's folder gets the dashboard tools only.
+    const helper = isDashboardHelper(cwd);
+    const executionProfile = helper ? 'dashboards' : profile;
     const isStarting = () => !this.disposed
       && participant.status === 'starting'
       && this.rooms.has(cwd, room)
@@ -956,7 +961,7 @@ export class Conversations {
         this.writeRoomRecord(cwd, room);
       });
 
-      const roomExtraEnv = this.roomBrokerUrl
+      const roomExtraEnv = this.roomBrokerUrl && !helper
         ? {
           [MCP_ROOM_URL_ENV]: this.roomBrokerUrl,
           [MCP_ROOM_TOKEN_FILE_ENV]: this.issueParticipantToken(cwd, room, participant),

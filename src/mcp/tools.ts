@@ -1607,6 +1607,8 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'read_plan',
     'read_work_document',
   ],
+  /** The dashboard helper, which is in no workspace. */
+  dashboards: ['dashboard_read', 'dashboard_query', 'dashboard_sources', 'dashboard_save_widget', 'dashboard_add_ready_made', 'dashboard_ask_source'],
   developer: ['*'],
   interactive: ['*'],
   full: ['*'],

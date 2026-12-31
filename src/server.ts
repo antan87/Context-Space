@@ -33,6 +33,7 @@ import { registerChangeRoutes } from './http/change-routes.js';
 import { registerCommitNotesRoutes } from './http/commit-notes-routes.js';
 import { registerCommitRoutes } from './http/commit-routes.js';
 import { registerConfigRoutes } from './http/config-routes.js';
+import { DASHBOARD_HELPER_ID, openDashboardHelper } from './core/dashboard/helper.js';
 import { registerConversationRoutes } from './http/conversation-routes.js';
 import { Boards } from './core/dashboard/boards.js';
 import { Dashboards } from './core/dashboard/index.js';
@@ -155,7 +156,7 @@ registerDashboardRoutes(app, workspaceById, dashboards, {
 });
 registerNeedsYouRoute(app, workspaceById);
 registerMcpRoutes(app);
-registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
+registerConversationRoutes(app, (id) => id === DASHBOARD_HELPER_ID ? openDashboardHelper() : workspaceById(id).catch((error) => {
   if (error instanceof PathAccessError) return null;
   throw error;
 }), conversations, undefined, undefined, undefined, () => cliWork.all(), () => cliPrompts.all());

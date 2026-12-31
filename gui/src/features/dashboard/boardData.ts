@@ -1,6 +1,6 @@
 /** What the Dashboards page asks the server, and how a widget's answer becomes what it shows. No screen code here. */
 import { createContext } from 'react';
-import { chartValues, finding, pastOf, sayNumber } from '../../../../src/shared/dashboard-reading.js';
+import { chartValues, pastOf } from '../../../../src/shared/dashboard-reading.js';
 import type {
   Board, BoardExample, BoardExport, BoardFilePreview, BoardItem, BoardView, Connection, ConnectionInput, DashboardRange, DayReading, FoundSource, QueryPreview, Vendor, Widget, WidgetContent, WidgetDrawing,
   WidgetResult, WidgetRow, WidgetSize, WidgetView,
@@ -34,6 +34,8 @@ export const boardApi = {
   remove: (id: string) => apiFetch(boardPath(id), { method: 'DELETE' }),
   connect: (input: ConnectionInput) => send<Connected>('/api/dashboard/connections', input),
   disconnect: (id: string) => apiFetch('/api/dashboard/connections/' + encodeURIComponent(id), { method: 'DELETE' }),
+  /** The helper reads this one when the person says "this dashboard". */
+  onScreen: (board: string) => send('/api/dashboards/helper/open', { board }, 'PUT'),
   agents: (board: string, connection: string, on: boolean) => send<BoardView>(boardPath(board) + '/agents', { connection, on }, 'PUT'),
   answer: (request: string, connection: Omit<ConnectionInput, 'id' | 'vendor'>, agentsMayRead: boolean) =>
     send<Connected>('/api/dashboards/requests/' + encodeURIComponent(request), { connection, agentsMayRead }),
@@ -121,15 +123,3 @@ export function createPointer() {
   };
 }
 export const PointerContext = createContext(createPointer());
-
-const MOST_ROWS = 60;
-/** What goes into the chat for a widget: the data itself, not a picture of it. */
-export function inWords(widget: Widget, source: string, draw: WidgetDrawing, rows: WidgetRow[], at: string | null, all = rows): string {
-  // Judged on everything the source sent, so the chat reads the same sentence as the widget shows.
-  const says = finding(draw, all).text;
-  const values = draw.kind === 'line' || draw.kind === 'bars' ? chartValues(draw, rows).values : undefined;
-  const lines = rows.map((row, i) => (values ? `${String((draw.label && row[draw.label]) ?? i + 1)}: ${values[i] === null ? 'no value' : sayNumber(values[i]!, draw.unit)}` : JSON.stringify(row)));
-  // The newest rows of a line are the ones that matter.
-  const kept = draw.kind === 'line' ? lines.slice(-MOST_ROWS) : lines.slice(0, MOST_ROWS);
-  return [`${widget.title} (${source}${at ? `, read ${at}` : ''})`, widget.about, says, ...kept, lines.length > kept.length ? `${lines.length - kept.length} more rows are left out.` : ''].filter(Boolean).join('\n');
-}

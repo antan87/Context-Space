@@ -34,6 +34,16 @@ export const claude: ChatHarness = {
       // In the flag: the bridge's own choice needs Claude Code 2.1.327, and an older one would not start.
       settingsDelivery: 'argv',
     } } }),
+    onlyServerMeta: (server, prompt) => ({
+      systemPrompt: prompt,
+      claudeCode: { options: {
+        tools: [],
+        allowedTools: [`mcp__${server}`],
+        // The person's own settings, hooks, plugins, memory and servers stay out.
+        settingSources: [], strictMcpConfig: true, plugins: [], skills: [],
+        mcpServersDelivery: 'argv',
+      } },
+    }),
   },
   explainError: (error) => classifyInstalledAgentError('claude', error),
   readLimits: (meta) => readClaudeLimits(meta['_claude/rateLimit']),
