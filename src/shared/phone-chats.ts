@@ -100,6 +100,8 @@ export interface PhoneFile {
   readonly kind: 'markdown' | 'html' | 'text' | 'image' | 'video' | 'pdf' | 'download';
   /** Such as `image/png`. */
   readonly mime?: string;
+  /** When it was changed last. Only for a file that can change: another time means it has to be read again. */
+  readonly at?: number;
 }
 
 export interface PhoneArtifact extends PhoneFile {
@@ -204,6 +206,8 @@ export interface PhoneMessage {
   /** Markdown. Can be empty when there are `files`. */
   readonly text: string;
   readonly files?: readonly PhoneFile[];
+  /** The pictures that `text` shows, by what it calls them. One that is not here cannot be shown on the phone. */
+  readonly pictures?: readonly { readonly href: string; readonly file: PhoneFile }[];
   readonly at: number;
   /** The rest is on the computer. */
   readonly cut?: true;

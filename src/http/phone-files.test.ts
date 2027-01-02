@@ -154,6 +154,31 @@ describe('files on the phone', () => {
     finish();
   });
 
+  it('shows the pictures of the workspace that a reply shows or links to, and again after they change', async () => {
+    await write('out/a b.png', PNG);
+    await write('shots/after.png', PNG);
+    await fs.symlink('/etc/hostname', path.join(dir, 'link.png'));
+    await ask('say', { chat, requestId: 'r1', after: null, text: 'Show me.' });
+    await vi.waitFor(async () => expect((await ask<PhoneChat>('chat', { chat })).state).toBe('working'));
+    agent.emit('message', `![A](${dir}/out/a%20b.png) ![No](out/none.png) ![Link](link.png) ![Away](/etc/hosts.png) and [after](shots/after.png)`);
+    finish();
+    await vi.waitFor(() => expect(chats.get(dir, id)?.status).toBe('ready'));
+    const reply = async () => (await ask<PhoneChat>('chat', { chat })).messages.at(-1)!;
+    const before = await reply();
+    expect(before.pictures).toMatchObject([{ href: `${dir}/out/a%20b.png`, file: { name: 'a b.png', kind: 'image', mime: 'image/png', size: PNG.length } }]);
+    expect(before.files).toMatchObject([{ name: 'after.png', kind: 'image' }]);
+    expect(await read(before.pictures![0]!.file.file)).toEqual(PNG);
+    // The phone names the last message it saw, so a picture must not make another one.
+    await fs.utimes(path.join(dir, 'out/a b.png'), 5, 5);
+    const after = await reply();
+    expect(after.pictures![0]!.file).toEqual({ ...before.pictures![0]!.file, at: 5_000 });
+    expect(await ask('say', { chat, requestId: 'r2', after: after.id, text: 'Nice' })).toEqual({ outcome: 'accepted' });
+    finish();
+    shared = [];
+    expect(await ask('chat', { chat })).toBeNull();
+    expect(await read(before.pictures![0]!.file.file)).toBeNull();
+  });
+
   it('goes on with a file after an answer was lost, and refuses what does not fit', async () => {
     const piece = (from: number, more: object = {}) => ask<PhoneAttached>('attach', { chat, upload: 'u1', name: 'a.png', size: PNG.length, from, data: PNG.subarray(from, from + MAX_ATTACH_PIECE).toString('base64'), ...more });
     expect(await piece(MAX_ATTACH_PIECE)).toEqual({ outcome: 'unavailable' });
