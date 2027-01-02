@@ -5,11 +5,13 @@ import { useLaunchTerminal } from '../launchTerminal.js';
 import type { RoomView } from './roomView.js';
 
 /** An ended chat: go on with its agent, start another one, or take the session to a terminal. */
-export function ChatEnd({ workspaceId, snapshot, room, disabled, onContinue, onContinueAll, onNew }: {
+export function ChatEnd({ workspaceId, snapshot, room, disabled, connecting = false, onContinue, onContinueAll, onNew }: {
   workspaceId: string;
   snapshot: ConversationSnapshot;
   room: RoomView;
   disabled: boolean;
+  /** True only while reconnecting, so action buttons stay unclickable without flashing dimmed. */
+  connecting?: boolean;
   onContinue: (agent: RoomParticipantSnapshot) => void;
   onContinueAll?: (agents: readonly RoomParticipantSnapshot[]) => void;
   onNew: () => void;
@@ -23,6 +25,7 @@ export function ChatEnd({ workspaceId, snapshot, room, disabled, onContinue, onC
   const resendingAgents = endedAgents.filter((participant) => participant.contextScope !== 'fresh');
   const resendsFullHistory = resendingAgents.some((participant) => participant.contextScope === 'all');
   const showResendNote = Boolean(canContinue && focused && hasHistory && resendingAgents.length > 0);
+  const quiet = connecting ? 'disabled:opacity-100' : undefined;
   return (
     <div className="space-y-2">
       <p role="status" className="text-sm text-muted-foreground">This conversation ended.</p>
@@ -35,16 +38,16 @@ export function ChatEnd({ workspaceId, snapshot, room, disabled, onContinue, onC
       )}
       <div className="flex flex-wrap gap-2">
         {showContinueAll && (
-          <Button type="button" size="sm" disabled={disabled} onClick={() => onContinueAll!(endedAgents)}>
+          <Button type="button" size="sm" disabled={disabled} className={quiet} onClick={() => onContinueAll!(endedAgents)}>
             Continue all
           </Button>
         )}
         {canContinue && focused && (
-          <Button type="button" size="sm" variant={showContinueAll ? 'outline' : undefined} disabled={disabled} onClick={() => onContinue(focused)}>
+          <Button type="button" size="sm" variant={showContinueAll ? 'outline' : undefined} disabled={disabled} className={quiet} onClick={() => onContinue(focused)}>
             Continue with {label}
           </Button>
         )}
-        <Button type="button" size="sm" variant={canContinue ? 'outline' : undefined} disabled={disabled} onClick={onNew}>New conversation</Button>
+        <Button type="button" size="sm" variant={canContinue ? 'outline' : undefined} disabled={disabled} className={quiet} onClick={onNew}>New conversation</Button>
         {resume && (
           <Button type="button" size="icon-sm" variant="outline" aria-label="Resume in terminal" title="Resume in terminal"
             onClick={() => launchTerminal.mutate({ workspaceId, assistant: snapshot.agent, sessionId: resume.sessionId })}>

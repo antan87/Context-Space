@@ -16,6 +16,8 @@ export interface AddAgentProps {
   openAgentId: string | null;
   knownConfigByAgent?: Record<string, { model?: ConversationModel | null; effort?: ConversationModel | null }>;
   disabled: boolean;
+  /** True only while reconnecting, so controls stay unclickable without flashing dimmed. */
+  connecting?: boolean;
   onOpenChange: (agentId: string | null) => void;
   onJoin: (options: JoinOptions) => Promise<boolean>;
 }
@@ -59,7 +61,7 @@ function JoinForm({ conversationPath, agent, entryCount, openAgentRef, knownConf
 
 /** The one button that brings another agent into the chat: a list by name, then the agent's form. */
 export function AddAgentButton(props: AddAgentProps & { participants: readonly RoomParticipantSnapshot[] }) {
-  const { agents, participants, openAgentId, disabled, onOpenChange } = props;
+  const { agents, participants, openAgentId, disabled, connecting = false, onOpenChange } = props;
   const [listOpen, setListOpen] = useState(false);
   const openAgentRef = useOpenAgent(openAgentId);
   if (!agents.length) return null;
@@ -76,6 +78,7 @@ export function AddAgentButton(props: AddAgentProps & { participants: readonly R
       <PopoverTrigger
         render={
           <IconButton type="button" size="sm" label="Add an agent" disabled={disabled}
+            className={connecting ? 'disabled:opacity-100' : undefined}
             icon={<UserPlus className="size-4" aria-hidden="true" />} />
         }
       />

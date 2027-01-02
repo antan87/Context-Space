@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type Ref } from 'react';
+import { Late } from '../../components/Late.js';
 import { ArrowRight, Check, ChevronDown, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 
 import { ApiError } from '../../lib/api/client.js';
@@ -157,14 +158,14 @@ export function WhereAreWeSummary({ strip }: { strip: WhereAreWe }) {
   const focus = strip.focus;
   if (!facts) {
     return (
-      <section aria-label="Where are we" className="flex min-w-0 items-center gap-2 px-1.5 text-[12px] text-muted-foreground">
+      <section aria-label="Where are we" className="flex min-h-6 min-w-0 items-center gap-2 px-1.5 text-[12px] text-muted-foreground">
         <ContextRing aria-hidden="true" size={RING_SIZE} milestones={[]} />
         {factsQuery.isError ? (
           <>
             <span role="status" className="truncate">Progress is unavailable{factsQuery.error instanceof ApiError ? ` (${checkpointErrorText(factsQuery.error.message)})` : ''}.</span>
             <Button size="xs" variant="ghost" onClick={() => { void factsQuery.refetch(); }}><RefreshCw aria-hidden="true" />Try again</Button>
           </>
-        ) : <span role="status">Loading progress...</span>}
+        ) : <Late><span role="status">Loading progress...</span></Late>}
       </section>
     );
   }

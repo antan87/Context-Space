@@ -5,11 +5,13 @@ import { useReplaceAddress } from '../../../lib/useReplaceAddress.js';
 import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
 
 /** Whether the person is choosing an agent for a new chat: there is no chat yet, or they asked for another one. */
-export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
+export function useAgentPicker({ workspaceId, active, known, drawn, open, snapshot }: {
   workspaceId: string;
   active: boolean;
   /** The server has said which chat this workspace has. */
   known: boolean;
+  /** What is on screen is the server's word, now or from the last visit. */
+  drawn: boolean;
   /** The chat is connected. */
   open: boolean;
   snapshot: ConversationSnapshot | null;
@@ -36,7 +38,7 @@ export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
   return {
     /** The person can go back to the chat they have. */
     choosing,
-    selecting: (!snapshot && known) || choosing,
+    selecting: (!snapshot && drawn) || choosing,
     /** The chat the person was in. */
     previousId: asked?.previous ?? null,
     /** Its unsent text comes along, because the person starts over from it. */

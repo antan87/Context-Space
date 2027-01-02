@@ -17,13 +17,14 @@ const WAYS: { mode: RoomTurnMode; label: string }[] = [
 ];
 
 /** With several agents: tick who gets the message, and how they answer. */
-export function RecipientsMenu({ room, targets, leftOut, limitedIds, now, disabled, onTargets, act }: {
+export function RecipientsMenu({ room, targets, leftOut, limitedIds, now, disabled, connecting = false, onTargets, act }: {
   room: RoomView;
   targets: readonly RoomParticipantSnapshot[];
   leftOut: readonly RoomParticipantSnapshot[];
   limitedIds: ReadonlySet<string>;
   now: number;
   disabled: boolean;
+  connecting?: boolean;
   onTargets: (participantIds: string[], everyone?: boolean) => void;
   act: ConversationActions['act'];
 }) {
@@ -32,7 +33,7 @@ export function RecipientsMenu({ room, targets, leftOut, limitedIds, now, disabl
   return (
     <Popover>
       <PopoverTrigger render={
-        <IconButton type="button" size="sm" disabled={disabled} label={count > 1 ? `Who gets this message: ${count} agents` : 'Who gets this message'}
+        <IconButton type="button" size="sm" disabled={disabled} className={connecting ? 'disabled:opacity-100' : undefined} label={count > 1 ? `Who gets this message: ${count} agents` : 'Who gets this message'}
           icon={
             <span className="relative">
               <Users className="size-4" aria-hidden="true" />
