@@ -168,7 +168,7 @@ describe('starting a chat from a phone', () => {
     const open = () => {
       chats = new Conversations(make, 1000, () => path.join(dir, 'records'));
       side = phoneOn({
-        get: (cwd, one) => chats.getOpen(cwd, one), send: (...all) => chats.send(...all), enqueue: (...all) => { chats.enqueue(...all); },
+        get: (cwd, one) => chats.getOpen(cwd, one), running: (cwd) => chats.running(cwd), send: (...all) => chats.send(...all), enqueue: (...all) => { chats.enqueue(...all); },
         answerQuestion: (...all) => chats.answerQuestion(...all), answerPermission: (...all) => chats.answerPermission(...all), stopTurn: (...all) => chats.stopTurn(...all), resumeQueue: (...all) => { chats.resumeQueue(...all); },
         set: (cwd, one, who, kind, value) => (kind === 'model' ? chats.changeModel(cwd, one, value, who) : kind === 'effort' ? chats.changeEffort(cwd, one, value, who) : chats.changeMode(cwd, one, value, who)),
       }, dir, phoneStart(chats, async () => [
@@ -273,7 +273,9 @@ describe('starting a chat from a phone', () => {
     expect(two).toEqual(one);
     expect(one!.chat).not.toBe(first);
     await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(2));
-    expect(await side.chat(first)).toBeNull();
+    // The first one goes on beside it, and nothing starts from there.
+    expect(await side.chat(first)).toMatchObject({ chat: first, aside: true });
+    expect(await side.choices(first)).toBeNull();
     // Another tap on the old screen starts nothing more.
     expect(await side.ask('another', { ...wanted, requestId: 'n2' })).toMatchObject({ outcome: expect.stringMatching(/stale|unavailable/) });
     expect(chats.list(dir)).toHaveLength(2);
@@ -288,8 +290,8 @@ describe('starting a chat from a phone', () => {
     const back = await side.ask('earlier', { chat: one!.chat, earlier: earlier[0]!.earlier, requestId: 'b1' }) as PhoneOpened;
     expect(back.outcome).toBe('accepted');
     expect((await side.chat(back.chat!))!.messages[0]).toMatchObject({ text: 'Fix the basket' });
-    // The same chat under another handle, so an unsent draft is still its own.
-    expect(back.chat).not.toBe(first);
+    expect(back.chat).toBe(first);
+    expect(await side.chat(first)).not.toHaveProperty('aside');
     expect((await side.chat(back.chat!))!.draftKey).toBe(draftKey);
     // Its agent was still there, in the level the person gave it here.
     expect(chats.get(dir)).toMatchObject({ id: firstId, mode: { current: 'bypassPermissions' } });
@@ -297,6 +299,35 @@ describe('starting a chat from a phone', () => {
     await restart();
     const later = await side.open((await side.list()).closed[0]!.workspace, null);
     expect((await side.chat(later.chat!))!.draftKey).toBe(draftKey);
+  });
+
+  it('lists every open chat of a workspace, and writes to one that the window does not show', async () => {
+    const first = await talk('Fix the basket');
+    const firstId = chats.get(dir)!.id;
+    const [alone] = (await side.list()).chats;
+    expect(alone).not.toHaveProperty('title');
+    expect(alone).not.toHaveProperty('aside');
+
+    const second = chats.start(dir, 'claude', firstId);
+    await vi.waitFor(() => expect(chats.get(dir, second)?.status).toBe('ready'));
+    const both = (await side.list()).chats;
+    expect(both).toMatchObject([{ state: 'free' }, { chat: first, title: 'Fix the basket', aside: true, state: 'waiting', preview: 'Hello.' }]);
+    expect(both[0]!.place).toBe(both[1]!.place);
+    expect((await side.chat(both[0]!.chat))!.draftKey).not.toBe((await side.chat(first))!.draftKey);
+
+    const after = (await side.chat(first))!.messages.at(-1)!.id;
+    expect(await side.ask('say', { chat: first, requestId: 'a1', after, text: 'And the total' })).toEqual({ outcome: 'accepted' });
+    expect(chats.get(dir, firstId)!.entries.filter(({ kind }) => kind === 'user')).toHaveLength(2);
+    // The window stays where the person at the computer left it.
+    expect(chats.get(dir)!.id).toBe(second);
+    expect(chats.get(dir, second)!.entries.some(({ kind }) => kind === 'user')).toBe(false);
+
+    // An empty one that nobody looks at is not listed.
+    chats.show(dir, firstId);
+    expect((await side.list()).chats.map(({ chat }) => chat)).toEqual([first]);
+    side.may.use = [];
+    expect(await side.chat(first)).toBeNull();
+    expect((await side.list()).chats).toEqual([]);
   });
 
   it('starts the agents of an earlier chat again, and they ask first unless they only planned', async () => {

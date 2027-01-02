@@ -33,6 +33,7 @@ import { Ringer } from './mobile/ringer.js';
 import { isRelayAddress } from './mobile/relay-door.js';
 import { PhoneChats } from './mobile/chats.js';
 import { PhoneTurns } from './mobile/turns.js';
+import { PhoneWaits } from './mobile/waits.js';
 import { CliWork } from './terminal/cli-work.js';
 import { registerTerminalRoutes, terminalManager } from './terminal/routes.js';
 import { BRAND_NAME } from './utils/constants.js';
@@ -65,6 +66,7 @@ import { registerNeedsYouRoute } from './http/needs-you-routes.js';
 import { registerNewsRoutes } from './http/news-routes.js';
 import { registerTestTurnRoutes } from './http/test-turn-routes.js';
 import { phoneFiles, phoneUsage } from './http/phone-files.js';
+import { decideInPlan } from './http/phone-plans.js';
 import { phoneOthers, phoneStart } from './http/phone-start.js';
 import { registerPhoneRoutes } from './http/phone-routes.js';
 import { registerPlanFileRoutes } from './http/plan-file-routes.js';
@@ -132,7 +134,7 @@ const phoneAccess: PhoneAccess = new PhoneAccess({
   handle: async (phone, request) => {
     ringer.phoneAsked(phone.id);
     if (request.ask === 'ring') return phoneAccess.setRing(phone.id, request.with);
-    return (PhoneChats.knows(request.ask) ? phoneChats : phoneTurns).handle(phone, request);
+    return (PhoneChats.knows(request.ask) ? phoneChats : PhoneWaits.knows(request.ask) ? phoneWaits : phoneTurns).handle(phone, request);
   },
 });
 const ringer: Ringer = new Ringer({
@@ -157,7 +159,7 @@ const accountUsage = new AccountUsageReader({
 });
 const phoneChats = new PhoneChats({
   chats: {
-    get: (cwd, id) => conversations.getOpen(cwd, id),
+    get: (cwd, id) => conversations.getOpen(cwd, id), running: (cwd) => conversations.running(cwd),
     send: (cwd, id, text, options) => conversations.send(cwd, id, text, options),
     enqueue: (cwd, id, queuedId, text, options) => { conversations.enqueue(cwd, id, queuedId, text, options); },
     answerQuestion: (cwd, id, requestId, decision, content) => conversations.answerQuestion(cwd, id, requestId, decision, content),
@@ -175,7 +177,10 @@ const phoneChats = new PhoneChats({
   mayApprove: (phoneId) => phoneAccess.mayApprove(phoneId),
   permissionHeading: (entry, name) => permissionHeading(entry as ConversationPermission, name),
   start: phoneStart(conversations, listChatAgents), others: phoneOthers(conversations),
-  ringOf: (phoneId) => phoneAccess.ringOf(phoneId), files: phoneFiles(repositoryScope), usage: phoneUsage(accountUsage),
+  ringOf: (phoneId) => phoneAccess.ringOf(phoneId), files: phoneFiles(repositoryScope), usage: phoneUsage(accountUsage), waits: true,
+});
+const phoneWaits = new PhoneWaits({
+  workspacesOf: (phoneId) => phoneAccess.workspacesOf(phoneId), workspace: activeWorkspace, everyWorkspace, needs: workspaceNeeds, decide: decideInPlan,
 });
 const phoneTurns = new PhoneTurns({
   awayAddress: () => phoneAccess.awayAddress,

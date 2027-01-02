@@ -16,6 +16,7 @@ import { MAX_ATTACH_BYTES, MAX_ATTACH_PIECE, MAX_SAY_FILES } from '../shared/pho
 import type { PhoneAccountUsage, PhoneAgent, PhoneArtifact, PhoneArtifacts, PhoneAttached, PhoneFile, PhonePiece, PhoneUsage, PhoneChat, PhoneChatCard, PhoneChatChoices, PhoneChatList, PhoneChatState, PhoneClosedChat, PhoneEarlierChat, PhoneInstalledAgent, PhoneMessage, PhoneOpened, PhoneQueued, PhoneSteps, PhonePermission, PhoneQuestion, PhoneQuestionField, PhoneSetting, PhoneSettingKind } from '../shared/phone-chats.js';
 import { MAX_REPLY_CHARS, type ReplyOutcome } from '../shared/phone-turns.js';
 import type { PhoneRequest } from './computer-link.js';
+import { noticesOf } from './notices.js';
 import { picturesOf, type ReplyPictures } from './pictures.js';
 import { stepsOf, workOf } from './work.js';
 
@@ -164,11 +165,15 @@ export interface ChatsOptions {
     /** Keeps it with the files of the chat. */
     save(cwd: string, name: string, bytes: Uint8Array): Promise<ChatFile>;
   };
+  /** This computer also tells what waits outside a chat. */
+  readonly waits?: true;
   /** What the AI accounts have left. `check` asks them, and `known` starts nothing. */
   readonly usage?: { known(): readonly PhoneAccountUsage[]; check(): Promise<readonly PhoneAccountUsage[]> };
   readonly chats: {
     /** Null unless it is open. Without an id, the one the workspace shows. */
     get(cwd: string, id?: string): OpenChat | null;
+    /** Every open chat of a workspace, also the ones it does not show. Not there: only the one it shows. */
+    running?(cwd: string): readonly { readonly id: string; readonly title: string }[];
     send(cwd: string, id: string, text: string, options?: SendOptions): void;
     enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendOptions): void;
     answerQuestion(cwd: string, id: string, requestId: string, decision: 'accept' | 'decline', content?: unknown): void;
@@ -428,8 +433,8 @@ function readerOf(chat: OpenRoom): string | undefined {
 }
 
 export class PhoneChats {
-  /** Per phone and workspace. Kept while a phone is away, so it can still ask what happened. */
-  private readonly bound = new Map<string, Map<string, Bound>>();
+  /** Per phone, every chat it was told about. Kept while a phone is away, so it can still ask what happened. */
+  private readonly bound = new Map<string, readonly Bound[]>();
   /** Per phone. One that has an open chat now stays, for a phone that did not hear that it started. */
   private readonly closed = new Map<string, readonly Closed[]>();
   /** Per folder, so that asking twice starts one chat. */
@@ -526,8 +531,8 @@ export class PhoneChats {
     const workspaces = await everyWorkspace();
     // Listing them took a moment, in which the phone may have lost one, or everything. Nothing waits from here on.
     for (const known of [this.bound, this.closed, this.opened]) for (const id of known.keys()) if (!workspacesOf(id).length) known.delete(id);
-    const before = this.bound.get(phoneId);
-    const now = new Map<string, Bound>();
+    const before = this.bound.get(phoneId) ?? [];
+    const now: Bound[] = [];
     const chats: PhoneChatCard[] = [];
     const sharedWorkspaces: string[] = [];
     const closed: Closed[] = [];
@@ -538,32 +543,35 @@ export class PhoneChats {
     for (const { id, name, cwd, since } of workspaces) {
       if (!this.mayUse(phoneId, id)) continue;
       sharedWorkspaces.push(name);
-      const chatId = this.options.chats.get(cwd)?.id;
-      if (chatId === undefined) {
-        close(id, name, cwd);
-        continue;
-      }
-      const known = before?.get(id);
-      const bound = known?.chatId === chatId && known.cwd === cwd && known.name === name ? known
-        : { handle: randomUUID(), place: createHash('sha256').update(JSON.stringify([phoneId, id, since])).digest('hex').slice(0, 32), workspaceId: id, name, cwd, chatId, done: new Map(), problems: new Map(), leaving: new Set<string>(), earlier: new Map(),
-          ...(known?.cwd === cwd ? { files: known.files, uploads: known.uploads } : { files: new Map(), uploads: new Map() }) };
-      const chat = this.open(bound);
-      if (!chat) {
+      const shown = this.options.chats.get(cwd)?.id;
+      const running = this.options.chats.running?.(cwd) ?? [];
+      const mine = before.filter((one) => one.workspaceId === id && one.cwd === cwd);
+      // A file the phone was told about is the same one in every chat of the workspace.
+      const { files, uploads } = mine[0] ?? { files: new Map<string, FileHere>(), uploads: new Map<string, Upload>() };
+      const here: { readonly bound: Bound; readonly chat: OpenRoom }[] = [];
+      for (const chatId of new Set([...(shown === undefined ? [] : [shown]), ...running.map((one) => one.id)])) {
+        const known = mine.find((one) => one.chatId === chatId && one.name === name);
+        const bound = known ?? { handle: randomUUID(), place: createHash('sha256').update(JSON.stringify([phoneId, id, since])).digest('hex').slice(0, 32), workspaceId: id, name, cwd, chatId, done: new Map(), problems: new Map(), leaving: new Set<string>(), earlier: new Map(), files, uploads };
+        const chat = this.open(bound);
+        // One without a message that the window does not show has nothing to come back to.
+        if (chat && (chatId === shown || chat.entries.some(({ kind }) => kind === 'user'))) here.push({ bound, chat });
         // Its agents ended. The phone may still ask what happened to what it sent.
-        if (bound === known) now.set(id, bound);
-        close(id, name, cwd);
-        continue;
+        else if (known) now.push(known);
       }
-      now.set(id, bound);
-      chats.push(this.card(phoneId, bound, chat));
+      if (!this.isOpen(cwd)) close(id, name, cwd);
+      for (const { bound, chat } of here) {
+        now.push(bound);
+        const title = here.length > 1 && running.find((one) => one.id === bound.chatId)?.title;
+        chats.push({ ...this.card(phoneId, bound, chat), ...(title ? { title: short(title) } : {}) });
+      }
     }
-    if (now.size) this.bound.set(phoneId, now);
+    if (now.length) this.bound.set(phoneId, now);
     else this.bound.delete(phoneId);
-    const opened = this.closed.get(phoneId)?.filter(({ workspaceId }) => now.has(workspaceId) && !closed.some((one) => one.workspaceId === workspaceId)) ?? [];
+    const opened = this.closed.get(phoneId)?.filter(({ workspaceId }) => now.some((one) => one.workspaceId === workspaceId) && !closed.some((one) => one.workspaceId === workspaceId)) ?? [];
     if (closed.length || opened.length) this.closed.set(phoneId, [...closed, ...opened]);
     else this.closed.delete(phoneId);
     const ring = this.options.ringOf?.(phoneId);
-    return { ...(ring ? { ring } : {}), ...(this.options.usage && sharedWorkspaces.length ? { usage: true as const } : {}), chats, sharedWorkspaces, closed: closed.map(({ handle, name }) => ({ workspace: handle, workspaceName: name })) };
+    return { ...(ring ? { ring } : {}), ...(this.options.usage && sharedWorkspaces.length ? { usage: true as const } : {}), ...(this.options.waits ? { waits: true as const } : {}), chats, sharedWorkspaces, closed: closed.map(({ handle, name }) => ({ workspace: handle, workspaceName: name })) };
   }
 
   /** What waits for the person in the workspaces of this phone, each with a name of its own. Nothing here is for the phone. */
@@ -640,16 +648,16 @@ export class PhoneChats {
     } catch {
       return { outcome: 'unavailable' };
     }
-    const chat = this.bound.get(phoneId)?.get(workspaceId);
+    const chat = this.shownOf(phoneId, workspaceId);
     return chat && this.open(chat) && this.mayUse(phoneId, workspaceId) ? { outcome: 'accepted', chat: chat.handle } : { outcome: 'unavailable' };
   }
 
   private async choicesOf(phoneId: string, handle: string): Promise<PhoneChatChoices | null> {
     const bound = this.find(phoneId, handle);
     const { others } = this.options;
-    if (!bound || !others || !this.open(bound)) return null;
+    if (!bound || !others || !this.isShown(bound)) return null;
     const agents = await this.options.start.agents(bound.cwd).catch(() => []);
-    if (!await this.isStillThere(phoneId, bound) || !this.open(bound)) return null;
+    if (!await this.isStillThere(phoneId, bound) || !this.isShown(bound)) return null;
     const earlier = others.list(bound.cwd).filter(({ id }) => id !== bound.chatId).sort((a, b) => b.at - a.at).slice(0, MAX_EARLIER);
     return {
       agents: agents.map(({ agent, name, suggested }) => ({ agent, name, ...(suggested ? { suggested } : {}) })),
@@ -669,19 +677,19 @@ export class PhoneChats {
     const bound = this.find(phoneId, handle);
     const { others, start } = this.options;
     if (!bound || !others) return { outcome: 'unavailable' };
-    if (!this.open(bound)) return { outcome: 'stale' };
+    if (!this.isShown(bound)) return { outcome: 'stale' };
     try {
       await start.prepare(bound.cwd);
       if (!await this.isStillThere(phoneId, bound)) return { outcome: 'unavailable' };
       const outcome = await act(others, bound, () => this.mayUse(phoneId, bound.workspaceId));
       if (outcome !== 'accepted') return { outcome };
       // An agent that was added is in the same chat.
-      if (this.open(bound)) return { outcome, chat: bound.handle };
+      if (this.isShown(bound)) return { outcome, chat: bound.handle };
       await this.list(phoneId);
     } catch {
       return { outcome: 'unavailable' };
     }
-    const now = this.bound.get(phoneId)?.get(bound.workspaceId);
+    const now = this.shownOf(phoneId, bound.workspaceId);
     return now && this.open(now) && this.mayUse(phoneId, bound.workspaceId) ? { outcome: 'accepted', chat: now.handle } : { outcome: 'unavailable' };
   }
 
@@ -712,7 +720,8 @@ export class PhoneChats {
     return one && this.mayUse(phoneId, one.workspaceId) ? one : undefined;
   }
 
-  private card(phoneId: string, { handle, place, name }: Bound, chat: OpenRoom): PhoneChatCard {
+  private card(phoneId: string, bound: Bound, chat: OpenRoom): PhoneChatCard {
+    const { handle, place, name } = bound;
     const question = questionOf(chat);
     const permission = this.options.mayApprove(phoneId) ? permissionOf(chat, this.options.permissionHeading)?.shown ?? undefined : undefined;
     const state = stateOf(chat, question ?? permission);
@@ -727,7 +736,7 @@ export class PhoneChats {
     }[state]();
     const agents = chat.room.participants.filter(({ status }) => status !== 'ended');
     return {
-      chat: handle, place, workspaceName: name, state, preview: short(preview), at: last?.at ?? 0,
+      chat: handle, place, workspaceName: name, ...(this.isShown(bound) ? {} : { aside: true as const }), state, preview: short(preview), at: last?.at ?? 0,
       agents: agents.map(({ alias }) => alias), ...kindsOf(agents),
     };
   }
@@ -772,8 +781,9 @@ export class PhoneChats {
     const to = readerOf(chat);
     const { messages, earlier } = messagesOf(chat, (file) => this.fileOf(bound, file));
     const said = { messages: this.withPictures(phoneId, bound, chat, messages, found), earlier };
+    const notices = noticesOf(chat, messages);
     return {
-      ...this.card(phoneId, bound, chat), people, ...(to ? { to } : {}), ...(this.options.others ? { others: true as const, draftKey: createHash('sha256').update(JSON.stringify([bound.place, bound.chatId])).digest('hex').slice(0, 32) } : {}), ...(mayApprove ? { mayApprove } : {}), ...(this.options.files ? { files: true as const } : {}), ...said, work: workOf(chat, bound.cwd, said.messages), ...(this.options.chats.line ? { line: true as const } : {}), ...(doing ? { doing } : {}), ...(question ? { question } : {}),
+      ...this.card(phoneId, bound, chat), people, ...(to ? { to } : {}), ...(this.options.others ? { others: true as const, draftKey: createHash('sha256').update(JSON.stringify([bound.place, bound.chatId])).digest('hex').slice(0, 32) } : {}), ...(mayApprove ? { mayApprove } : {}), ...(this.options.files ? { files: true as const } : {}), ...said, work: workOf(chat, bound.cwd, said.messages), ...(notices.length ? { notices } : {}), ...(this.options.chats.line ? { line: true as const } : {}), ...(doing ? { doing } : {}), ...(question ? { question } : {}),
       ...(!wanted ? {} : !mayApprove ? { held: 'off' as const } : wanted.shown ? { permission: wanted.shown } : { held: 'long' as const }),
       queued: (chat.queue ?? []).map(({ id, text, files, targetParticipantIds: to }): PhoneQueued => ({
         id, text: short(wordsOf(text, files)), ...(text.length <= MAX_REPLY_CHARS ? { whole: text } : {}), ...(chat.queueHold === id ? { held: true as const } : {}),
@@ -956,14 +966,23 @@ export class PhoneChats {
     return 'accepted';
   }
 
-  /** The chat while the phone may use it, the workspace still shows it and an agent is there. */
+  /** The window on this computer shows this chat, and not another one of the workspace. */
+  private isShown(bound: Bound): boolean {
+    return this.open(bound) !== undefined && this.options.chats.get(bound.cwd)?.id === bound.chatId;
+  }
+
+  private shownOf(phoneId: string, workspaceId: string): Bound | undefined {
+    return this.bound.get(phoneId)?.find((one) => one.workspaceId === workspaceId && this.isShown(one));
+  }
+
+  /** The chat while it is open and an agent is there, also when the window shows another one. */
   private open({ cwd, chatId }: Bound): OpenRoom | undefined {
-    const chat = this.options.chats.get(cwd);
+    const chat = this.options.chats.get(cwd, chatId);
     return chat?.id === chatId && chat.room?.participants.some(({ status }) => status !== 'ended') ? chat as OpenRoom : undefined;
   }
 
   private find(phoneId: string, handle: string): Bound | undefined {
-    const bound = [...this.bound.get(phoneId)?.values() ?? []].find((one) => one.handle === handle);
+    const bound = this.bound.get(phoneId)?.find((one) => one.handle === handle);
     return bound && this.mayUse(phoneId, bound.workspaceId) ? bound : undefined;
   }
 
