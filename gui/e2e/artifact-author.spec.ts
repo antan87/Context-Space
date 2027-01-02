@@ -169,13 +169,13 @@ test('shows consistent authors across Artifacts cards, Reader, Board card, Board
   await rolloutCard.click();
   const reader = docs.getByRole('region', { name: 'Document reader' });
   await expect(reader.locator('[data-reader-meta]')).toContainText('By Claude');
-  await expect(reader.locator('[data-reader-meta]')).toContainText(/edited .*\(Dec 4\)/);
+  await expect(reader.locator('[data-reader-meta]')).toContainText(/edited .*\(Dec 4(, \d{4})?\)/);
   await expect(reader.locator('[data-reader-meta]')).toContainText(rolloutPath);
 
   // Unattributed artifact omits author honestly in Reader
   await reader.getByRole('button', { name: 'Legacy invoice notes' }).click();
   await expect(reader.locator('[data-reader-meta] [data-artifact-author]')).toHaveCount(0);
-  await expect(reader.locator('[data-reader-meta]')).toContainText(/Edited .*\(Dec 4\)/);
+  await expect(reader.locator('[data-reader-meta]')).toContainText(/Edited .*\(Dec 4(, \d{4})?\)/);
 
   // Board Artifacts card + Board Reader click-through
   await page.goto('/#/workspaces/invoice/board');
@@ -190,7 +190,7 @@ test('shows consistent authors across Artifacts cards, Reader, Board card, Board
   await boardCard.locator(`[data-path="${rolloutPath}"]`).click();
   const boardReader = page.locator('[data-board-reader]');
   await expect(boardReader.locator('[data-reader-meta]')).toContainText('By Claude');
-  await expect(boardReader.locator('[data-reader-meta]')).toContainText(/edited .*\(Dec 4\)/);
+  await expect(boardReader.locator('[data-reader-meta]')).toContainText(/edited .*\(Dec 4(, \d{4})?\)/);
   await expect(boardReader.locator('[data-reader-meta]')).toContainText(rolloutPath);
   await page.keyboard.press('Escape');
 
@@ -268,7 +268,7 @@ test('keeps author, edit date, and search prompt legible at 420px mobile width w
   const meta = docs.locator('[data-reader-meta]');
   await expect(meta).toBeVisible();
   await expect(meta).toContainText('By Claude');
-  await expect(meta).toContainText(/edited .*\(Dec 4\)/);
+  await expect(meta).toContainText(/edited .*\(Dec 4(, \d{4})?\)/);
   const box = await meta.boundingBox();
   expect(box).not.toBeNull();
   expect(box!.width).toBeGreaterThan(260);
@@ -313,7 +313,7 @@ test('shows distinct editor alongside original author on card, Reader, and Board
   await card.click();
   const meta = docs.locator('[data-reader-meta]');
   await expect(meta).toContainText('By Claude');
-  await expect(meta).toContainText(/edited by you .*\(Dec 6\)/);
+  await expect(meta).toContainText(/edited by you .*\(Dec 6(, \d{4})?\)/);
 
   await page.goto('/#/workspaces/invoice/board');
   await boardAlone(page);
