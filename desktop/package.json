@@ -1,7 +1,7 @@
 {
   "name": "contextspace-desktop",
   "desktopName": "contextspace",
-  "version": "2.80.1",
+  "version": "2.80.2",
   "type": "module",
   "main": "main.js",
   "scripts": {
@@ -22,7 +22,7 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "se.hogia.nexusflow",
+    "appId": "io.github.antan87.desktop",
     "productName": "ContextSpace",
     "directories": {
       "buildResources": "assets",
@@ -55,6 +55,7 @@
       "target": "nsis"
     },
     "nsis": {
+      "guid": "3942fc78-d0f1-5143-8276-67bd8f1ed6f6",
       "artifactName": "ContextSpaceSetup.exe"
     },
     "mac": {

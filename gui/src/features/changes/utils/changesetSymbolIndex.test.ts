@@ -82,14 +82,14 @@ pub fn compute_allowance(record: &VacationRecord) -> u32 {
 `;
 
 const SAMPLE_CSHARP_FILE = `
-namespace Hogia.Seniority;
+namespace Example.Loyalty;
 
-public interface ISeniorityCalculator
+public interface ILoyaltyCalculator
 {
     int Calculate(int months);
 }
 
-public sealed class SeniorityWorkflowTests
+public sealed class LoyaltyWorkflowTests
 {
     private static int BuildDataset()
     {
@@ -210,13 +210,13 @@ test('ChangesetSymbolIndex parses Rust symbols', () => {
 
 test('ChangesetSymbolIndex parses C# symbols', () => {
   const index = new ChangesetSymbolIndex();
-  const symbols = index.indexFile('API_LasService', 'SeniorityWorkflowTests.cs', SAMPLE_CSHARP_FILE);
+  const symbols = index.indexFile('order-service', 'LoyaltyWorkflowTests.cs', SAMPLE_CSHARP_FILE);
 
-  const iface = symbols.find((s) => s.name === 'ISeniorityCalculator');
+  const iface = symbols.find((s) => s.name === 'ILoyaltyCalculator');
   assert.ok(iface);
   assert.equal(iface.kindLabel, 'interface');
 
-  const cls = symbols.find((s) => s.name === 'SeniorityWorkflowTests');
+  const cls = symbols.find((s) => s.name === 'LoyaltyWorkflowTests');
   assert.ok(cls);
   assert.equal(cls.kindLabel, 'class');
 
@@ -232,35 +232,35 @@ test('ChangesetSymbolIndex parses C# symbols', () => {
 test('ChangesetSymbolIndex parses C# constructors and multiline methods accurately', () => {
   const index = new ChangesetSymbolIndex();
   const csharpCode = `
-namespace Hogia.LasService.Api.Controllers.Cases.CancelCase;
+namespace Example.OrderService.Api.Controllers.Orders.CancelOrder;
 
-public sealed class CancelCaseController : ControllerBase
+public sealed class CancelOrderController : ControllerBase
 {
-    private readonly IResultDispatcher _dispatcher;
+    private readonly IOrderService _orders;
 
-    public CancelCaseController(IResultDispatcher dispatcher)
+    public CancelOrderController(IOrderService orders)
     {
-        _dispatcher = dispatcher;
+        _orders = orders;
     }
 
-    [HttpPost("{caseId}/cancel")]
-    public async Task<ActionResult<CreateCaseResponse>> Cancel(
-        [FromRoute] string? caseId,
-        [FromBody] CancelCaseRequest request,
+    [HttpPost("{orderId}/cancel")]
+    public async Task<ActionResult<CreateOrderResponse>> Cancel(
+        [FromRoute] string? orderId,
+        [FromBody] CancelOrderRequest request,
         CancellationToken cancellationToken = default)
     {
         return Ok();
     }
 }
 `;
-  const symbols = index.indexFile('API_LasService', 'CancelCaseController.cs', csharpCode);
+  const symbols = index.indexFile('order-service', 'CancelOrderController.cs', csharpCode);
 
-  const cls = symbols.find((s) => s.name === 'CancelCaseController' && s.kindLabel === 'class');
+  const cls = symbols.find((s) => s.name === 'CancelOrderController' && s.kindLabel === 'class');
   assert.ok(cls);
   assert.equal(cls.kind, MonacoSymbolKind.Class);
 
-  const ctor = symbols.find((s) => s.name === 'CancelCaseController' && s.kindLabel === 'constructor');
-  assert.ok(ctor, 'Constructor CancelCaseController should be identified');
+  const ctor = symbols.find((s) => s.name === 'CancelOrderController' && s.kindLabel === 'constructor');
+  assert.ok(ctor, 'Constructor CancelOrderController should be identified');
   assert.equal(ctor.kind, MonacoSymbolKind.Constructor);
 
   const method = symbols.find((s) => s.name === 'Cancel');
@@ -273,7 +273,7 @@ test('ChangesetSymbolIndex utilizes preExtractedSymbols from AST parser when pro
   const index = new ChangesetSymbolIndex();
   const mockAstSymbols = [
     {
-      name: 'CancelCaseController',
+      name: 'CancelOrderController',
       kind: MonacoSymbolKind.Class,
       kindLabel: 'class' as const,
       lineNumber: 4,
@@ -281,13 +281,13 @@ test('ChangesetSymbolIndex utilizes preExtractedSymbols from AST parser when pro
       column: 21,
     },
     {
-      name: 'CancelCaseController',
+      name: 'CancelOrderController',
       kind: MonacoSymbolKind.Constructor,
       kindLabel: 'constructor' as const,
       lineNumber: 8,
       endLineNumber: 12,
       column: 12,
-      containerName: 'CancelCaseController',
+      containerName: 'CancelOrderController',
     },
     {
       name: 'Cancel',
@@ -296,7 +296,7 @@ test('ChangesetSymbolIndex utilizes preExtractedSymbols from AST parser when pro
       lineNumber: 14,
       endLineNumber: 24,
       column: 57,
-      containerName: 'CancelCaseController',
+      containerName: 'CancelOrderController',
     },
   ];
 
@@ -316,18 +316,18 @@ test('ChangesetSymbolIndex utilizes preExtractedSymbols from AST parser when pro
   ];
 
   const symbols = index.indexFile(
-    'API_LasService',
-    'CancelCaseController.cs',
+    'order-service',
+    'CancelOrderController.cs',
     'dummy content',
     mockHunks,
-    'C:/Users/anton.patron/Git/api_lasservice_container',
+    'C:/work/order-service',
     mockAstSymbols
   );
 
   assert.equal(symbols.length, 3);
   const ctor = symbols.find((s) => s.kindLabel === 'constructor');
   assert.ok(ctor);
-  assert.equal(ctor.name, 'CancelCaseController');
+  assert.equal(ctor.name, 'CancelOrderController');
   assert.equal(ctor.kind, MonacoSymbolKind.Constructor);
   assert.equal(ctor.isModifiedInChangeset, false);
 

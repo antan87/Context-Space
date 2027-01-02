@@ -209,8 +209,8 @@ export function getAntigravityDir(): string {
  * for a given absolute project directory path.
  *
  * Claude Code replaces EVERY non-alphanumeric character with a hyphen and does
- * not collapse runs, so a Windows path like `C:\Users\a.b\Git\improve_las`
- * becomes `C--Users-a-b-Git-improve-las` (the drive colon and the `\` each map
+ * not collapse runs, so a Windows path like `C:\Users\a.b\Git\improve_api`
+ * becomes `C--Users-a-b-Git-improve-api` (the drive colon and the `\` each map
  * to their own dash → `C--`, and the `.` in the user name becomes a dash).
  */
 export function getClaudeProjectFolderName(absolutePath: string): string {
