@@ -82,6 +82,10 @@ export interface PhoneChatCard {
   /** The same for this phone and this workspace, also after a restart. Two workspaces with one name have their own. */
   readonly place: string;
   readonly workspaceName: string;
+  /** What this chat is about. Only when more chats of this workspace are in the list. */
+  readonly title?: string;
+  /** The window on the computer shows another chat of this workspace. `choices`, `another`, `earlier` and `join` do not work here. */
+  readonly aside?: true;
   readonly state: PhoneChatState;
   readonly agents: readonly string[];
   /** Which program each of `agents` is, such as `claude`, for its logo. Not there: an older computer. */
@@ -177,9 +181,11 @@ export interface PhoneChatList {
   readonly ring?: { readonly on: boolean };
   /** `usage` works. Not there: an older computer. */
   readonly usage?: true;
+  /** `waits` and `decide` work, see phone-waits.ts. Not there: an older computer. */
+  readonly waits?: true;
   readonly chats: readonly PhoneChatCard[];
   readonly sharedWorkspaces: readonly string[];
-  /** Shared workspaces without an open chat. */
+  /** Shared workspaces that show no open chat. Another chat of one can still be in `chats`. */
   readonly closed: readonly { readonly workspace: string; readonly workspaceName: string }[];
 }
 
@@ -309,6 +315,15 @@ export interface PhoneEarlierChat {
 }
 
 /** Everything one agent did between two messages, in one line. */
+/** Something the app itself said in the chat, such as that another agent took over. */
+export interface PhoneNotice {
+  readonly id: string;
+  /** The message to show it under. Null: there is none. */
+  readonly after: string | null;
+  readonly text: string;
+  readonly at: number;
+}
+
 export interface PhoneWork {
   /** The same while it grows. */
   readonly work: string;
@@ -362,6 +377,8 @@ export interface PhoneQueued {
 export interface PhoneChat extends PhoneChatCard {
   /** Not there: an older computer. */
   readonly work?: readonly PhoneWork[];
+  /** In the order they came. Not there: none, or an older computer. */
+  readonly notices?: readonly PhoneNotice[];
   /** `line` works. Not there: an older computer. */
   readonly line?: true;
   /** The agents that are in the chat now. Not there: an older computer. */

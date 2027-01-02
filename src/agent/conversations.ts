@@ -395,6 +395,14 @@ export class Conversations {
     return null;
   }
 
+  /** The chats of a workspace that are open now, also the ones it does not show. */
+  running(cwd: string): { id: string; title: string }[] {
+    return this.rooms.of(cwd).map((room) => {
+      const { id, title } = summarizeConversation(room.snapshot);
+      return { id, title };
+    });
+  }
+
   /** Every conversation of the workspace, open or saved, the one started last first. */
   list(cwd: string): ConversationListItem[] {
     const items = new Map<string, ConversationListItem>();
