@@ -242,7 +242,7 @@ for (const size of SIZES) {
         await expect(chip).toContainText(SET_STEP);
       }
       const strip = page.getByRole('region', { name: 'Where are we', exact: true });
-      if (await strip.count()) await expect(strip).toContainText(`Now: ${SET_STEP}`);
+      if (await strip.count()) await expect(strip).toContainText(SET_STEP);
       await main(page).click();
       await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO, exact: true })).toBeVisible();
       await settled(page, '#board-area');

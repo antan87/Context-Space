@@ -82,9 +82,8 @@ test('shows where the work stands above the chat, from facts', async ({ page }) 
   const bar = strip(page);
   await expect(bar).toContainText('Needs you');
   await expect(bar).toContainText('1 of 3 checkpoints done');
-  await expect(bar).toContainText('1 question');
-  await expect(bar).toContainText('2 files changed');
-  await expect(bar).toContainText('checks passed');
+  // The other facts stay off the line, one hover away.
+  await expect(bar.getByRole('button', { expanded: false })).toHaveAttribute('title', /1 question · 2 files changed · checks passed/);
   // The chat is still right below it.
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane')).toBeVisible();
 });
@@ -377,7 +376,7 @@ test.describe('the plan in the chat', () => {
       await openChat(page, { facts, target: 'claude', events: nextFrame('Start "A question answered in the CLI is answered everywhere"') });
       await boardWithChat(page);
       const bar = strip(page);
-      await expect(bar.locator('.state-chip')).toHaveText('Checkpoints done');
+      await expect(bar.locator('.state-chip')).toContainText('Checkpoints done');
       // Split halves the window, so these widths walk the strip from roomy (about 580 px) down to where the Next button
       // is hidden (24rem), through the range where a 14rem Next button left too little room for the chip.
       let together = 0;

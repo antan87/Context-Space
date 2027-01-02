@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { Ellipsis, Terminal } from 'lucide-react';
 import {
   IconButton, Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger,
@@ -7,8 +8,12 @@ import type { Feature } from '../../../types.js';
 import { useWorkspaceRepositories } from '../../changes/deliveryRequests.js';
 import { WhereAreWeSummary } from '../../progress/WhereAreWeStrip.js';
 import type { useWhereAreWe } from '../../progress/useWhereAreWe.js';
+import { conversationListQuery } from '../conversationList.js';
 
-/** Two slim lines, so the messages keep the room: whose chat this is, and where the work stands. */
+/**
+ * One slim line, so the messages keep the room: where the work stands. The chat's name shows only when the workspace
+ * has more than one conversation to tell apart; a screen reader always gets it.
+ */
 export function ConversationHeader({ workspace, active, title, newConversation, onTerminal, strip }: {
   workspace: Feature;
   active: boolean;
@@ -20,10 +25,14 @@ export function ConversationHeader({ workspace, active, title, newConversation, 
   strip: ReturnType<typeof useWhereAreWe>;
 }) {
   const repos = useWorkspaceRepositories(active ? workspace.branchName : null).data;
+  const several = (useQuery({ ...conversationListQuery(workspace.branchName), enabled: active }).data?.length ?? 0) > 1;
   return (
     <header className="@container shrink-0 border-b border-border px-4 py-1">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>{title ?? 'New conversation'}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className={several ? 'max-w-[30%] shrink-0 truncate text-xs font-semibold' : 'sr-only'} title={title}>{title ?? 'New conversation'}</h2>
+        <div className="min-w-0 flex-1">
+          <WhereAreWeSummary strip={strip} />
+        </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Menu>
             <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />
@@ -45,9 +54,6 @@ export function ConversationHeader({ workspace, active, title, newConversation, 
             </MenuPopup>
           </Menu>
         </div>
-      </div>
-      <div className="-mx-1.5">
-        <WhereAreWeSummary strip={strip} />
       </div>
     </header>
   );

@@ -252,17 +252,15 @@ describe('nextAction follows the focus the strip shows', () => {
   const focusOn = (source: 'set' | 'recent' | 'plan') => ({ source, step, checkpoint: null }) as never;
   const lifecycle = facts([milestone('a', 'in_progress', { title: 'A Board tab in NexusFlow' })], { currentMilestoneId: 'a' });
 
-  it('continues the step someone said they work on, not the lifecycle milestone', () => {
-    expect(nextAction(lifecycle, undefined, focusOn('set'))).toMatchObject({
-      kind: 'prompt', label: 'Continue "F2: Commit, finish and sync back"', prompt: 'Continue with "F2: Commit, finish and sync back".',
-    });
+  it('offers no button for the step someone said they work on, nor one for the lifecycle milestone instead', () => {
+    expect(nextAction(lifecycle, undefined, focusOn('set'))).toBeNull();
   });
 
   it('starts the plan-order or recent-work step when nobody said, and keeps the lifecycle only where the plan has nothing open', () => {
     expect(nextAction(lifecycle, undefined, focusOn('recent'))).toMatchObject({ label: 'Start "F2: Commit, finish and sync back"', prompt: 'Start "F2: Commit, finish and sync back".' });
     expect(nextAction(lifecycle, undefined, focusOn('plan'))).toMatchObject({ label: 'Start "F2: Commit, finish and sync back"', prompt: 'Start "F2: Commit, finish and sync back".' });
-    expect(nextAction(lifecycle, undefined, null)).toMatchObject({ label: 'Continue "A Board tab in NexusFlow"' });
-    expect(nextAction(lifecycle)).toMatchObject({ label: 'Continue "A Board tab in NexusFlow"' });
+    expect(nextAction(lifecycle, undefined, null)).toBeNull();
+    expect(nextAction(lifecycle)).toBeNull();
   });
 
   it('still puts a question, a block and a failing check first', () => {
@@ -302,7 +300,7 @@ describe('nextAction', () => {
     expect(nextAction(facts([milestone('a', 'done')], { verification: { status: 'fail', freshness: 'fresh' } }))).toMatchObject({ kind: 'prompt', source: 'facts', label: 'Look at the failing check' });
     expect(nextAction(facts([milestone('a', 'reopened', { reopen: { at: '2026-10-02T10:00:00.000Z', reason: 'misses a case', by: 'user' } })])))
       .toMatchObject({ label: 'Redo "Title a"', reason: 'Reopened: misses a case', prompt: 'Let\'s redo "Title a": misses a case' });
-    expect(nextAction(facts(plan, { currentMilestoneId: 'b' }))).toMatchObject({ label: 'Continue "Title b"', prompt: 'Continue with "Title b".' });
+    expect(nextAction(facts(plan, { currentMilestoneId: 'b' }))).toBeNull();
     expect(nextAction(facts([milestone('a', 'done'), milestone('c', 'upcoming', { waitingOn: ['z'] }), milestone('d', 'upcoming')], { nextMilestoneId: 'd' }))).toMatchObject({ label: 'Start "Title d"' });
   });
 
