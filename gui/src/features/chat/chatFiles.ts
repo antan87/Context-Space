@@ -4,7 +4,7 @@ import {
 } from '../../../../src/agent/conversation-types.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { dashboardSessionFetch } from '../../lib/requests/terminals.js';
-import { classifyMarkdownLink, toWorkspaceRelative } from '../../components/markdownLinks.js';
+import { classifyMarkdownLink, isPicturePath, markdownLinksIn, toWorkspaceRelative } from '../../../../src/shared/markdown-links.js';
 import { isAiArtifact } from '../documents/artifactFiles.js';
 import { conversationPath } from './useConversationView.js';
 
@@ -77,13 +77,9 @@ export function useFileUploads(workspaceId: string, onSaved: (draftKey: string, 
   return { uploads, add };
 }
 
-const PICTURE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
 const VIDEO = /\.(?:mp4|webm|mov|m4v|ogv)$/i;
 const PAGE = /\.html?$/i;
 const MARKDOWN = /\.(?:md|markdown)$/i;
-/** Fenced and inline code: a picture written there is shown as code. */
-const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
-const LINKED = /(!?)\[[^\]]*\]\((?:<([^<>\n]+)>|((?:[^()<>\s]|\([^()\s]*\))+))/g;
 const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|mp4|webm|mov|m4v|ogv|html?|pdf|csv|docx|xlsx|pptx)$/i;
 
 export interface MadeFile {
@@ -125,7 +121,7 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
       const file: MadeFile = {
         path,
         name: path.split('/').pop()!,
-        kind: PICTURE.test(path) ? 'picture' : VIDEO.test(path) ? 'video' : PAGE.test(path) ? 'page' : 'document',
+        kind: isPicturePath(path) ? 'picture' : VIDEO.test(path) ? 'video' : PAGE.test(path) ? 'page' : 'document',
         entry,
         ...(repo ? { repo } : {}),
         ...(named ? { named } : {}),
@@ -138,12 +134,12 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
   };
   entries.forEach((entry, index) => {
     if (entry.kind === 'user') finish();
-    if (entry.kind === 'agent' && entry.text.includes('](')) {
-      for (const [, shows, bracketed, plain] of entry.text.replace(CODE, '').matchAll(LINKED)) {
-        const target = classifyMarkdownLink((bracketed ?? plain)!, { workspaceRoot });
+    if (entry.kind === 'agent') {
+      for (const { href, shows } of markdownLinksIn(entry.text)) {
+        const target = classifyMarkdownLink(href, { workspaceRoot });
         if (target.kind !== 'workspace-file') continue;
         if (shows) embedded.add(target.path);
-        else if (PICTURE.test(target.path) || VIDEO.test(target.path) || PAGE.test(target.path)) {
+        else if (isPicturePath(target.path) || VIDEO.test(target.path) || PAGE.test(target.path)) {
           // The newest reply that links to it, unless this turn wrote it.
           const known = turn.get(target.path);
           if (!known || known.named) turn.set(target.path, { entry: index, named: true });

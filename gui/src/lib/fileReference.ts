@@ -1,25 +1,12 @@
+import { splitLocation, type FileLocation } from '../../../src/shared/markdown-links.js';
+
 /**
  * Reading a file reference the way a CLI or a document writes one: `src/app.ts:12`, `src/app.ts:12:3`,
  * `src/app.ts(12,3)`, `docs/guide.md#L20-L30`, `file:///home/me/repo/app.ts`, wrapped in `<…>`, in
  * a markdown link, or followed by sentence punctuation. Every place that turns such text into a
  * path uses this, so a link that works in one place works in all of them.
  */
-export interface FileLocation {
-  path: string;
-  line?: number;
-  column?: number;
-}
-
-const LOCATION_SUFFIXES: readonly RegExp[] = [
-  /:(\d+)(?::(\d+))?$/,
-  /\((\d+)(?:,(\d+))?\)$/,
-  /#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/i,
-];
-
-const positive = (value: string | undefined): number | undefined => {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
-};
+export { splitLocation, type FileLocation };
 
 /**
  * Drops punctuation that ends the sentence around a path (`see src/app.ts.` or `(src/app.ts)`),
@@ -34,18 +21,6 @@ export function trimTrailingPunctuation(text: string): string {
     result = result.slice(0, -1);
   }
   return result;
-}
-
-/** Splits a trailing line (and column) location off a path. */
-export function splitLocation(text: string): FileLocation {
-  for (const pattern of LOCATION_SUFFIXES) {
-    const match = pattern.exec(text);
-    if (!match) continue;
-    const line = positive(match[1]);
-    if (line === undefined) continue;
-    return { path: text.slice(0, -match[0].length), line, column: positive(match[2]) };
-  }
-  return { path: text };
 }
 
 /** A `file://` URL as the filesystem path it names; any other text unchanged. */

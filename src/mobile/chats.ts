@@ -16,6 +16,7 @@ import { MAX_ATTACH_BYTES, MAX_ATTACH_PIECE, MAX_SAY_FILES } from '../shared/pho
 import type { PhoneAccountUsage, PhoneAgent, PhoneArtifact, PhoneArtifacts, PhoneAttached, PhoneFile, PhonePiece, PhoneUsage, PhoneChat, PhoneChatCard, PhoneChatChoices, PhoneChatList, PhoneChatState, PhoneClosedChat, PhoneEarlierChat, PhoneInstalledAgent, PhoneMessage, PhoneOpened, PhoneQueued, PhoneSteps, PhonePermission, PhoneQuestion, PhoneQuestionField, PhoneSetting, PhoneSettingKind } from '../shared/phone-chats.js';
 import { MAX_REPLY_CHARS, type ReplyOutcome } from '../shared/phone-turns.js';
 import type { PhoneRequest } from './computer-link.js';
+import { picturesOf, type ReplyPictures } from './pictures.js';
 import { stepsOf, workOf } from './work.js';
 
 const MAX_MESSAGES = 40;
@@ -35,7 +36,12 @@ const MAX_FILES = 3_000;
 const MAX_UPLOADS = 4;
 /** An agent that looks at a screen makes many pictures. The last ones tell most. */
 const MAX_STEP_PICTURES = 10;
+/** Files of the workspace that the newest replies show or link to. Each one is looked up every time the phone asks. */
+const MAX_REPLY_PICTURES = 60;
 const UPLOAD_WAITS_MS = 10 * 60_000;
+
+/** What there is to know of a picture in the workspace, by its path. Not there: it cannot be opened. */
+type PicturesThere = ReadonlyMap<string, { readonly size: number; readonly at: number }>;
 
 interface ChatFile { readonly id: string; readonly name: string; readonly size: number; readonly picture?: string }
 /** A file in the chat has an id, any other one a path in the workspace. */
@@ -151,6 +157,8 @@ export interface ChatsOptions {
     typeOf(name: string, picture?: string): Pick<PhoneFile, 'kind' | 'mime'>;
     /** What was written for the work, without what is there for the AI. */
     list(cwd: string): Promise<{ readonly more: boolean; readonly artifacts: readonly (Pick<PhoneArtifact, 'path' | 'name' | 'title' | 'size' | 'at' | 'partOf'> & { readonly excerpt: string })[] }>;
+    /** Size and last change of a file by its path, without reading it. An error when it cannot be opened. */
+    about(cwd: string, path: string): Promise<{ readonly size: number; readonly at: number }>;
     /** Null, or an error, when it is gone or too large. */
     read(cwd: string, file: FileHere, from: number, most: number): Promise<{ readonly bytes: Uint8Array; readonly size: number; readonly version: string } | null>;
     /** Keeps it with the files of the chat. */
@@ -439,8 +447,13 @@ export class PhoneChats {
     if (ask === 'chats') return this.list(phone.id);
     if (ask === 'chat') {
       const bound = this.find(phone.id, inputs.chat.parse(input).chat);
-      const chat = bound && this.open(bound);
-      return chat ? this.whole(phone.id, bound, chat) : null;
+      const before = bound && this.open(bound);
+      if (!before) return null;
+      const found = await this.lookUp(phone.id, bound, before);
+      if (found.size && !await this.isStillThere(phone.id, bound)) return null;
+      // The chat went on meanwhile.
+      const chat = this.open(bound);
+      return chat ? this.whole(phone.id, bound, chat, found) : null;
     }
     if (ask === 'closed') return this.whatIsClosed(phone.id, inputs.closed.parse(input).workspace);
     if (ask === 'open') {
@@ -719,7 +732,37 @@ export class PhoneChats {
     };
   }
 
-  private whole(phoneId: string, bound: Bound, chat: OpenRoom): PhoneChat {
+  /** Looks for the pictures that the newest replies name. An agent can name one that is not there. */
+  private async lookUp(phoneId: string, { cwd }: Bound, chat: OpenRoom): Promise<PicturesThere> {
+    const { files } = this.options;
+    if (!files) return new Map();
+    const pictures = picturesOf(chat, cwd, this.options.mayApprove(phoneId));
+    const paths = messagesOf(chat).messages.reverse().flatMap(({ id }) => {
+      const { shown = [], below = [] } = pictures.get(id) ?? {};
+      return [...shown.map(({ path }) => path), ...below];
+    });
+    const found = await Promise.all([...new Set(paths)].slice(0, MAX_REPLY_PICTURES).map(async (path) => {
+      const about = await files.about(cwd, path).catch(() => null);
+      return about ? [[path, about] as const] : [];
+    }));
+    return new Map(found.flat());
+  }
+
+  private withPictures(phoneId: string, bound: Bound, chat: OpenRoom, messages: readonly PhoneMessage[], found: PicturesThere): PhoneMessage[] {
+    const pictures = found.size ? picturesOf(chat, bound.cwd, this.options.mayApprove(phoneId)) : new Map<string, ReplyPictures>();
+    const file = (path: string) => {
+      const about = found.get(path);
+      return about && { ...this.fileOf(bound, { path, name: path.split('/').pop()!, size: about.size }), at: about.at };
+    };
+    return messages.map((message) => {
+      const { shown = [], below = [] } = pictures.get(message.id) ?? {};
+      const inText = shown.flatMap(({ href, path }) => { const one = file(path); return one ? [{ href, file: one }] : []; });
+      const files = [...message.files ?? [], ...below.flatMap((path) => file(path) ?? [])];
+      return { ...message, ...(files.length ? { files } : {}), ...(inText.length ? { pictures: inText } : {}) };
+    });
+  }
+
+  private whole(phoneId: string, bound: Bound, chat: OpenRoom, found: PicturesThere): PhoneChat {
     const question = questionOf(chat);
     const wanted = permissionOf(chat, this.options.permissionHeading);
     const mayApprove = this.options.mayApprove(phoneId);
@@ -727,7 +770,8 @@ export class PhoneChats {
     const people: PhoneAgent[] = chat.room.participants.filter(({ status }) => status !== 'ended')
       .map((agent) => ({ id: agent.id, name: agent.alias, kind: agent.agent ?? '', settings: settingsOf(agent, bound.problems), ...(bound.leaving.has(agent.id) ? { leaving: true as const } : {}) }));
     const to = readerOf(chat);
-    const said = messagesOf(chat, (file) => this.fileOf(bound, file));
+    const { messages, earlier } = messagesOf(chat, (file) => this.fileOf(bound, file));
+    const said = { messages: this.withPictures(phoneId, bound, chat, messages, found), earlier };
     return {
       ...this.card(phoneId, bound, chat), people, ...(to ? { to } : {}), ...(this.options.others ? { others: true as const, draftKey: createHash('sha256').update(JSON.stringify([bound.place, bound.chatId])).digest('hex').slice(0, 32) } : {}), ...(mayApprove ? { mayApprove } : {}), ...(this.options.files ? { files: true as const } : {}), ...said, work: workOf(chat, bound.cwd, said.messages), ...(this.options.chats.line ? { line: true as const } : {}), ...(doing ? { doing } : {}), ...(question ? { question } : {}),
       ...(!wanted ? {} : !mayApprove ? { held: 'off' as const } : wanted.shown ? { permission: wanted.shown } : { held: 'long' as const }),

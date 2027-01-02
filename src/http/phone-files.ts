@@ -40,6 +40,11 @@ export function phoneFiles(scopeOf: (cwd: string) => Promise<{ repoFolders: stri
         })),
       };
     },
+    about: async (cwd, path) => {
+      const { handle, size, modifiedAt } = await openRootDocumentForStream(cwd, path);
+      await handle.close();
+      return { size, at: Date.parse(modifiedAt) || 0 };
+    },
     read: async (cwd, file, from, most) => {
       if (file.id !== undefined) {
         const found = await readConversationFile(cwd, file.id, file.name);
