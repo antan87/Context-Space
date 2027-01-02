@@ -51,6 +51,7 @@ interface AgentRowProps {
   now: number;
   changingIds: ReadonlySet<string>;
   disabled: boolean;
+  connecting?: boolean;
   /** The agent the limit actions are about, and those actions. */
   limitedId: string | undefined;
   limitActions: ReactNode;
@@ -79,7 +80,7 @@ export function AgentRow(props: AgentRowProps) {
       ))}
       {several && (
         <RecipientsMenu room={room} targets={targets} leftOut={leftOut} limitedIds={props.limitedIds} now={props.now}
-          disabled={disabled} onTargets={onTargets} act={act} />
+          disabled={disabled} connecting={props.connecting} onTargets={onTargets} act={act} />
       )}
     </div>
   );

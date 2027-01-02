@@ -1,5 +1,5 @@
 import type { FormEventHandler, ReactNode } from 'react';
-import type { ConversationSnapshot, RoomParticipantSnapshot } from '../../../../../src/agent/conversation-types.js';
+import { hasNextInQueue, type ConversationSnapshot, type RoomParticipantSnapshot } from '../../../../../src/agent/conversation-types.js';
 import { limitAttention, newestLimits } from '../../../../../src/agent/usage-limits.js';
 import { Button } from '../../../design/index.js';
 import { PendingHopsBar } from '../AgentMessageHandoffs.js';
@@ -16,11 +16,11 @@ import { AgentRow } from './AgentRow.js';
 import { CommandList } from './CommandList.js';
 import { LimitNote } from './LimitNote.js';
 import { MessageBox } from './MessageBox.js';
-import { nameList } from './messageTargets.js';
+import { messageAvailability, nameList } from './messageTargets.js';
 import { EarlierDrafts } from './OtherDrafts.js';
 import { TurnSequence } from './TurnSequence.js';
 
-type BoxProps = Omit<Parameters<typeof MessageBox>[0], 'agents' | 'tools' | 'now'>;
+type BoxProps = Omit<Parameters<typeof MessageBox>[0], 'agents' | 'tools' | 'now' | 'openAvailability'>;
 
 /** Everything below the messages: what waits for the person, the message box with the agents it goes to, and the queue. */
 export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, onTargets, onFocusAgent, onCommand, onCompact, onReconnect, onRemove, onHandedOver, ...box }: BoxProps & {
@@ -66,6 +66,17 @@ export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, 
   const note = limitNote(participants, targets, leftOut, limited, now);
   const memory = memoryNotice(participants);
   const reserved = focusedId !== null && room.reservedIds.has(focusedId);
+  const openAvailability = box.connecting
+    ? messageAvailability({
+        room,
+        targets,
+        connection: 'open',
+        changingIds: actions.changingIds,
+        queued: queue.length,
+        queueBlocks: Boolean(snapshot.queuePaused || snapshot.queueHold || hasNextInQueue(queue)),
+        now,
+      })
+    : undefined;
   return (
     <form className="shrink-0 px-4 pb-4" onSubmit={onSubmit} aria-label="Send a message">
       <div className="mx-auto max-w-[72ch]">
@@ -77,7 +88,7 @@ export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, 
         {!room.ended && !targets.length && room.focused?.status === 'ended' && firstLive && (
           <div role="status" className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground">
             <span>{room.label} ended. Switch to an active agent to keep chatting.</span>
-            <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onFocusAgent(firstLive.id)}>Focus {firstLive.alias}</Button>
+            <Button type="button" size="sm" variant="outline" disabled={disabled} className={box.connecting && !pending ? 'disabled:opacity-100' : undefined} onClick={() => onFocusAgent(firstLive.id)}>Focus {firstLive.alias}</Button>
           </div>
         )}
         <TurnSequence room={room} disabled={!connected || actions.switchPending} onSwitch={actions.switchTurn} />
@@ -88,9 +99,9 @@ export function MessageForm({ snapshot, limitedIds, now, suggestions, onSubmit, 
         <LimitNote about={note && `${plan ? `${plan.action}:${plan.state}:` : ''}${note.about}`} text={plan && !leftOut.length ? '' : note?.text ?? ''}>
           {limitActions}
         </LimitNote>
-        <MessageBox {...box} now={now}
+        <MessageBox {...box} now={now} openAvailability={openAvailability}
           agents={room.empty ? null : (
-            <AgentRow room={room} targets={targets} leftOut={leftOut} limitedIds={limitedIds} now={now} changingIds={actions.changingIds} disabled={disabled}
+            <AgentRow room={room} targets={targets} leftOut={leftOut} limitedIds={limitedIds} now={now} changingIds={actions.changingIds} disabled={disabled} connecting={Boolean(box.connecting) && !pending}
               limitedId={limited?.id} limitActions={limitActions}
               usage={<UsagePanel participants={participants} now={now} disabled={disabled} handover={handover}
                 onBackup={(backupParticipantId) => void act({ action: 'room-settings', backupParticipantId })}

@@ -4,6 +4,7 @@ import { lastSaidAt } from '../../../../src/agent/conversation-summary.js';
 import { hasNextInQueue, isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
+import { Late } from '../../components/Late.js';
 import { Button } from '../../design/index.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { useClockTick } from '../../lib/useClockTick.js';
@@ -98,7 +99,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   }
   const { room, choice, setChoice, choose, unchoose } = useRoom(snapshot);
   const agents = useConversationAgents(path, active);
-  const picker = useAgentPicker({ workspaceId: id, active, known, open: connected, snapshot });
+  const picker = useAgentPicker({ workspaceId: id, active, known, drawn: view.known, open: connected, snapshot });
   const { selecting } = picker;
   const actions = useConversationActions({ path, conversationId: snapshot?.id ?? null, open: connected, setError, focusMessageBox });
   const { act, pending, changingIds } = actions;
@@ -253,6 +254,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     openAgentId: joining.id === conversationId ? joining.agentId : null,
     knownConfigByAgent: knownConfig(agents.data ?? [], room.live),
     disabled,
+    connecting: connection === 'connecting' && !pending,
     onOpenChange: setJoiningAgent,
     onJoin: (options: JoinOptions) => act({ action: 'join', ...options }, (result) => {
       if (typeof result?.participantId !== 'string') return;
@@ -332,6 +334,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
       {selecting ? (
         <AgentPicker workspaceId={id} agents={agents} draft={draft} showQuestion={showQuestion} composer={composer}
           startsLater={disabled || draft.uploads.length > 0}
+          connecting={connection === 'connecting'}
           onStart={(agent) => void act({ action: 'start', agent: agent.id, id: picker.previousId }, (result) => {
             if (typeof result?.id === 'string') {
               // Any other chat stays in the menu, and keeps its own unsent text.
@@ -354,7 +357,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
           <div ref={list} {...scrolling} className={`min-h-0 flex-1 overflow-y-auto px-4 py-4 ${from > 0 ? 'filling' : ''}`}>
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
-              {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
+              {!snapshot && !view.known && <Late><p role="status" className="text-sm text-muted-foreground">Opening conversation…</p></Late>}
               {snapshot && (
                 <PullRequestCardsActive value={active}>
                   <MessageEntries workspaceId={id} snapshot={snapshot} room={room} items={items} from={from}
@@ -374,7 +377,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                 </div>
               )}
               {snapshot && !archived && <GoalReachedCard workspaceId={id} active={active} busy={snapshot.status === 'working'} saidAt={lastSaidAt(snapshot)} onNotDone={() => composer.current?.focus()} />}
-              {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
+              {snapshot && room.ended && <ChatEnd workspaceId={id} snapshot={snapshot} room={room} disabled={disabled} connecting={connection === 'connecting' && !pending} onContinue={reconnect} onContinueAll={reconnectAll} onNew={newConversation} />}
               {connected && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {room.name}…</p>}
               {connection !== 'offline' && snapshot && <WorkingLines snapshot={snapshot} room={room} steps={steps} clock={clock} statusId={statusId} renderChecks={pullRequests.checksFor} />}
               <OtherDrafts draft={draft} ended={room.ended} canUse={snapshot !== null && !room.ended} />
@@ -388,7 +391,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
           </div>
           {snapshot && !room.ended && (
             <MessageForm workspaceId={id} snapshot={snapshot} room={room} recipients={recipients} limitedIds={limited} now={now} draft={draft} availability={availability}
-              connected={connected} canAttach={canAttach} actions={actions} launcher={launcher} composer={composer}
+              connected={connected} connecting={connection === 'connecting'} archived={archived} canAttach={canAttach} actions={actions} launcher={launcher} composer={composer}
               describedBy={connected && snapshot.status === 'working' ? statusId : undefined}
               onSubmit={submit} onTargets={writeTo} onFocusAgent={focusAgent} onCompact={compact} onReconnect={reconnect} onRemove={dismissAgent} onHandedOver={() => setChoice(FOCUS_ONLY)}
               onCommand={(text) => sendTo(room.participants.length > 1 ? room.focusedId : null, text)}

@@ -177,4 +177,31 @@ describe('ChatEnd', () => {
     expect(allHtml).toContain('may use extra tokens');
     expect(allHtml).not.toMatch(/cache.*off|cache.*disabled/i);
   });
+
+  it('keeps disabled buttons at full opacity only while reconnecting', () => {
+    const snapshot = makeSnapshot([participant({ id: 'p1', agent: 'claude', alias: 'Claude' })]);
+    const connectingHtml = renderToStaticMarkup(createElement(ChatEnd, {
+      workspaceId: 'ws-1',
+      snapshot,
+      room: roomView(snapshot, null),
+      disabled: true,
+      connecting: true,
+      onContinue: vi.fn(),
+      onNew: vi.fn(),
+    }));
+    expect(connectingHtml).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*disabled:opacity-100)[^>]*>Continue with Claude<\/button>/);
+    expect(connectingHtml).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*disabled:opacity-100)[^>]*>New conversation<\/button>/);
+
+    const offlineHtml = renderToStaticMarkup(createElement(ChatEnd, {
+      workspaceId: 'ws-1',
+      snapshot,
+      room: roomView(snapshot, null),
+      disabled: true,
+      connecting: false,
+      onContinue: vi.fn(),
+      onNew: vi.fn(),
+    }));
+    expect(offlineHtml).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*disabled:opacity-40)[^>]*>Continue with Claude<\/button>/);
+    expect(offlineHtml).not.toContain('disabled:opacity-100');
+  });
 });

@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useId, type ReactNode, type RefObject } from
 import type { ChatAgentInfo } from '../../../../../src/agent/conversation-types.js';
 import { Button, Composer } from '../../../design/index.js';
 import { AgentSign } from '../../../components/sessions/AgentSign.js';
+import { Late } from '../../../components/Late.js';
 import { AttachedFiles } from '../MessageFiles.js';
 import type { useConversationAgents } from '../useConversationAgents.js';
 import type { MessageDraft } from './useMessageDraft.js';
@@ -19,7 +20,7 @@ function settingLabels(agent: ChatAgentInfo): string {
 }
 
 /** Chooses the agent for a new chat, with the question the person already has for it. */
-export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer, startsLater, onStart, onCheckAgain, children }: {
+export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer, startsLater, connecting, onStart, onCheckAgain, children }: {
   workspaceId: string;
   agents: ReturnType<typeof useConversationAgents>;
   draft: MessageDraft;
@@ -27,6 +28,8 @@ export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer
   composer: RefObject<HTMLTextAreaElement | null>;
   /** An agent can be started, but not at this moment. */
   startsLater: boolean;
+  /** Only until the server answers, which is too short to dim the agents for. */
+  connecting: boolean;
   onStart: (agent: ChatAgentInfo) => void;
   onCheckAgain: () => void;
   /** What else waits here: unsent drafts, and the way back. */
@@ -63,7 +66,7 @@ export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer
             <Button type="button" size="sm" variant="outline" data-conversation-agent="" onClick={onCheckAgain}>Retry</Button>
           </div>
         )}
-        {agents.isFetching && !agents.data && <p role="status" className="text-sm text-muted-foreground">Checking installed agents…</p>}
+        {agents.isFetching && !agents.data && <Late><p role="status" className="text-sm text-muted-foreground">Checking installed agents…</p></Late>}
         {!agents.isError && ordered && <div className="grid gap-2" role="group" aria-label="Agent">
           {ordered.map((agent) => {
             const { id, name, installed, problem, recoveryCommand, permissionNote } = agent;
@@ -71,7 +74,7 @@ export function AgentPicker({ workspaceId, agents, draft, showQuestion, composer
               <div key={id}>
                 <Button type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
                   aria-describedby={`${detailsId}-${id}`}
-                  className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? 'aria-disabled:cursor-default aria-disabled:opacity-40' : 'disabled:opacity-100'}`}
+                  className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${!installed ? 'disabled:opacity-100' : connecting ? '' : 'aria-disabled:cursor-default aria-disabled:opacity-40'}`}
                   disabled={!installed}
                   // Only for a moment, as when the connection drops: `disabled` would take the keyboard off the button for good.
                   aria-disabled={startsLater || undefined}

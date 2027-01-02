@@ -273,3 +273,43 @@ test('a chat you come back to is as you left it: no message is drawn again', asy
   await replies('alpha').last().getByText('a file').click();
   await expect(page.getByRole('region', { name: 'Workspace code', exact: true })).toBeVisible();
 });
+
+test.describe('a workspace with no chat yet, after the dock has let it go', () => {
+  test.use({ workspacesData: [[alpha, beta, gamma], { option: true }] });
+
+  test('shows the choice of agent at once, not dimmed and with no opening message', async ({ page }) => {
+    await page.addInitScript(() => {
+      const opened = new Set<string>();
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const path = new URL(url, location.href).pathname;
+        if ((init?.method ?? 'GET') !== 'GET' || !/\/conversation(\/agents)?$/.test(path)) return originalFetch(input, init);
+        if (path.endsWith('/agents')) return Response.json([{ id: 'claude', name: 'Claude', installed: true }]);
+        // The second answer is slow, so what is drawn before it arrives can be seen.
+        if (opened.has(path)) await new Promise((resolve) => setTimeout(resolve, 2000));
+        opened.add(path);
+        return new Response(new ReadableStream({
+          start: (controller) => controller.enqueue(new TextEncoder().encode('data: null\n\n')),
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+      };
+    });
+    const pane = (workspace: string) => page.locator(`[data-workspace-pane="${workspace}"]`);
+    const start = (workspace: string) => pane(workspace).getByRole('button', { name: 'Start Claude conversation' });
+    await page.goto('/#/workspaces/alpha/chat');
+    await expect(start('alpha')).toBeVisible();
+    for (const workspace of ['beta', 'gamma']) {
+      await page.goto(`/#/workspaces/${workspace}/chat`);
+      await expect(start(workspace)).toBeVisible();
+    }
+    await expect(pane('alpha')).toHaveCount(0);
+
+    await page.goto('/#/workspaces/alpha/chat');
+    // Before the server has answered.
+    await expect(start('alpha')).toBeVisible();
+    await expect(start('alpha')).toHaveCSS('opacity', '1');
+    await expect(start('alpha')).toHaveAttribute('aria-disabled', 'true');
+    await expect(pane('alpha').getByText('Opening conversation…')).toHaveCount(0);
+    await expect(start('alpha')).not.toHaveAttribute('aria-disabled');
+  });
+});

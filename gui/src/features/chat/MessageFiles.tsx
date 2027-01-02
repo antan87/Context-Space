@@ -125,7 +125,7 @@ export function AttachedFiles({ workspaceId, files, uploads, onRemove }: {
   );
 }
 
-export function AttachButton({ disabled, onFiles }: { disabled: boolean; onFiles: (files: File[]) => void }) {
+export function AttachButton({ disabled, connecting = false, onFiles }: { disabled: boolean; connecting?: boolean; onFiles: (files: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -136,7 +136,7 @@ export function AttachButton({ disabled, onFiles }: { disabled: boolean; onFiles
         if (files.length) onFiles(files);
       }} />
       <IconButton type="button" size="sm" label="Attach files" icon={<Paperclip className="size-3.5" aria-hidden />}
-        disabled={disabled} onClick={() => input.current?.click()} />
+        disabled={disabled} className={connecting ? 'disabled:opacity-100' : undefined} onClick={() => input.current?.click()} />
     </>
   );
 }
