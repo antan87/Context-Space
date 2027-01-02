@@ -1,7 +1,7 @@
 {
   "name": "contextspace-desktop",
   "desktopName": "contextspace",
-  "version": "2.80.2",
+  "version": "2.81.0",
   "type": "module",
   "main": "main.js",
   "scripts": {
